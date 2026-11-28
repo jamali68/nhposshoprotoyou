@@ -1607,6 +1607,7 @@ export const superAdminService = {
       }
 
       const candidateIds = new Set<string>([
+        'shop_imtiazali1126_gmail_com',
         'shop_aliimtiaz1126_gmail_com',
         'shop_helpgoodforyouofficial_gmail_com',
         'shop_imtiazali11242026_gmail_com',

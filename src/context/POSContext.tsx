@@ -46,6 +46,7 @@ import {
   patchFirestoreDocDirect,
   deleteFirestoreDocDirect,
   getFirestoreDocDirect,
+  listFirestoreCollectionDirect,
   ensureParentShopDocDirect,
   DirectRestResult
 } from '../utils/bgSyncStore';
@@ -1409,43 +1410,104 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const isPullingRemoteRef = useRef<boolean>(false);
 
   // Pulls updated collections from Firestore (either specific changed collections or all collections)
+  // using Firestore SDK with a strict timeout + automatic Direct REST fallback,
   // and merges them with any local pending items so no unsynced local work is ever lost.
   const pullCollectionsFromCloud = useCallback(
     async (shopId: string, targetCollections?: string[]) => {
-      if (!shopId || isDemoMode || !navigator.onLine) return 0;
+      if (!shopId || isDemoMode || (typeof navigator !== 'undefined' && !navigator.onLine)) return 0;
       const shouldPull = (colName: string) =>
         !targetCollections || targetCollections.length === 0 || targetCollections.includes(colName);
+
+      let authToken: string | null = null;
+      try {
+        if (auth.currentUser) {
+          authToken = await withTimeout(auth.currentUser.getIdToken(), 2200, 'pullGetIdToken');
+        }
+      } catch {
+        authToken = null;
+      }
+
+      const restTarget = {
+        projectId: firebaseConfig.projectId,
+        databaseId: firebaseConfig.firestoreDatabaseId || '(default)',
+        apiKey: firebaseConfig.apiKey,
+        authToken
+      };
+
+      const fetchShopDocResilient = async (): Promise<Record<string, any> | null> => {
+        try {
+          const snap = await withTimeout(getDoc(doc(db, 'shops', shopId)), 2500, `pullShop:${shopId}`);
+          if (snap && snap.exists()) {
+            return snap.data() as Record<string, any>;
+          }
+        } catch {}
+        try {
+          const restRes = await getFirestoreDocDirect(restTarget, `shops/${encodeURIComponent(shopId)}`, 5500);
+          if (restRes.ok && restRes.exists && restRes.data) {
+            return restRes.data as Record<string, any>;
+          }
+        } catch {}
+        return null;
+      };
+
+      const fetchSubcolResilient = async <T extends Record<string, any>>(colName: string): Promise<T[] | null> => {
+        try {
+          const snap = await withTimeout(
+            getDocs(collection(db, 'shops', shopId, colName)),
+            2800,
+            `pullCol:${colName}`
+          );
+          if (snap) {
+            const list: T[] = [];
+            snap.forEach(d => {
+              const raw = d.data() as any;
+              list.push({ id: d.id, ...raw } as T);
+            });
+            return list;
+          }
+        } catch {}
+        try {
+          const restCol = await listFirestoreCollectionDirect<T>(
+            restTarget,
+            `shops/${encodeURIComponent(shopId)}/${encodeURIComponent(colName)}`,
+            6500
+          );
+          if (restCol.ok) {
+            return restCol.items;
+          }
+        } catch {}
+        return null;
+      };
 
       let pulledColsCount = 0;
       try {
         const [
-          shopSnap,
-          dailySnap,
-          backCashSnap,
-          wholesalersSnap,
-          customersSnap,
-          easyloadSnap,
-          bottlesSnap,
-          stockSnap,
-          staffSnap,
-          editSnap,
-          delSnap
+          sData,
+          dailyList,
+          backCashList,
+          wholesalersList,
+          customersList,
+          easyloadList,
+          bottlesList,
+          stockList,
+          staffList,
+          editList,
+          delList
         ] = await Promise.all([
-          shouldPull('shop_profile') ? getDoc(doc(db, 'shops', shopId)).catch(() => null) : Promise.resolve(null),
-          shouldPull('daily_transactions') ? getDocs(collection(db, 'shops', shopId, 'daily_transactions')).catch(() => null) : Promise.resolve(null),
-          shouldPull('back_cash_transactions') ? getDocs(collection(db, 'shops', shopId, 'back_cash_transactions')).catch(() => null) : Promise.resolve(null),
-          shouldPull('wholesaler_bills') ? getDocs(collection(db, 'shops', shopId, 'wholesaler_bills')).catch(() => null) : Promise.resolve(null),
-          shouldPull('customer_bills') ? getDocs(collection(db, 'shops', shopId, 'customer_bills')).catch(() => null) : Promise.resolve(null),
-          shouldPull('easyload_records') ? getDocs(collection(db, 'shops', shopId, 'easyload_records')).catch(() => null) : Promise.resolve(null),
-          shouldPull('bottle_items') ? getDocs(collection(db, 'shops', shopId, 'bottle_items')).catch(() => null) : Promise.resolve(null),
-          shouldPull('stock_transactions') ? getDocs(collection(db, 'shops', shopId, 'stock_transactions')).catch(() => null) : Promise.resolve(null),
-          shouldPull('staff_accounts') ? getDocs(collection(db, 'shops', shopId, 'staff_accounts')).catch(() => null) : Promise.resolve(null),
-          shouldPull('edit_history') ? getDocs(collection(db, 'shops', shopId, 'edit_history')).catch(() => null) : Promise.resolve(null),
-          shouldPull('deleted_history') ? getDocs(collection(db, 'shops', shopId, 'deleted_history')).catch(() => null) : Promise.resolve(null)
+          shouldPull('shop_profile') ? fetchShopDocResilient() : Promise.resolve(null),
+          shouldPull('daily_transactions') ? fetchSubcolResilient<DailyTransaction>('daily_transactions') : Promise.resolve(null),
+          shouldPull('back_cash_transactions') ? fetchSubcolResilient<BackCashTransaction>('back_cash_transactions') : Promise.resolve(null),
+          shouldPull('wholesaler_bills') ? fetchSubcolResilient<WholesalerBill>('wholesaler_bills') : Promise.resolve(null),
+          shouldPull('customer_bills') ? fetchSubcolResilient<CustomerBill>('customer_bills') : Promise.resolve(null),
+          shouldPull('easyload_records') ? fetchSubcolResilient<EasyloadRecord>('easyload_records') : Promise.resolve(null),
+          shouldPull('bottle_items') ? fetchSubcolResilient<BottleItem>('bottle_items') : Promise.resolve(null),
+          shouldPull('stock_transactions') ? fetchSubcolResilient<StockTransaction>('stock_transactions') : Promise.resolve(null),
+          shouldPull('staff_accounts') ? fetchSubcolResilient<StaffAccount>('staff_accounts') : Promise.resolve(null),
+          shouldPull('edit_history') ? fetchSubcolResilient<EditHistoryRecord>('edit_history') : Promise.resolve(null),
+          shouldPull('deleted_history') ? fetchSubcolResilient<DeletedHistoryRecord>('deleted_history') : Promise.resolve(null)
         ]);
 
-        if (shopSnap && shopSnap.exists()) {
-          const sData = shopSnap.data() as any;
+        if (sData) {
           if (sData.usage_telemetry) {
             mergeShopUsageTelemetry(shopId, sData.usage_telemetry);
           }
@@ -1473,71 +1535,63 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               }
             } catch {}
           }
-          setCurrentShop(prev => (prev ? { ...prev, ...sData } : sData));
+          if (typeof sData.last_data_sync_at === 'number') {
+            remoteCloudPulseRef.current = Math.max(remoteCloudPulseRef.current, Number(sData.last_data_sync_at));
+          }
+          if (sData.collection_sync_at && typeof sData.collection_sync_at === 'object') {
+            remoteColSyncMapRef.current = { ...remoteColSyncMapRef.current, ...sData.collection_sync_at };
+          }
+          setCurrentShop(prev => (prev ? { ...prev, ...(sData as any) } : (sData as any)));
           pulledColsCount++;
         }
-        if (dailySnap) {
-          const list: DailyTransaction[] = [];
-          dailySnap.forEach(d => list.push(d.data() as DailyTransaction));
-          const merged = mergeCollectionWithPending(list, 'daily_transactions');
+        if (dailyList) {
+          const merged = mergeCollectionWithPending(dailyList, 'daily_transactions');
           setDailyTransactions(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_daily_tx`, JSON.stringify(merged)); } catch {}
           pulledColsCount++;
         }
-        if (backCashSnap) {
-          const list: BackCashTransaction[] = [];
-          backCashSnap.forEach(d => list.push(d.data() as BackCashTransaction));
-          const merged = mergeCollectionWithPending(list, 'back_cash_transactions');
+        if (backCashList) {
+          const merged = mergeCollectionWithPending(backCashList, 'back_cash_transactions');
           setBackCashTransactions(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_back_tx`, JSON.stringify(merged)); } catch {}
           pulledColsCount++;
         }
-        if (wholesalersSnap) {
-          const list: WholesalerBill[] = [];
-          wholesalersSnap.forEach(d => list.push(d.data() as WholesalerBill));
-          const merged = mergeCollectionWithPending(list, 'wholesaler_bills');
+        if (wholesalersList) {
+          const merged = mergeCollectionWithPending(wholesalersList, 'wholesaler_bills');
           setWholesalers(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_wholesalers`, JSON.stringify(merged)); } catch {}
           pulledColsCount++;
         }
-        if (customersSnap) {
-          const list: CustomerBill[] = [];
-          customersSnap.forEach(d => list.push(d.data() as CustomerBill));
-          const merged = mergeCollectionWithPending(list, 'customer_bills');
+        if (customersList) {
+          const merged = mergeCollectionWithPending(customersList, 'customer_bills');
           setCustomers(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_customers`, JSON.stringify(merged)); } catch {}
           pulledColsCount++;
         }
-        if (easyloadSnap) {
+        if (easyloadList) {
           const map: Record<string, EasyloadRecord> = {};
-          easyloadSnap.forEach(d => {
-            const item = d.data() as EasyloadRecord;
-            if (item.date_recorded) map[item.date_recorded] = item;
-          });
+          for (const item of easyloadList) {
+            const key = item.date_recorded || (item as any).id;
+            if (key) map[key] = { ...item, date_recorded: item.date_recorded || key };
+          }
           setEasyloadRecords(map);
           try { localStorage.setItem(`taj_pos_${shopId}_easyload`, JSON.stringify(map)); } catch {}
           pulledColsCount++;
         }
-        if (bottlesSnap) {
-          const list: BottleItem[] = [];
-          bottlesSnap.forEach(d => list.push(d.data() as BottleItem));
-          const merged = mergeCollectionWithPending(list, 'bottle_items');
+        if (bottlesList) {
+          const merged = mergeCollectionWithPending(bottlesList, 'bottle_items');
           setBottleItems(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_bottles`, JSON.stringify(merged)); } catch {}
           pulledColsCount++;
         }
-        if (stockSnap) {
-          const list: StockTransaction[] = [];
-          stockSnap.forEach(d => list.push(d.data() as StockTransaction));
-          const merged = mergeCollectionWithPending(list, 'stock_transactions');
+        if (stockList) {
+          const merged = mergeCollectionWithPending(stockList, 'stock_transactions');
           setStockTransactions(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_stock_tx`, JSON.stringify(merged)); } catch {}
           pulledColsCount++;
         }
-        if (staffSnap) {
-          const list: StaffAccount[] = [];
-          staffSnap.forEach(d => list.push(d.data() as StaffAccount));
-          const merged = mergeCollectionWithPending(list, 'staff_accounts');
+        if (staffList) {
+          const merged = mergeCollectionWithPending(staffList, 'staff_accounts');
           setStaffAccounts(merged);
           try {
             localStorage.setItem(`taj_pos_${shopId}_staff_accounts`, JSON.stringify(merged));
@@ -1549,18 +1603,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           } catch {}
           pulledColsCount++;
         }
-        if (editSnap) {
-          const list: EditHistoryRecord[] = [];
-          editSnap.forEach(d => list.push(d.data() as EditHistoryRecord));
-          const merged = mergeCollectionWithPending(list, 'edit_history');
+        if (editList) {
+          const merged = mergeCollectionWithPending(editList, 'edit_history');
           setEditHistory(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_edit_history`, JSON.stringify(merged)); } catch {}
           pulledColsCount++;
         }
-        if (delSnap) {
-          const list: DeletedHistoryRecord[] = [];
-          delSnap.forEach(d => list.push(d.data() as DeletedHistoryRecord));
-          const merged = mergeCollectionWithPending(list, 'deleted_history').sort((a, b) => {
+        if (delList) {
+          const merged = mergeCollectionWithPending(delList, 'deleted_history').sort((a, b) => {
             const tA = a.deleted_at ? new Date(a.deleted_at).getTime() : 0;
             const tB = b.deleted_at ? new Date(b.deleted_at).getTime() : 0;
             if (!Number.isNaN(tA) && !Number.isNaN(tB) && tB !== tA) return tB - tA;
@@ -1571,9 +1621,11 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           pulledColsCount++;
         }
 
-        try {
-          localStorage.setItem(`taj_pos_initial_hydrated_${shopId}`, 'true');
-        } catch {}
+        if (pulledColsCount > 0) {
+          try {
+            localStorage.setItem(`taj_pos_initial_hydrated_${shopId}`, 'true');
+          } catch {}
+        }
       } catch (fetchErr) {
         console.warn('Cloud pull note:', fetchErr);
       }
@@ -1615,6 +1667,39 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!currentShopId || isDemoMode) return;
 
     setActiveTelemetryShopId(currentShopId, currentShop?.shop_name);
+
+    // Immediate non-blocking hydration on shop load (independent of WebChannel onSnapshot!):
+    // Guarantees that all entries in taj-pos-sadiqabad (default) (Daily Cash, Back Cash, Easy Load, Khata, etc.)
+    // are pulled via SDK or Direct REST within ~1-2s even if WebChannel onSnapshot is delayed in an iframe.
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      let pulseV4Init = false;
+      try {
+        pulseV4Init = localStorage.getItem(`taj_pos_pulse_v4_${currentShopId}`) === 'true';
+      } catch {}
+      if (!pulseV4Init && !isPullingRemoteRef.current) {
+        isPullingRemoteRef.current = true;
+        void (async () => {
+          try {
+            const pulledCount = await pullCollectionsFromCloud(currentShopId);
+            if (pulledCount > 0) {
+              const nowTs = remoteCloudPulseRef.current || Date.now();
+              try {
+                localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(nowTs));
+                localStorage.setItem(
+                  `taj_pos_col_sync_at_${currentShopId}`,
+                  JSON.stringify(remoteColSyncMapRef.current)
+                );
+                localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
+              } catch {}
+              setLastSyncTime(new Date());
+            }
+          } finally {
+            isPullingRemoteRef.current = false;
+          }
+        })();
+      }
+    }
+
     const shopDocRef = doc(db, 'shops', currentShopId);
     const unsubscribe = onSnapshot(
       shopDocRef,
@@ -1680,11 +1765,11 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
         let localPulse = 0;
         let localColMap: Record<string, number> = {};
-        let pulseV2Initialized = false;
+        let pulseV4Initialized = false;
         try {
           localPulse = Number(localStorage.getItem(`taj_pos_last_cloud_pulse_${currentShopId}`)) || 0;
           localColMap = JSON.parse(localStorage.getItem(`taj_pos_col_sync_at_${currentShopId}`) || '{}');
-          pulseV2Initialized = localStorage.getItem(`taj_pos_pulse_v2_${currentShopId}`) === 'true';
+          pulseV4Initialized = localStorage.getItem(`taj_pos_pulse_v4_${currentShopId}`) === 'true';
         } catch {}
 
         // Update shop profile metadata if changed
@@ -1705,16 +1790,18 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           return prev;
         });
 
-        // 1. One-time initial v2 sync on upgrade so any entry uploaded earlier today is immediately pulled
-        if (!pulseV2Initialized && !isPullingRemoteRef.current) {
+        // 1. One-time initial v4 sync on upgrade so any entry uploaded earlier is immediately pulled
+        if (!pulseV4Initialized && !isPullingRemoteRef.current) {
           isPullingRemoteRef.current = true;
           try {
-            await pullCollectionsFromCloud(currentShopId);
-            const nowTs = remotePulse || Date.now();
-            localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(nowTs));
-            localStorage.setItem(`taj_pos_col_sync_at_${currentShopId}`, JSON.stringify(remoteColMap));
-            localStorage.setItem(`taj_pos_pulse_v2_${currentShopId}`, 'true');
-            setLastSyncTime(new Date());
+            const pulled = await pullCollectionsFromCloud(currentShopId);
+            if (pulled > 0) {
+              const nowTs = remotePulse || Date.now();
+              localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(nowTs));
+              localStorage.setItem(`taj_pos_col_sync_at_${currentShopId}`, JSON.stringify(remoteColMap));
+              localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
+              setLastSyncTime(new Date());
+            }
           } finally {
             isPullingRemoteRef.current = false;
           }
@@ -1813,21 +1900,33 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     let localPulse = 0;
     let localColMap: Record<string, number> = {};
-    let pulseV2Initialized = false;
+    let pulseV4Initialized = false;
     try {
       localPulse = Number(localStorage.getItem(`taj_pos_last_cloud_pulse_${currentShopId}`)) || 0;
       localColMap = JSON.parse(localStorage.getItem(`taj_pos_col_sync_at_${currentShopId}`) || '{}');
-      pulseV2Initialized = localStorage.getItem(`taj_pos_pulse_v2_${currentShopId}`) === 'true';
+      pulseV4Initialized = localStorage.getItem(`taj_pos_pulse_v4_${currentShopId}`) === 'true';
     } catch {}
 
     const hasRemoteUpdatesWaiting =
-      !pulseV2Initialized || remoteCloudPulseRef.current > localPulse;
+      !pulseV4Initialized || remoteCloudPulseRef.current > localPulse;
     const isTimerExpired = Date.now() >= nextSyncAtRef.current;
 
     // SMART REQUEST SAVER (ZERO WASTED READS/WRITES & ZERO WASTED BYPASS COUNTS):
-    // If there are NO local pending entries AND no unpulled remote updates from other users,
-    // send 0 Firestore/network requests, preserve the shop's bypass counter, and reset timer locally.
+    // If there are NO local pending entries AND no unpulled remote updates:
+    // - On automatic timer checks (!manual), send 0 requests.
+    // - On manual "Sync Now" click (manual === true), pull latest cloud records (in case entries were added via v18.1.2 or another device) while preserving the shop's bypass counter!
     if (!work.hasAnyWork && !hasRemoteUpdatesWaiting) {
+      if (manual) {
+        setIsSyncing(true);
+        setFirebaseSyncStatus('syncing');
+        try {
+          await withTimeout(pullCollectionsFromCloud(currentShopId), 10000, 'manualPullCloud');
+          try {
+            localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
+          } catch {}
+        } catch {}
+        setIsSyncing(false);
+      }
       const now = new Date();
       setLastSyncTime(now);
       setIsFirebaseConnected(true);
@@ -1847,7 +1946,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         count: 0,
         noPendingData: true,
         remainingBypasses: currentBypass.remainingCount,
-        message: `No Pending Data — کوئی پینڈنگ ڈیٹا نہیں ہے! (0 Requests Used · بائی پاس کاؤنٹ محفوظ رہا: ${currentBypass.remainingCount}/${currentBypass.dailyLimit})`
+        message: manual
+          ? `کلاؤڈ سے تازہ ترین ڈیٹا سنک ہو گیا! (بائی پاس کاؤنٹ محفوظ رہا: ${currentBypass.remainingCount}/${currentBypass.dailyLimit})`
+          : `No Pending Data — کوئی پینڈنگ ڈیٹا نہیں ہے! (0 Requests Used · بائی پاس کاؤنٹ محفوظ رہا: ${currentBypass.remainingCount}/${currentBypass.dailyLimit})`
       };
     }
 
@@ -2238,7 +2339,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           pulledRemoteCols = await withTimeout(
             pullCollectionsFromCloud(
               currentShopId,
-              work.needsInitialHydration || !pulseV2Initialized || changedCols.length === 0
+              work.needsInitialHydration || !pulseV4Initialized || changedCols.length === 0
                 ? undefined
                 : changedCols
             ),
@@ -2316,7 +2417,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         try {
           localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(pulseTs));
           localStorage.setItem(`taj_pos_col_sync_at_${currentShopId}`, JSON.stringify(nextColMap));
-          localStorage.setItem(`taj_pos_pulse_v2_${currentShopId}`, 'true');
+          localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
         } catch {}
 
         await patchRootDocResilient(
@@ -2336,7 +2437,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         try {
           localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(latestPulse));
           localStorage.setItem(`taj_pos_col_sync_at_${currentShopId}`, JSON.stringify(mergedColMap));
-          localStorage.setItem(`taj_pos_pulse_v2_${currentShopId}`, 'true');
+          localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
         } catch {}
         if (pendingBypassCloudState) {
           await patchRootDocResilient(

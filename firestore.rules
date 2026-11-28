@@ -142,7 +142,7 @@ service cloud.firestore {
     // 6. Multi-Tenant Shops & Strictly Allowlisted Subcollections
     match /shops/{shopId} {
       allow get: if isValidId(shopId);
-      allow list: if isSuperAdmin() || (request.auth != null && request.query.limit <= 50) || request.query.limit <= 50;
+      allow list: if isSuperAdmin() || (request.auth != null && request.query.limit <= 50);
       allow create: if isValidId(shopId) && isValidShopData(request.resource.data);
       allow update: if isValidId(shopId) && isValidShopData(request.resource.data) && isShopOwnerImmutable();
       allow delete: if isSuperAdmin() && isValidId(shopId);

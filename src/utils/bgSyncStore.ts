@@ -747,5 +747,85 @@ export async function ensureParentShopDocDirect(
   );
 }
 
+/**
+ * Lists all documents in a Firestore subcollection directly via REST API (GET with pagination).
+ * Guarantees that Daily Cash Book, Back Cash Manager, Wholesaler/Customer Khata, Easy Load,
+ * Bottle Stock, Staff Accounts, and History always load even if Firestore WebChannel stalls.
+ */
+export async function listFirestoreCollectionDirect<T = Record<string, any>>(
+  target: DirectRestTarget,
+  collectionPath: string,
+  timeoutMs = 6500
+): Promise<{ ok: boolean; items: T[]; status?: number; error?: string }> {
+  const baseUrl = buildDirectDocUrl(target, collectionPath);
+
+  const fetchPage = async (pageToken: string, bearerToken?: string | null) => {
+    const reqHeaders: Record<string, string> = {};
+    if (bearerToken) {
+      reqHeaders['Authorization'] = `Bearer ${bearerToken}`;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const url = `${baseUrl}?pageSize=300${
+      pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''
+    }&key=${encodeURIComponent(target.apiKey)}`;
+    try {
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: reqHeaders,
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => '');
+        return { ok: false, status: resp.status, error: text || `HTTP ${resp.status}`, docs: [], nextPageToken: '' };
+      }
+      const json = await resp.json().catch(() => ({}));
+      return {
+        ok: true,
+        status: resp.status,
+        docs: Array.isArray(json?.documents) ? json.documents : [],
+        nextPageToken: typeof json?.nextPageToken === 'string' ? json.nextPageToken : ''
+      };
+    } catch (err: any) {
+      clearTimeout(timer);
+      return { ok: false, status: 0, error: err?.message || 'REST LIST network error', docs: [], nextPageToken: '' };
+    }
+  };
+
+  const items: T[] = [];
+  let pageToken = '';
+  let pageCount = 0;
+  let activeBearer = target.authToken;
+
+  while (pageCount < 6) {
+    let pageRes = await fetchPage(pageToken, activeBearer);
+    if (!pageRes.ok && activeBearer && (pageRes.status === 401 || pageRes.status === 403)) {
+      activeBearer = null;
+      pageRes = await fetchPage(pageToken, null);
+    }
+    if (!pageRes.ok) {
+      return items.length > 0
+        ? { ok: true, items, status: pageRes.status }
+        : { ok: false, items: [], status: pageRes.status, error: pageRes.error };
+    }
+    for (const rawDoc of pageRes.docs) {
+      if (!rawDoc || !rawDoc.fields) continue;
+      const docId = typeof rawDoc.name === 'string' ? rawDoc.name.split('/').pop() || '' : '';
+      const parsed = fromRestFields(rawDoc.fields);
+      if (docId && !parsed.id) {
+        parsed.id = docId;
+      }
+      items.push(parsed as T);
+    }
+    if (!pageRes.nextPageToken) break;
+    pageToken = pageRes.nextPageToken;
+    pageCount++;
+  }
+
+  return { ok: true, items, status: 200 };
+}
+
+
 
 

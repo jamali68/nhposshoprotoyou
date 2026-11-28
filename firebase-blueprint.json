@@ -6,11 +6,11 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
-        "shop_name": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "owner_name": { "type": "string", "maxLength": 120 },
-        "owner_email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 120 },
-        "phone": { "type": "string", "maxLength": 32 },
-        "address": { "type": "string", "maxLength": 240 },
+        "shop_name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "owner_name": { "type": "string", "maxLength": 160 },
+        "owner_email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 48 },
+        "address": { "type": "string", "maxLength": 300 },
         "passwordHash": { "type": "string", "maxLength": 256 },
         "passwordSalt": { "type": "string", "maxLength": 128 }
       },
@@ -22,8 +22,8 @@
       "type": "object",
       "properties": {
         "shop_id": { "type": "string", "maxLength": 128 },
-        "email": { "type": "string", "format": "email", "maxLength": 120 },
-        "shop_name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "shop_name": { "type": "string", "maxLength": 160 },
         "role": { "type": "string", "enum": ["admin", "super_admin"] }
       },
       "required": ["shop_id", "email"]
@@ -35,7 +35,7 @@
       "properties": {
         "username": { "type": "string", "minLength": 2, "maxLength": 64 },
         "shop_id": { "type": "string", "maxLength": 128 },
-        "role": { "type": "string", "enum": ["manager", "cashier", "salesman", "staff"] },
+        "role": { "type": "string", "enum": ["manager", "cashier", "salesman", "staff", "admin", "super_admin"] },
         "is_active": { "type": "boolean" }
       },
       "required": ["username", "shop_id", "role"]
@@ -54,7 +54,7 @@
       "description": "Physical device authorization and revocation metadata",
       "type": "object",
       "properties": {
-        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
         "deviceId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["trusted", "revoked"] }
       },
@@ -62,12 +62,12 @@
     },
     "PlatformSetting": {
       "title": "PlatformSetting",
-      "description": "Super Admin controlled global settings such as module_control and demo_template",
+      "description": "Super Admin controlled global settings such as module_control, demo_template, and shop_directory_index",
       "type": "object",
       "properties": {
         "version": { "type": "number" },
         "updatedAt": { "type": "string", "maxLength": 64 },
-        "updatedBy": { "type": "string", "maxLength": 120 },
+        "updatedBy": { "type": "string", "maxLength": 160 },
         "baseDate": { "type": "string", "maxLength": 32 },
         "resetIntervalMinutes": { "type": "number" },
         "autoShiftDatesToToday": { "type": "boolean" },
@@ -81,17 +81,25 @@
       "schema": "PlatformSetting",
       "description": "Global platform configuration and Super Admin published Demo Store master template"
     },
+    "/system_settings/{settingId}": {
+      "schema": "PlatformSetting",
+      "description": "System configuration records"
+    },
     "/shops/{shopId}": {
       "schema": "ShopProfile",
       "description": "Multi-tenant shop root documents"
     },
     "/shops/{shopId}/{subcollection}/{docId}": {
       "schema": "ShopLedgerRecord",
-      "description": "Allowlisted tenant subcollections guarded by parent shop existence"
+      "description": "Allowlisted tenant subcollections guarded by parent shop ID"
     },
     "/account_registry/{emailKey}": {
       "schema": "AccountRegistry",
       "description": "Email-keyed shop registration index"
+    },
+    "/users/{userId}": {
+      "schema": "AccountRegistry",
+      "description": "Single-document user profile records"
     },
     "/staff_directory/{username}": {
       "schema": "StaffDirectoryEntry",
@@ -104,6 +112,10 @@
     "/device_revocations/{revId}": {
       "schema": "DeviceTrustRecord",
       "description": "Revoked device records"
+    },
+    "/auth_audit_logs/{logId}": {
+      "schema": "ShopLedgerRecord",
+      "description": "Authentication and security audit logs"
     }
   }
 }
