@@ -623,15 +623,6 @@ export const GoogleDriveVaultView: React.FC = () => {
     }
   };
 
-  // Find current user's previously connected Gmail record (even if token needs refresh)
-  const mySavedDriveAccount = useMemo(
-    () =>
-      staffAccounts.find(
-        a => a.userKey.toLowerCase() === currentUsername.toLowerCase()
-      ) || null,
-    [staffAccounts, currentUsername]
-  );
-
   // Summary Totals for Filtered Receipts
   const summaryStats = useMemo(() => {
     let totalAmount = 0;
@@ -676,6 +667,8 @@ export const GoogleDriveVaultView: React.FC = () => {
     );
   }
 
+  const isDriveConnected = Boolean(accessToken && connectedEmail);
+
   const quotaPercent = quotaInfo && quotaInfo.limitBytes > 0
     ? Math.min(100, Math.max(1, Math.round((quotaInfo.usageBytes / quotaInfo.limitBytes) * 100)))
     : 0;
@@ -714,32 +707,44 @@ export const GoogleDriveVaultView: React.FC = () => {
                   15GB Free Cloud
                 </span>
               </div>
-              <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5">
-                ہر یوزر/اسٹاف اپنی مرضی کی Gmail کنیکٹ کرے — سینڈنگ، رسیونگ اور بلز کے سکرین شاٹس محفوظ کریں اور ایڈمن تمام اسٹاف کی تصاویر چیک کرے۔
+              <p className="text-[11px] sm:text-xs text-slate-200 mt-0.5">
+                {isDriveConnected
+                  ? 'آپ کی Gmail کامیابی سے لاگ ان ہے — اب آپ سکرین شاٹس اپلوڈ اور چیک کر سکتے ہیں۔'
+                  : 'پہلا مرحلہ: اپلوڈ اور والٹ آپشنز کھولنے کیلئے پہلے اپنی Gmail سے گوگل ڈرائیو لاگ ان کریں۔'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-end sm:self-center">
-            <button
-              type="button"
-              onClick={() => handleRefreshFromCloud(false)}
-              disabled={isRefreshingCloud}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/15 transition-all cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingCloud ? 'animate-spin' : ''}`} />
-              <span>Sync Vault</span>
-            </button>
+          {/* Header Actions: Only show Upload & Sync buttons AFTER Gmail Login */}
+          {isDriveConnected ? (
+            <div className="flex items-center gap-2 self-end sm:self-center">
+              <button
+                type="button"
+                onClick={() => handleRefreshFromCloud(false)}
+                disabled={isRefreshingCloud}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/15 transition-all cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingCloud ? 'animate-spin' : ''}`} />
+                <span>Sync Vault</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setShowUploadModal(true)}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black shadow-md shadow-emerald-600/30 transition-all cursor-pointer active:scale-95"
-            >
-              <Upload className="w-4 h-4" />
-              <span>+ Upload Screenshot</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setShowUploadModal(true)}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black shadow-md shadow-emerald-600/30 transition-all cursor-pointer active:scale-95"
+              >
+                <Upload className="w-4 h-4" />
+                <span>+ Upload Screenshot</span>
+              </button>
+            </div>
+          ) : (
+            <div className="self-end sm:self-center">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-black">
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-300" />
+                <span>Step 1: Gmail Login Required</span>
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -772,430 +777,509 @@ export const GoogleDriveVaultView: React.FC = () => {
         </div>
       )}
 
-      {/* Per-User Google Drive Account Connection & Live 15GB Storage Quota Card */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          {/* Left: Current Logged-In POS User & Their Connected Gmail */}
-          <div className="flex items-start gap-3">
-            <div
-              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 font-black text-sm border ${
-                accessToken
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-slate-100 text-slate-600 border-slate-200'
-              }`}
-            >
-              <HardDrive className="w-5 h-5" />
-            </div>
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-black text-slate-900">
-                  POS User: {currentDisplayName} ({currentUsername})
-                </span>
-                <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold uppercase">
-                  {currentUserRole}
-                </span>
-                {accessToken && connectedEmail ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    Drive Live Connected
-                  </span>
-                ) : mySavedDriveAccount ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
-                    Saved Gmail: {mySavedDriveAccount.driveEmail} (Click Sign in to Upload)
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">
-                    No Gmail Connected Yet
-                  </span>
-                )}
-              </div>
-
-              {accessToken && connectedEmail ? (
-                <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span>
-                    Connected Gmail:{' '}
-                    <strong className="text-emerald-700 font-black">{connectedEmail}</strong>
-                  </span>
-                  {quotaInfo && (
-                    <span className="text-[11px] text-slate-500">
-                      Used: <strong>{formatBytesToGB(quotaInfo.usageBytes)}</strong> /{' '}
-                      <strong>{formatBytesToGB(quotaInfo.limitBytes)}</strong> ({quotaPercent}%)
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <p className="text-[11px] text-slate-500">
-                  اپنے ذاتی 15GB Google Drive میں بلز اور پیمنٹ کے سکرین شاٹس محفوظ کرنے کیلئے نیچے{' '}
-                  <strong>Sign in with Google</strong> پر کلک کر کے اپنی مرضی کی Gmail منتخب کریں۔
-                </p>
-              )}
-
-              {/* 15GB Progress Bar when connected */}
-              {accessToken && quotaInfo && (
-                <div className="w-full max-w-md pt-1">
-                  <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden border border-slate-200">
-                    <div
-                      className={`h-full transition-all duration-500 ${
-                        quotaPercent > 85
-                          ? 'bg-rose-500'
-                          : quotaPercent > 65
-                          ? 'bg-amber-500'
-                          : 'bg-emerald-500'
-                      }`}
-                      style={{ width: `${quotaPercent}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
+      {/* ==================== STEP 1: WHEN NOT LOGGED IN (ONLY SHOW GOOGLE LOGIN CARD) ==================== */}
+      {!isDriveConnected ? (
+        <div className="bg-white rounded-3xl border-2 border-indigo-100 p-6 sm:p-10 shadow-sm max-w-2xl mx-auto text-center space-y-6">
+          <div className="w-20 h-20 rounded-3xl bg-gradient-to-br from-indigo-600 to-emerald-600 text-white flex items-center justify-center mx-auto shadow-lg shadow-indigo-600/20">
+            <HardDrive className="w-10 h-10" />
           </div>
 
-          {/* Right: Official "Sign in with Google" Button or Switch/Disconnect Controls */}
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {/* Official Google Branding Button */}
+          <div className="space-y-2.5">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-indigo-950 text-white text-[11px] font-black uppercase tracking-wide">
+              <span>مرحلہ 1: گوگل ڈرائیو لاگ ان</span>
+            </div>
+
+            <h2 className="text-lg sm:text-2xl font-black text-slate-900">
+              پہلے اپنی Gmail سے Google Drive لاگ ان کریں
+            </h2>
+
+            <div className="inline-flex flex-wrap items-center justify-center gap-2 pt-1">
+              <span className="px-3 py-1 rounded-xl bg-slate-100 border border-slate-300 text-slate-900 text-xs font-black">
+                POS User: {currentDisplayName} ({currentUsername})
+              </span>
+              <span className="px-2.5 py-1 rounded-xl bg-indigo-100 text-indigo-900 border border-indigo-300 text-xs font-black uppercase">
+                {currentUserRole}
+              </span>
+            </div>
+
+            <p className="text-xs sm:text-sm text-slate-700 font-medium leading-relaxed max-w-lg mx-auto pt-1">
+              جب تک آپ اپنی Gmail لاگ ان نہیں کریں گے، تصویر سلیکٹ کرنے اور اپلوڈ کرنے کے آپشنز بند رہیں گے تاکہ کسی قسم کی کنفیوژن نہ ہو۔ جیسے ہی آپ لاگ ان کریں گے،{' '}
+              <strong className="text-emerald-700 font-black">+ Upload Screenshot</strong> اور تمام اگلے آپشنز کھل جائیں گے۔
+            </p>
+          </div>
+
+          {/* Prominent Primary Sign In with Google CTA */}
+          <div className="pt-1">
             <button
               type="button"
               onClick={handleSignInWithGoogle}
               disabled={isConnectingGoogle}
-              className="inline-flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 shadow-sm font-bold text-xs transition-all cursor-pointer active:scale-95 disabled:opacity-60"
+              className="w-full sm:w-auto min-w-[270px] inline-flex items-center justify-center gap-3 px-7 py-4 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white border-2 border-slate-900 shadow-xl shadow-slate-900/15 font-black text-sm sm:text-base transition-all cursor-pointer active:scale-95 disabled:opacity-60"
             >
-              {/* Standard Google Multi-Color G SVG */}
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48">
-                <path
-                  fill="#EA4335"
-                  d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                />
-                <path
-                  fill="#4285F4"
-                  d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                />
-              </svg>
+              <span className="w-7 h-7 rounded-lg bg-white flex items-center justify-center shrink-0">
+                <svg className="w-4 h-4" viewBox="0 0 48 48">
+                  <path
+                    fill="#EA4335"
+                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                  />
+                  <path
+                    fill="#4285F4"
+                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                  />
+                </svg>
+              </span>
               <span>
                 {isConnectingGoogle
-                  ? 'Opening Google...'
-                  : accessToken
-                  ? 'Switch Gmail Account'
-                  : 'Sign in with Google'}
+                  ? 'گوگل اکاؤنٹ ونڈو کھل رہی ہے...'
+                  : 'Sign in with Google (اپنی Gmail لاگ ان کریں)'}
               </span>
             </button>
-
-            {accessToken && (
-              <button
-                type="button"
-                onClick={handleDisconnectDrive}
-                className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors cursor-pointer"
-                title="Disconnect Current Google Drive Session"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Disconnect</span>
-              </button>
-            )}
           </div>
-        </div>
-      </div>
 
-      {/* Store Admin Team Overview: Connected Staff Gmails & Quick Staff Filter */}
-      {isStoreAdmin && (
-        <div className="bg-white rounded-2xl border border-indigo-200/80 p-4 shadow-sm space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center">
-                <Users className="w-4 h-4" />
+          {/* Step-by-Step Unlock Preview Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-3 border-t border-slate-100 text-left">
+            <div className="p-3 rounded-2xl bg-indigo-50 border border-indigo-200">
+              <div className="text-[11px] font-black text-indigo-950">
+                1. Gmail لاگ ان کریں
               </div>
-              <div>
-                <h2 className="text-xs sm:text-sm font-black text-slate-900">
-                  Store Admin Staff Inspection — اسٹاف کی کنیکٹڈ Gmail اور تصاویر چیک کریں
-                </h2>
-                <p className="text-[11px] text-slate-500">
-                  جس اسٹاف ممبر پر کلک کریں گے اس کی اپلوڈ کردہ تمام سینڈنگ/رسیونگ اور بلز کی تصاویر فلٹر ہو جائیں گی۔
-                </p>
+              <div className="text-[11px] text-indigo-800 mt-0.5 font-medium">
+                اوپر بٹن دبا کر اپنی مرضی کی Gmail منتخب کریں۔
               </div>
             </div>
-            <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200 self-start sm:self-center">
-              Total Receipts: {receipts.length}
-            </span>
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 opacity-75">
+              <div className="text-[11px] font-black text-slate-800">
+                2. تصویر منتخب اور اپلوڈ کریں
+              </div>
+              <div className="text-[11px] text-slate-600 mt-0.5">
+                لاگ ان ہوتے ہی + Upload Screenshot کا بٹن کھل جائے گا۔
+              </div>
+            </div>
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 opacity-75">
+              <div className="text-[11px] font-black text-slate-800">
+                3. 15GB ریکارڈ اور اسٹاف چیکنگ
+              </div>
+              <div className="text-[11px] text-slate-600 mt-0.5">
+                تمام محفوظ شدہ بلز اور پیمنٹ کے سکرین شاٹس دیکھیں۔
+              </div>
+            </div>
           </div>
+        </div>
+      ) : (
+        <>
+          {/* ==================== STEP 2: LOGGED-IN HIGH-CONTRAST GMAIL & UPLOAD ACTION CARD ==================== */}
+          <div className="bg-white rounded-2xl border-2 border-emerald-500/40 p-4 sm:p-5 shadow-sm space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              {/* Left: High-Contrast Active Connected Gmail & POS User Details */}
+              <div className="flex items-start gap-3.5">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 font-black text-sm shadow-md shadow-emerald-600/20">
+                  <HardDrive className="w-6 h-6" />
+                </div>
 
-          {/* Clickable Staff Filter Pills showing each Staff Member & their connected Gmail */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-            <button
-              type="button"
-              onClick={() => setSelectedStaffFilter('all')}
-              className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all shrink-0 cursor-pointer flex items-center gap-1.5 ${
-                selectedStaffFilter === 'all'
-                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>All Team ({receipts.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSelectedStaffFilter('mine')}
-              className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all shrink-0 cursor-pointer flex items-center gap-1.5 ${
-                selectedStaffFilter === 'mine'
-                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              <span>My Uploads</span>
-            </button>
-
-            {uploaderOptions.map(u => {
-              const isSelected = selectedStaffFilter.toLowerCase() === u.username.toLowerCase();
-              return (
-                <button
-                  key={u.username}
-                  type="button"
-                  onClick={() =>
-                    setSelectedStaffFilter(isSelected ? 'all' : u.username)
-                  }
-                  className={`px-3 py-1.5 rounded-xl text-left border transition-all shrink-0 cursor-pointer ${
-                    isSelected
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                      : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-black">{u.name}</span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
-                        isSelected
-                          ? 'bg-white/20 text-white'
-                          : 'bg-indigo-100 text-indigo-700'
-                      }`}
-                    >
-                      {u.count} SS
+                <div className="space-y-2 flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs sm:text-sm font-black text-slate-900">
+                      POS User: {currentDisplayName} ({currentUsername})
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-md bg-indigo-100 text-indigo-900 border border-indigo-300 text-[10px] font-black uppercase">
+                      {currentUserRole}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-black shadow-sm">
+                      <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                      Google Drive Active
                     </span>
                   </div>
-                  <div
-                    className={`text-[10px] truncate max-w-[175px] ${
-                      isSelected ? 'text-indigo-100' : 'text-slate-500'
-                    }`}
-                  >
-                    {u.email ? `📧 ${u.email}` : `ID: ${u.username}`}
+
+                  {/* High-Contrast Bold Connected Gmail Box (Crystal Clear, Never Pale/Faded) */}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="inline-flex flex-wrap items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 text-white border-2 border-emerald-500 shadow-sm">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
+                        Active Logged-In Gmail:
+                      </span>
+                      <span className="text-sm sm:text-base font-black text-white tracking-wide break-all">
+                        {connectedEmail}
+                      </span>
+                    </div>
+
+                    {quotaInfo && (
+                      <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs font-black">
+                        <span>Storage Used:</span>
+                        <span>
+                          {formatBytesToGB(quotaInfo.usageBytes)} / {formatBytesToGB(quotaInfo.limitBytes)} ({quotaPercent}%)
+                        </span>
+                      </div>
+                    )}
                   </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
-      {/* Search, Category Filter & Mobile-Responsive View Switcher Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-3">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          {/* Search Input */}
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              placeholder="پارٹی کا نام، رقم، TID، اسٹاف کا نام یا Gmail تلاش کریں..."
-              className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+                  {/* 15GB Progress Bar when connected */}
+                  {quotaInfo && (
+                    <div className="w-full max-w-md pt-0.5">
+                      <div className="h-2.5 w-full bg-slate-100 rounded-full overflow-hidden border border-slate-300">
+                        <div
+                          className={`h-full transition-all duration-500 ${
+                            quotaPercent > 85
+                              ? 'bg-rose-600'
+                              : quotaPercent > 65
+                              ? 'bg-amber-500'
+                              : 'bg-emerald-600'
+                          }`}
+                          style={{ width: `${quotaPercent}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
 
-          {/* Date Filter */}
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <input
-                type="date"
-                value={selectedDateFilter}
-                onChange={e => setSelectedDateFilter(e.target.value)}
-                className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-            {selectedDateFilter && (
-              <button
-                type="button"
-                onClick={() => setSelectedDateFilter('')}
-                className="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer"
-              >
-                Clear Date
-              </button>
-            )}
-          </div>
-
-          {/* Mobile-First Adjustable View Mode Switcher (List View + Grid 1x, 2x, 3x) */}
-          <div className="flex items-center justify-between sm:justify-end gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
-            <span className="text-[10px] font-black text-slate-500 px-2 hidden xl:inline">
-              SCREEN VIEW:
-            </span>
-
-            {/* Grid 1x: Full-width large card on mobile */}
-            <button
-              type="button"
-              onClick={() => handleChangeViewMode('grid_1')}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                viewMode === 'grid_1'
-                  ? 'bg-white text-indigo-700 shadow-sm border border-slate-200/80'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title="1 Large Card per row on mobile (Best for reading TID & text)"
-            >
-              <Square className="w-3.5 h-3.5" />
-              <span>1x Large</span>
-            </button>
-
-            {/* Grid 2x: 2 columns on mobile (Default) */}
-            <button
-              type="button"
-              onClick={() => handleChangeViewMode('grid_2')}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                viewMode === 'grid_2'
-                  ? 'bg-white text-indigo-700 shadow-sm border border-slate-200/80'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title="2 Cards per row on mobile (Standard Grid)"
-            >
-              <Columns2 className="w-3.5 h-3.5" />
-              <span>2x Grid</span>
-            </button>
-
-            {/* Grid 3x: 3 compact thumbnails per row on mobile */}
-            <button
-              type="button"
-              onClick={() => handleChangeViewMode('grid_3')}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                viewMode === 'grid_3'
-                  ? 'bg-white text-indigo-700 shadow-sm border border-slate-200/80'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title="3 Compact Cards per row on mobile"
-            >
-              <Grid3X3 className="w-3.5 h-3.5" />
-              <span>3x Mini</span>
-            </button>
-
-            {/* List View: Detailed horizontal row list */}
-            <button
-              type="button"
-              onClick={() => handleChangeViewMode('list')}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                viewMode === 'list'
-                  ? 'bg-white text-indigo-700 shadow-sm border border-slate-200/80'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title="Detailed List View"
-            >
-              <ListIcon className="w-3.5 h-3.5" />
-              <span>List</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Category Filter Pills & Summary Stats */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-            <button
-              type="button"
-              onClick={() => setSelectedCategory('all')}
-              className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all shrink-0 cursor-pointer ${
-                selectedCategory === 'all'
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              All Categories ({receipts.length})
-            </button>
-
-            {(Object.keys(CATEGORY_META) as ReceiptCategory[]).map(catKey => {
-              const meta = CATEGORY_META[catKey];
-              const isSelected = selectedCategory === catKey;
-              return (
+              {/* Right: Upload Screenshot Button + Switch Gmail + Disconnect Controls */}
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                 <button
-                  key={catKey}
                   type="button"
-                  onClick={() => setSelectedCategory(isSelected ? 'all' : catKey)}
-                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all shrink-0 cursor-pointer flex items-center gap-1.5 ${
-                    isSelected
+                  onClick={() => setShowUploadModal(true)}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm shadow-md shadow-emerald-600/25 transition-all cursor-pointer active:scale-95"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>+ Upload Screenshot (تصویر اپلوڈ کریں)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSignInWithGoogle}
+                  disabled={isConnectingGoogle}
+                  className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 font-black text-xs transition-all cursor-pointer active:scale-95 disabled:opacity-60"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48">
+                    <path
+                      fill="#EA4335"
+                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                    />
+                    <path
+                      fill="#4285F4"
+                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                    />
+                  </svg>
+                  <span>
+                    {isConnectingGoogle ? 'Opening Google...' : 'Switch Gmail'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUploadModal(false);
+                    setSelectedFile(null);
+                    setSelectedFilePreview('');
+                    handleDisconnectDrive();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-black transition-colors cursor-pointer"
+                  title="Disconnect Current Google Drive Session"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Logout Gmail</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Store Admin Team Overview: Connected Staff Gmails & Quick Staff Filter */}
+          {isStoreAdmin && (
+            <div className="bg-white rounded-2xl border border-indigo-200/80 p-4 shadow-sm space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center">
+                    <Users className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-xs sm:text-sm font-black text-slate-900">
+                      Store Admin Staff Inspection — اسٹاف کی کنیکٹڈ Gmail اور تصاویر چیک کریں
+                    </h2>
+                    <p className="text-[11px] text-slate-600">
+                      جس اسٹاف ممبر پر کلک کریں گے اس کی اپلوڈ کردہ تمام سینڈنگ/رسیونگ اور بلز کی تصاویر فلٹر ہو جائیں گی۔
+                    </p>
+                  </div>
+                </div>
+                <span className="text-[11px] font-black text-indigo-800 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200 self-start sm:self-center">
+                  Total Receipts: {receipts.length}
+                </span>
+              </div>
+
+              {/* Clickable Staff Filter Pills showing each Staff Member & their connected Gmail in bold contrast */}
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setSelectedStaffFilter('all')}
+                  className={`px-3 py-2 rounded-xl text-xs font-black border transition-all shrink-0 cursor-pointer flex items-center gap-1.5 ${
+                    selectedStaffFilter === 'all'
                       ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
                   }`}
                 >
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      isSelected ? 'bg-white' : meta.dotClass
-                    }`}
-                  />
-                  <span>{meta.urduLabel}</span>
+                  <Users className="w-3.5 h-3.5" />
+                  <span>All Team ({receipts.length})</span>
                 </button>
-              );
-            })}
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedStaffFilter('mine')}
+                  className={`px-3 py-2 rounded-xl text-xs font-black border transition-all shrink-0 cursor-pointer flex items-center gap-1.5 ${
+                    selectedStaffFilter === 'mine'
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                      : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>My Uploads</span>
+                </button>
+
+                {uploaderOptions.map(u => {
+                  const isSelected = selectedStaffFilter.toLowerCase() === u.username.toLowerCase();
+                  return (
+                    <button
+                      key={u.username}
+                      type="button"
+                      onClick={() =>
+                        setSelectedStaffFilter(isSelected ? 'all' : u.username)
+                      }
+                      className={`px-3 py-1.5 rounded-xl text-left border transition-all shrink-0 cursor-pointer ${
+                        isSelected
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                          : 'bg-slate-50 text-slate-900 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-black">{u.name}</span>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.2 rounded font-black ${
+                            isSelected
+                              ? 'bg-white/20 text-white'
+                              : 'bg-indigo-100 text-indigo-800'
+                          }`}
+                        >
+                          {u.count} SS
+                        </span>
+                      </div>
+                      <div
+                        className={`text-[11px] font-bold truncate max-w-[200px] ${
+                          isSelected ? 'text-white' : 'text-slate-800'
+                        }`}
+                      >
+                        {u.email ? `📧 ${u.email}` : `ID: ${u.username}`}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Search, Category Filter & Mobile-Responsive View Switcher Bar */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-3">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              {/* Search Input */}
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  placeholder="پارٹی کا نام، رقم، TID، اسٹاف کا نام یا Gmail تلاش کریں..."
+                  className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Date Filter */}
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <input
+                    type="date"
+                    value={selectedDateFilter}
+                    onChange={e => setSelectedDateFilter(e.target.value)}
+                    className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                {selectedDateFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDateFilter('')}
+                    className="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer"
+                  >
+                    Clear Date
+                  </button>
+                )}
+              </div>
+
+              {/* Mobile-First Adjustable View Mode Switcher (List View + Grid 1x, 2x, 3x) */}
+              <div className="flex items-center justify-between sm:justify-end gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                <span className="text-[10px] font-black text-slate-500 px-2 hidden xl:inline">
+                  SCREEN VIEW:
+                </span>
+
+                {/* Grid 1x: Full-width large card on mobile */}
+                <button
+                  type="button"
+                  onClick={() => handleChangeViewMode('grid_1')}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    viewMode === 'grid_1'
+                      ? 'bg-white text-indigo-700 shadow-sm border border-slate-200/80'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="1 Large Card per row on mobile (Best for reading TID & text)"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  <span>1x Large</span>
+                </button>
+
+                {/* Grid 2x: 2 columns on mobile (Default) */}
+                <button
+                  type="button"
+                  onClick={() => handleChangeViewMode('grid_2')}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    viewMode === 'grid_2'
+                      ? 'bg-white text-indigo-700 shadow-sm border border-slate-200/80'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="2 Cards per row on mobile (Standard Grid)"
+                >
+                  <Columns2 className="w-3.5 h-3.5" />
+                  <span>2x Grid</span>
+                </button>
+
+                {/* Grid 3x: 3 compact thumbnails per row on mobile */}
+                <button
+                  type="button"
+                  onClick={() => handleChangeViewMode('grid_3')}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    viewMode === 'grid_3'
+                      ? 'bg-white text-indigo-700 shadow-sm border border-slate-200/80'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="3 Compact Cards per row on mobile"
+                >
+                  <Grid3X3 className="w-3.5 h-3.5" />
+                  <span>3x Mini</span>
+                </button>
+
+                {/* List View: Detailed horizontal row list */}
+                <button
+                  type="button"
+                  onClick={() => handleChangeViewMode('list')}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    viewMode === 'list'
+                      ? 'bg-white text-indigo-700 shadow-sm border border-slate-200/80'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="Detailed List View"
+                >
+                  <ListIcon className="w-3.5 h-3.5" />
+                  <span>List</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Category Filter Pills & Summary Stats */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategory('all')}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all shrink-0 cursor-pointer ${
+                    selectedCategory === 'all'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  All Categories ({receipts.length})
+                </button>
+
+                {(Object.keys(CATEGORY_META) as ReceiptCategory[]).map(catKey => {
+                  const meta = CATEGORY_META[catKey];
+                  const isSelected = selectedCategory === catKey;
+                  return (
+                    <button
+                      key={catKey}
+                      type="button"
+                      onClick={() => setSelectedCategory(isSelected ? 'all' : catKey)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all shrink-0 cursor-pointer flex items-center gap-1.5 ${
+                        isSelected
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          isSelected ? 'bg-white' : meta.dotClass
+                        }`}
+                      />
+                      <span>{meta.urduLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-3 text-[11px] font-bold text-slate-600">
+                <span>
+                  Showing: <strong className="text-slate-900">{summaryStats.totalCount}</strong> SS
+                </span>
+                <span>
+                  Total Amount:{' '}
+                  <strong className="text-emerald-700">
+                    Rs. {summaryStats.totalAmount.toLocaleString()}
+                  </strong>
+                </span>
+              </div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3 text-[11px] font-bold text-slate-600">
-            <span>
-              Showing: <strong className="text-slate-900">{summaryStats.totalCount}</strong> SS
-            </span>
-            <span>
-              Total Amount:{' '}
-              <strong className="text-emerald-700">
-                Rs. {summaryStats.totalAmount.toLocaleString()}
-              </strong>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Empty State */}
-      {filteredReceipts.length === 0 ? (
-        <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-8 sm:p-12 text-center space-y-4">
-          <div className="w-16 h-16 rounded-2xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center mx-auto">
-            <FileImage className="w-8 h-8" />
-          </div>
-          <div className="space-y-1 max-w-md mx-auto">
-            <h3 className="text-base font-black text-slate-900">
-              کوئی سکرین شاٹ یا رسید موجود نہیں ہے
-            </h3>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              اپنے 15GB Google Drive میں سینڈنگ، رسیونگ یا بل ادائیگی کا پہلا سکرین شاٹ محفوظ کرنے کیلئے{' '}
-              <strong>+ Upload Screenshot</strong> بٹن پر کلک کریں۔
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => setShowUploadModal(true)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              <span>+ Upload First Screenshot</span>
-            </button>
-            {!accessToken && (
-              <button
-                type="button"
-                onClick={handleSignInWithGoogle}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold cursor-pointer"
-              >
-                <span>Sign in with Google</span>
-              </button>
-            )}
-          </div>
-        </div>
-      ) : viewMode === 'list' ? (
+          {/* Empty State */}
+          {filteredReceipts.length === 0 ? (
+            <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-8 sm:p-12 text-center space-y-4">
+              <div className="w-16 h-16 rounded-2xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center mx-auto">
+                <FileImage className="w-8 h-8" />
+              </div>
+              <div className="space-y-1 max-w-md mx-auto">
+                <h3 className="text-base font-black text-slate-900">
+                  کوئی سکرین شاٹ یا رسید موجود نہیں ہے
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  اپنے کنیکٹڈ Google Drive ({connectedEmail}) میں سینڈنگ، رسیونگ یا بل ادائیگی کا پہلا سکرین شاٹ محفوظ کرنے کیلئے نیچے بٹن پر کلک کریں۔
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowUploadModal(true)}
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-black shadow-md cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>+ Upload First Screenshot</span>
+                </button>
+              </div>
+            </div>
+          ) : viewMode === 'list' ? (
         /* ==================== LIST VIEW (فہرست ویو) ==================== */
         <div className="space-y-2.5">
           {filteredReceipts.map(receipt => {
@@ -1446,25 +1530,26 @@ export const GoogleDriveVaultView: React.FC = () => {
           })}
         </div>
       )}
+        </>
+      )}
 
-      {/* ==================== UPLOAD SCREENSHOT MODAL ==================== */}
-      {showUploadModal && (
+      {/* ==================== UPLOAD SCREENSHOT MODAL (ONLY WHEN GMAIL IS LOGGED IN) ==================== */}
+      {isDriveConnected && showUploadModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 my-auto animate-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
                   <Upload className="w-5 h-5" />
                 </div>
                 <div>
                   <h3 className="text-sm sm:text-base font-black text-slate-900">
                     Upload Receipt / Bill Screenshot
                   </h3>
-                  <p className="text-[11px] text-slate-500">
-                    {connectedEmail
-                      ? `Saving directly to: ${connectedEmail}`
-                      : 'Select screenshot & connect your 15GB Google Drive'}
-                  </p>
+                  <div className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-slate-900 text-white border border-emerald-500 text-[11px] font-black">
+                    <span className="text-emerald-300">Gmail:</span>
+                    <span className="text-white">{connectedEmail}</span>
+                  </div>
                 </div>
               </div>
               <button
