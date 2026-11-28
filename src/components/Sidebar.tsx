@@ -240,6 +240,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     { id: 'customer', label: 'Customer Ledger', icon: Users },
     { id: 'pos', label: 'New Sale (POS Counter)', icon: ShoppingCart },
     { id: 'monthly_summary', label: 'Monthly Cash & Trends', icon: TrendingUp },
+    { id: 'google_drive_vault', label: 'Google Drive Receipt Vault', icon: Cloud },
     { id: 'staff_management', label: 'Staff & Users', icon: UserCheck },
     { id: 'permissions', label: 'Permissions (Lock/Unlock)', icon: Lock },
     { id: 'deleted_history', label: 'Deleted Logs (Trash)', icon: Trash2 }
@@ -389,8 +390,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                     : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : isOptionLocked ? 'text-rose-400' : 'text-slate-400'}`} />
+                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : isOptionLocked ? 'text-rose-400' : item.id === 'google_drive_vault' ? 'text-emerald-400' : 'text-slate-400'}`} />
                 <span className="truncate flex-1 text-left">{item.label}</span>
+                {!isOptionLocked && item.id === 'google_drive_vault' && (
+                  <span className="text-[9px] px-1.5 py-0.5 bg-emerald-500/20 text-emerald-300 rounded-full border border-emerald-500/40 font-bold shrink-0">
+                    15GB
+                  </span>
+                )}
                 {isOptionLocked && (
                   <span className="text-[9px] px-1.5 py-0.5 bg-rose-500/20 text-rose-300 rounded-full border border-rose-500/40 font-bold shrink-0 flex items-center gap-0.5">
                     <Lock className="w-2.5 h-2.5" />

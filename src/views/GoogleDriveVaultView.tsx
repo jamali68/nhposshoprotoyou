@@ -146,9 +146,15 @@ export const GoogleDriveVaultView: React.FC = () => {
       currentUser?.isGoogleUser
   );
 
-  // Check Super Admin package permission for 15GB Google Drive Vault
+  // Check Super Admin package permission AND Store Admin staff permission for 15GB Google Drive Vault
   const syncPolicy = superAdminService.getShopEffectiveSyncPolicy(shopId);
-  const isVaultAllowed = currentUser?.role === 'super_admin' || syncPolicy.allowGoogleDriveVault;
+  const userLockCheck = superAdminService.isModuleUnlockedForUser('google_drive_vault', {
+    ...currentUser,
+    shopId
+  });
+  const isVaultAllowed =
+    currentUser?.role === 'super_admin' ||
+    (syncPolicy.allowGoogleDriveVault && userLockCheck.unlocked);
 
   // View Mode (Persisted in localStorage so user's preferred mobile layout is remembered)
   const [viewMode, setViewMode] = useState<VaultViewMode>(() => {
@@ -645,6 +651,7 @@ export const GoogleDriveVaultView: React.FC = () => {
   }, [filteredReceipts]);
 
   if (!isVaultAllowed) {
+    const isAdminLock = userLockCheck.lockedBy === 'admin';
     return (
       <div className="max-w-lg mx-auto my-8 bg-white rounded-3xl border border-rose-200 p-6 sm:p-8 text-center shadow-lg space-y-4">
         <div className="w-16 h-16 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
@@ -654,7 +661,9 @@ export const GoogleDriveVaultView: React.FC = () => {
           🔒 15GB Google Drive Receipt Vault Locked
         </h2>
         <p className="text-xs text-slate-600 leading-relaxed">
-          آپ کے موجودہ پیکج پر 15GB Google Drive Receipt &amp; Bill Screenshot Vault سپر ایڈمن کی جانب سے لاک ہے۔ ان لاک کروانے کیلئے اپنا پیکج اپگریڈ کریں۔
+          {isAdminLock
+            ? 'یہ آپشن دکان کے ایڈمن کی جانب سے آپ کے اسٹاف اکاؤنٹ کیلئے لاک (Locked) کیا گیا ہے۔ ان لاک کروانے کیلئے ایڈمن سے رابطہ کریں۔'
+            : 'آپ کے موجودہ پیکج پر 15GB Google Drive Receipt & Bill Screenshot Vault سپر ایڈمن کی جانب سے لاک ہے۔ ان لاک کروانے کیلئے اپنا پیکج اپگریڈ کریں۔'}
         </p>
         <button
           type="button"

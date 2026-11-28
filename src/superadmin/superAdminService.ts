@@ -278,7 +278,8 @@ export const DEFAULT_SHOP_STAFF_PERMISSIONS: ShopStaffPermissionsConfig = {
         customer: true,
         pos: true,
         monthly_summary: true,
-        deleted_history: false
+        deleted_history: false,
+        google_drive_vault: true
       },
       actions: {
         allowAddEntry: true,
@@ -300,7 +301,8 @@ export const DEFAULT_SHOP_STAFF_PERMISSIONS: ShopStaffPermissionsConfig = {
         customer: false,
         pos: true,
         monthly_summary: false,
-        deleted_history: false
+        deleted_history: false,
+        google_drive_vault: true
       },
       actions: {
         allowAddEntry: true,
@@ -322,7 +324,8 @@ export const DEFAULT_SHOP_STAFF_PERMISSIONS: ShopStaffPermissionsConfig = {
         customer: true,
         pos: true,
         monthly_summary: false,
-        deleted_history: false
+        deleted_history: false,
+        google_drive_vault: true
       },
       actions: {
         allowAddEntry: true,
@@ -631,8 +634,14 @@ export const superAdminService = {
     if (cfg.globalModules[effectiveModId] === false) {
       return false;
     }
+    if (effectiveModId === 'google_drive_vault' && cfg.featurePermissions?.allowGoogleDriveVault === false) {
+      return false;
+    }
     // Check the shop's active package tier permissions
     const shopOvr = (shopId && cfg.shopPackageOverrides?.[shopId]) || {};
+    if (effectiveModId === 'google_drive_vault' && typeof shopOvr.allowGoogleDriveVault === 'boolean') {
+      return shopOvr.allowGoogleDriveVault;
+    }
     let docPkg: ShopPackageType | undefined;
     if (shopId) {
       try {
@@ -648,6 +657,12 @@ export const superAdminService = {
       cfg.packageDefaults?.[pkgType] ||
       DEFAULT_PACKAGE_POLICIES[pkgType] ||
       DEFAULT_PACKAGE_POLICIES.free;
+    if (effectiveModId === 'google_drive_vault') {
+      if (typeof tierPolicy.packageModules?.google_drive_vault === 'boolean') {
+        return tierPolicy.packageModules.google_drive_vault && tierPolicy.allowGoogleDriveVault !== false;
+      }
+      return tierPolicy.allowGoogleDriveVault !== false;
+    }
     if (tierPolicy.packageModules && typeof tierPolicy.packageModules[effectiveModId] === 'boolean') {
       return tierPolicy.packageModules[effectiveModId] !== false;
     }
