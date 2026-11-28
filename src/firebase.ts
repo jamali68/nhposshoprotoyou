@@ -9,8 +9,7 @@ import {
 } from 'firebase/auth';
 import {
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
   setLogLevel,
   doc,
   collection,
@@ -42,20 +41,13 @@ if (typeof window !== 'undefined') {
 const app = initializeApp(firebaseConfig);
 
 const isBrowser = typeof window !== 'undefined';
-const hasIndexedDB = isBrowser && typeof window.indexedDB !== 'undefined';
 
 export const db = initializeFirestore(
   app,
   {
     ignoreUndefinedProperties: true,
     ...(isBrowser ? { experimentalAutoDetectLongPolling: true } : {}),
-    ...(hasIndexedDB
-      ? {
-          localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager()
-          })
-        }
-      : {})
+    localCache: memoryLocalCache()
   },
   firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
     ? firebaseConfig.firestoreDatabaseId

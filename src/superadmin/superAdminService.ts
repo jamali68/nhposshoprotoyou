@@ -91,7 +91,8 @@ import {
 
 export const MASTER_EMAILS = [
   'helpgoodforyouofficial@gmail.com',
-  'aliimtiaz1126@gmail.com'
+  'aliimtiaz1126@gmail.com',
+  'imtiazali11242026@gmail.com'
 ];
 export const MASTER_SUPER_ADMIN_EMAILS = MASTER_EMAILS;
 export const MASTER_EMAIL = MASTER_EMAILS[0];

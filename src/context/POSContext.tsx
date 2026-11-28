@@ -901,7 +901,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const shopKey = `taj_pos_next_sync_${currentShopId || 'default'}`;
       const stored = localStorage.getItem(shopKey) || localStorage.getItem('taj_pos_next_sync_global');
       const parsed = stored ? parseInt(stored, 10) : 0;
-      if (parsed > 0 && parsed <= now + AUTO_SYNC_DURATION_MS) {
+      if (parsed > now + 45000 && parsed <= now + AUTO_SYNC_DURATION_MS) {
         try {
           localStorage.setItem(shopKey, String(parsed));
           localStorage.setItem('taj_pos_next_sync_global', String(parsed));
@@ -1026,7 +1026,13 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return swResult.flushedIds.length;
   }, [currentShopId, isDemoMode]);
 
+  const shortRetryTimerRef = useRef<any>(null);
+
   const resetSyncTimer30m = useCallback(() => {
+    if (shortRetryTimerRef.current) {
+      clearTimeout(shortRetryTimerRef.current);
+      shortRetryTimerRef.current = null;
+    }
     const currentPolicy = superAdminService.getShopEffectiveSyncPolicy(currentShopId || undefined);
     const intervalMins = Math.max(1, currentPolicy.autoSyncIntervalMinutes || 30);
     const durationMs = intervalMins * 60 * 1000;
@@ -1045,25 +1051,51 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     syncStateToBgIdb(undefined, false, nextTarget);
   }, [currentShopId, syncStateToBgIdb]);
 
-  // If a sync fails or partially fails while online, retry in 30s instead of waiting a full 15m/30m cycle
-  // Keep waitingForOnline = true in IndexedDB when pending entries remain so locking/closing the phone
-  // still lets the Service Worker flush them automatically as soon as internet stabilizes!
+  // If a sync fails or partially fails while online, schedule a quiet background retry in 30s
+  // WITHOUT overwriting the main 15m (Pro) / 20m (Basic) / 30m (Free) package timer in the UI!
+  // Also keeps waitingForOnline = true in IndexedDB when pending entries remain so locking/closing
+  // the phone still lets the Service Worker flush them automatically as soon as internet stabilizes!
   const scheduleShortRetrySync = useCallback(
     (delayMs: number = 30000) => {
-      const nextTarget = Date.now() + delayMs;
-      nextSyncAtRef.current = nextTarget;
-      setNextSyncRemainingSec(Math.max(1, Math.ceil(delayMs / 1000)));
+      const nowMs = Date.now();
+      // If the main package timer already reached 00:00, restart the full package timer cycle (15m/20m/30m)
+      // so the UI timer always displays the shop's real package interval instead of getting stuck on 0m 30s!
+      if (nowMs >= nextSyncAtRef.current || nextSyncAtRef.current - nowMs <= 35000) {
+        const currentPolicy = superAdminService.getShopEffectiveSyncPolicy(currentShopId || undefined);
+        const intervalMins = Math.max(1, currentPolicy.autoSyncIntervalMinutes || 30);
+        const fullTarget = nowMs + intervalMins * 60 * 1000;
+        nextSyncAtRef.current = fullTarget;
+        setNextSyncRemainingSec(intervalMins * 60);
+        try {
+          if (currentShopId) {
+            localStorage.setItem(`taj_pos_next_sync_${currentShopId}`, String(fullTarget));
+          }
+          localStorage.setItem('taj_pos_next_sync_global', String(fullTarget));
+        } catch {}
+      }
+
       const hasRemaining = pendingSyncQueueRef.current.length > 0;
       try {
-        if (currentShopId) {
-          localStorage.setItem(`taj_pos_next_sync_${currentShopId}`, String(nextTarget));
-          if (hasRemaining) {
-            localStorage.setItem(`taj_pos_waiting_online_${currentShopId}`, 'true');
-          }
+        if (currentShopId && hasRemaining) {
+          localStorage.setItem(`taj_pos_waiting_online_${currentShopId}`, 'true');
         }
-        localStorage.setItem('taj_pos_next_sync_global', String(nextTarget));
       } catch {}
-      syncStateToBgIdb(undefined, hasRemaining, nextTarget);
+      syncStateToBgIdb(undefined, hasRemaining, nextSyncAtRef.current);
+
+      if (shortRetryTimerRef.current) {
+        clearTimeout(shortRetryTimerRef.current);
+      }
+      shortRetryTimerRef.current = setTimeout(() => {
+        shortRetryTimerRef.current = null;
+        if (
+          typeof navigator !== 'undefined' &&
+          navigator.onLine &&
+          !isSyncingRef.current &&
+          pendingSyncQueueRef.current.length > 0
+        ) {
+          void syncNowRef.current(false);
+        }
+      }, delayMs);
     },
     [currentShopId, syncStateToBgIdb]
   );
@@ -2669,6 +2701,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     return () => {
       clearInterval(watcherInterval);
+      if (shortRetryTimerRef.current) {
+        clearTimeout(shortRetryTimerRef.current);
+        shortRetryTimerRef.current = null;
+      }
       window.removeEventListener('offline', handleOfflineEvent);
       window.removeEventListener('online', handleOnlineEvent);
       window.removeEventListener('pagehide', handlePageHide);
