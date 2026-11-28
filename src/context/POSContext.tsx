@@ -45,6 +45,7 @@ import {
   withTimeout,
   patchFirestoreDocDirect,
   deleteFirestoreDocDirect,
+  getFirestoreDocDirect,
   ensureParentShopDocDirect,
   DirectRestResult
 } from '../utils/bgSyncStore';
@@ -2963,11 +2964,18 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (regLocal) {
           const regMap = JSON.parse(regLocal);
           const mappedId = regMap[cleanEmail];
-          if (mappedId) {
+          if (mappedId && mappedId !== 'demo_shop_shared') {
             const localShop = localStorage.getItem(`taj_pos_shop_${mappedId}`);
             if (localShop) {
-              existingShop = JSON.parse(localShop);
-              matchedShopId = mappedId;
+              const parsed = JSON.parse(localShop);
+              if (
+                parsed &&
+                parsed.id !== 'demo_shop_shared' &&
+                (!parsed.owner_email || parsed.owner_email.toLowerCase() === cleanEmail)
+              ) {
+                existingShop = parsed;
+                matchedShopId = mappedId;
+              }
             }
           }
         }
@@ -2981,7 +2989,12 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (local) {
           try {
             const parsed = JSON.parse(local);
-            if (!parsed.owner_email || parsed.owner_email.toLowerCase() === cleanEmail || isSuperAdminUser) {
+            if (
+              parsed &&
+              parsed.id !== 'demo_shop_shared' &&
+              parsed.owner_email &&
+              parsed.owner_email.toLowerCase() === cleanEmail
+            ) {
               existingShop = parsed;
               matchedShopId = parsed.id || shopId;
             }
@@ -2989,124 +3002,200 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       }
 
-      // 2. FIRESTORE PERSISTENT SERVER DATABASE LOOKUP (Only when online!)
+      const authRestTarget = {
+        projectId: firebaseConfig.projectId,
+        databaseId: firebaseConfig.firestoreDatabaseId || '(default)',
+        apiKey: firebaseConfig.apiKey,
+        authToken: null as string | null
+      };
+
+      // Resilient single-doc reader: tries Firestore SDK (2.2s timeout), then falls back to Direct REST GET (4.5s timeout)
+      const fetchDocResilient = async (colName: string, docKey: string): Promise<Record<string, any> | null> => {
+        if (!docKey) return null;
+        try {
+          const snap = await withTimeout(
+            getDoc(doc(db, colName, docKey)),
+            2200,
+            `getDoc:${colName}/${docKey}`
+          );
+          if (snap && snap.exists()) {
+            return snap.data() as Record<string, any>;
+          }
+          if (snap && !snap.exists()) {
+            return null;
+          }
+        } catch {
+          // SDK WebChannel stalled or errored — fall back to Direct REST GET immediately
+        }
+        try {
+          const restRes = await getFirestoreDocDirect(
+            authRestTarget,
+            `${encodeURIComponent(colName)}/${encodeURIComponent(docKey)}`,
+            4500
+          );
+          if (restRes.ok && restRes.exists && restRes.data) {
+            return restRes.data;
+          }
+        } catch {}
+        return null;
+      };
+
+      const mergeShopWithRegistry = (
+        shopData: Partial<ShopProfile> | null | undefined,
+        regData: Record<string, any> | null | undefined,
+        fallbackId: string
+      ): ShopProfile => {
+        const finalId = shopData?.id || regData?.shop_id || fallbackId;
+        const mergedHash =
+          shopData?.passwordHash ||
+          (shopData as any)?.password_hash ||
+          regData?.password_hash ||
+          regData?.passwordHash;
+        const mergedSalt =
+          shopData?.passwordSalt ||
+          (shopData as any)?.password_salt ||
+          regData?.password_salt ||
+          regData?.passwordSalt;
+        const mergedPlain = shopData?.password || regData?.password;
+        return {
+          ...(shopData as ShopProfile),
+          id: finalId,
+          shop_name: shopData?.shop_name || regData?.shop_name || '',
+          owner_name:
+            shopData?.owner_name ||
+            regData?.owner_name ||
+            displayName ||
+            cleanEmail.split('@')[0],
+          owner_email: shopData?.owner_email || regData?.email || cleanEmail,
+          owner_uid: shopData?.owner_uid || finalId,
+          google_uid: shopData?.google_uid || regData?.google_uid || googleUid,
+          google_verified: shopData?.google_verified ?? regData?.google_verified ?? false,
+          google_verified_at: shopData?.google_verified_at || regData?.google_verified_at,
+          passwordHash: mergedHash,
+          passwordSalt: mergedSalt,
+          password: mergedPlain,
+          password_configured: Boolean(
+            mergedHash ||
+              shopData?.password_configured ||
+              regData?.password_configured ||
+              (mergedPlain && mergedPlain !== '123456')
+          ),
+          phone: shopData?.phone || regData?.phone || '',
+          province: shopData?.province || regData?.province || '',
+          district: shopData?.district || regData?.district || '',
+          city: shopData?.city || regData?.city || '',
+          address: shopData?.address || regData?.address || '',
+          package_type: shopData?.package_type || regData?.package_type,
+          auto_sync_interval_minutes:
+            shopData?.auto_sync_interval_minutes ?? regData?.auto_sync_interval_minutes,
+          daily_manual_bypass_limit:
+            shopData?.daily_manual_bypass_limit ?? regData?.daily_manual_bypass_limit,
+          created_at:
+            shopData?.created_at ||
+            regData?.account_created_at ||
+            regData?.created_at ||
+            new Date().toISOString()
+        };
+      };
+
+      // 2. FIRESTORE PERSISTENT SERVER DATABASE LOOKUP (SDK + Direct REST Fallback!)
       const firestoreLookup = async (): Promise<ShopProfile | null> => {
         if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
-        // A. Check account_registry by cleanEmailKey
-        const regDoc = await getDoc(doc(db, 'account_registry', cleanEmailKey));
-        if (regDoc.exists()) {
-          const regData = regDoc.data();
-          serverRegistryData = regData;
-          if (regData?.shop_id) {
-            const sDoc = await getDoc(doc(db, 'shops', regData.shop_id));
-            if (sDoc.exists()) {
-              matchedShopId = regData.shop_id;
-              const shopData = sDoc.data() as ShopProfile;
-              return {
-                ...shopData,
-                passwordHash: shopData.passwordHash || regData.password_hash,
-                passwordSalt: shopData.passwordSalt || regData.password_salt,
-                password: shopData.password || regData.password,
-                google_uid: shopData.google_uid || regData.google_uid,
-                google_verified: shopData.google_verified ?? regData.google_verified ?? true
-              };
-            }
-          }
 
-          // Reconstruct shop profile if shops collection was partially populated
-          if (regData?.shop_name) {
-            matchedShopId = regData.shop_id || shopId;
-            return {
-              id: matchedShopId,
-              shop_name: regData.shop_name,
-              owner_name: regData.owner_name || displayName || cleanEmail.split('@')[0],
-              owner_email: cleanEmail,
-              owner_uid: matchedShopId,
-              google_uid: regData.google_uid || googleUid,
-              google_verified: regData.google_verified ?? true,
-              google_verified_at: regData.google_verified_at || new Date().toISOString(),
-              passwordHash: regData.password_hash,
-              passwordSalt: regData.password_salt,
-              password_configured: regData.password_configured,
-              password: regData.password || (regData.password_hash ? undefined : '123456'),
-              created_at: regData.account_created_at || regData.created_at || new Date().toISOString()
-            } as ShopProfile;
+        // A. Fetch account_registry/{cleanEmailKey} and shops/{shopId} in parallel for instant lookup
+        const [regDataDirect, shopDataDirect] = await Promise.all([
+          fetchDocResilient('account_registry', cleanEmailKey),
+          fetchDocResilient('shops', shopId)
+        ]);
+
+        if (regDataDirect) {
+          serverRegistryData = regDataDirect;
+          const targetId = regDataDirect.shop_id || shopId;
+          let targetShopData = targetId === shopId ? shopDataDirect : null;
+          if (!targetShopData && targetId) {
+            targetShopData = await fetchDocResilient('shops', targetId);
+          }
+          if (targetShopData || regDataDirect.shop_name) {
+            matchedShopId = targetId;
+            return mergeShopWithRegistry(targetShopData as ShopProfile, regDataDirect, targetId);
           }
         }
 
-        // B. Also check account_registry by google_uid if available (Duplicate account protection!)
+        if (shopDataDirect && shopDataDirect.shop_name) {
+          matchedShopId = shopId;
+          return mergeShopWithRegistry(shopDataDirect as ShopProfile, serverRegistryData, shopId);
+        }
+
+        // B. Check legacy shop ID (owner_<emailKey>)
+        const legacyShopData = await fetchDocResilient('shops', legacyShopId);
+        if (legacyShopData && legacyShopData.shop_name) {
+          matchedShopId = legacyShopId;
+          return mergeShopWithRegistry(legacyShopData as ShopProfile, serverRegistryData, legacyShopId);
+        }
+
+        // C. Also check account_registry by google_uid if available
         if (googleUid) {
           try {
             const uidQuery = query(collection(db, 'account_registry'), where('google_uid', '==', googleUid));
-            const uidSnap = await getDocs(uidQuery);
-            if (!uidSnap.empty) {
+            const uidSnap = await withTimeout(getDocs(uidQuery), 2500, 'uidQuery');
+            if (uidSnap && !uidSnap.empty) {
               const regData = uidSnap.docs[0].data();
               serverRegistryData = regData;
               if (regData?.shop_id) {
-                const sDoc = await getDoc(doc(db, 'shops', regData.shop_id));
-                if (sDoc.exists()) {
-                  matchedShopId = regData.shop_id;
-                  return sDoc.data() as ShopProfile;
-                }
+                const sData = await fetchDocResilient('shops', regData.shop_id);
+                matchedShopId = regData.shop_id;
+                return mergeShopWithRegistry(sData as ShopProfile, regData, regData.shop_id);
               }
             }
           } catch {}
         }
 
-        // C. Direct check on shops collection
-        const sSnap = await getDoc(doc(db, 'shops', shopId));
-        if (sSnap.exists()) {
-          matchedShopId = shopId;
-          return sSnap.data() as ShopProfile;
-        }
-
-        const legacySnap = await getDoc(doc(db, 'shops', legacyShopId));
-        if (legacySnap.exists()) {
-          matchedShopId = legacyShopId;
-          return legacySnap.data() as ShopProfile;
-        }
-
         // D. Query shops collection by owner_email in case shopId was saved under another key
         try {
           const emailShopQuery = query(collection(db, 'shops'), where('owner_email', '==', cleanEmail));
-          const emailShopSnap = await getDocs(emailShopQuery);
-          if (!emailShopSnap.empty) {
+          const emailShopSnap = await withTimeout(getDocs(emailShopQuery), 2500, 'emailShopQuery');
+          if (emailShopSnap && !emailShopSnap.empty) {
             const foundDoc = emailShopSnap.docs[0];
             matchedShopId = foundDoc.id;
-            return foundDoc.data() as ShopProfile;
+            return mergeShopWithRegistry(foundDoc.data() as ShopProfile, serverRegistryData, foundDoc.id);
           }
         } catch {}
 
         // E. Query account_registry by email in case cleanEmailKey differed
         try {
           const emailRegQuery = query(collection(db, 'account_registry'), where('email', '==', cleanEmail));
-          const emailRegSnap = await getDocs(emailRegQuery);
-          if (!emailRegSnap.empty) {
+          const emailRegSnap = await withTimeout(getDocs(emailRegQuery), 2500, 'emailRegQuery');
+          if (emailRegSnap && !emailRegSnap.empty) {
             const regData = emailRegSnap.docs[0].data();
             serverRegistryData = regData;
-            if (regData?.shop_id) {
-              const sDoc = await getDoc(doc(db, 'shops', regData.shop_id));
-              if (sDoc.exists()) {
-                matchedShopId = regData.shop_id;
-                return sDoc.data() as ShopProfile;
-              }
-            }
+            const targetId = regData?.shop_id || shopId;
+            const sData = await fetchDocResilient('shops', targetId);
+            matchedShopId = targetId;
+            return mergeShopWithRegistry(sData as ShopProfile, regData, targetId);
           }
         } catch {}
 
         return null;
       };
 
-      if ((!existingShop || !existingShop.shop_name || existingShop.shop_name.trim() === '') && (typeof navigator === 'undefined' || navigator.onLine)) {
+      if (
+        (!existingShop ||
+          !existingShop.shop_name ||
+          existingShop.shop_name.trim() === '' ||
+          (!existingShop.passwordHash && (!existingShop.password || existingShop.password === '123456'))) &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
         try {
-          const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000));
-          existingShop = await Promise.race([firestoreLookup(), timeoutPromise]);
+          const cloudShop = await withTimeout(firestoreLookup(), 7500, 'loginFirestoreLookup');
+          if (cloudShop && cloudShop.shop_name) {
+            existingShop = existingShop ? mergeShopWithRegistry(existingShop, cloudShop as any, cloudShop.id || matchedShopId) : cloudShop;
+          }
         } catch (e) {
           console.warn('Firestore lookup note:', e);
         }
       }
 
-      // 3. SPECIAL PROVISION FOR SUPER ADMIN (helpgoodforyouofficial@gmail.com & aliimtiaz1126@gmail.com)
+      // 3. SPECIAL PROVISION FOR SUPER ADMIN (helpgoodforyouofficial@gmail.com, aliimtiaz1126@gmail.com, imtiazali11242026@gmail.com)
       if (isSuperAdminUser) {
         if (!existingShop || !existingShop.shop_name || existingShop.shop_name.trim() === '' || existingShop.shop_name === 'My Shop' || existingShop.shop_name === 'New Shop') {
           existingShop = {
@@ -3117,7 +3206,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             owner_uid: matchedShopId || shopId,
             google_uid: googleUid || existingShop?.google_uid,
             google_verified: true,
-            password: existingShop?.password || serverRegistryData?.password || '123456',
+            password: existingShop?.password || serverRegistryData?.password || enteredPassword?.trim() || '123456',
             passwordHash: existingShop?.passwordHash || serverRegistryData?.password_hash,
             passwordSalt: existingShop?.passwordSalt || serverRegistryData?.password_salt,
             phone: existingShop?.phone || '03001234567',
@@ -3132,7 +3221,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             owner_email: cleanEmail,
             google_uid: googleUid || existingShop.google_uid,
             google_verified: true,
-            password: existingShop.password || serverRegistryData?.password || '123456',
+            password: existingShop.password || serverRegistryData?.password,
             passwordHash: existingShop.passwordHash || serverRegistryData?.password_hash,
             passwordSalt: existingShop.passwordSalt || serverRegistryData?.password_salt
           };
@@ -3196,11 +3285,17 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           const checkShopPassword = async (shopTarget: ShopProfile | null) => {
             const storedHash =
               shopTarget?.passwordHash ||
+              (shopTarget as any)?.password_hash ||
               serverRegistryData?.password_hash ||
+              serverRegistryData?.passwordHash ||
               shopTarget?.password ||
               serverRegistryData?.password ||
               '123456';
-            const salt = shopTarget?.passwordSalt || serverRegistryData?.password_salt;
+            const salt =
+              shopTarget?.passwordSalt ||
+              (shopTarget as any)?.password_salt ||
+              serverRegistryData?.password_salt ||
+              serverRegistryData?.passwordSalt;
             let res = await authApi.verifyOwnerPassword(cleanEmail, enteredPassword, storedHash, salt);
             if (!res.success) {
               const plainStored = shopTarget?.password || serverRegistryData?.password;
@@ -3218,12 +3313,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           let verifyResult = await checkShopPassword(existingShop);
 
           // If local cached password failed and we are online, fetch latest cloud record in case password was updated on another device
-          if (!verifyResult.success && typeof navigator !== 'undefined' && navigator.onLine) {
+          if (!verifyResult.success && (typeof navigator === 'undefined' || navigator.onLine)) {
             try {
-              const latestCloudShop = await Promise.race([
-                firestoreLookup(),
-                new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000))
-              ]);
+              const latestCloudShop = await withTimeout(firestoreLookup(), 6500, 'retryCloudPasswordLookup');
               if (latestCloudShop) {
                 const cloudVerify = await checkShopPassword(latestCloudShop);
                 if (cloudVerify.success) {
@@ -3347,7 +3439,18 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (isGoogleVerified && !existingShop.google_verified_at) {
           existingShop.google_verified_at = new Date().toISOString();
         }
-        existingShop.password = existingShop.password || '123456';
+        existingShop.passwordHash =
+          existingShop.passwordHash ||
+          (existingShop as any).password_hash ||
+          serverRegistryData?.password_hash;
+        existingShop.passwordSalt =
+          existingShop.passwordSalt ||
+          (existingShop as any).password_salt ||
+          serverRegistryData?.password_salt;
+        // Only fall back to '123456' when no PBKDF2 hash AND no plaintext password exist
+        if (!existingShop.passwordHash) {
+          existingShop.password = existingShop.password || '123456';
+        }
         existingShop.password_configured = Boolean(
           existingShop.passwordHash ||
           serverRegistryData?.password_hash ||
@@ -3399,7 +3502,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           localStorage.setItem('taj_pos_registry', JSON.stringify(reg));
         } catch {}
 
-        // 3. PERSISTENT SERVER DATABASE RECORD (Firestore):
+        // 3. PERSISTENT SERVER DATABASE RECORD (Firestore SDK + Direct REST Backup):
         // Save permanent verification record & account link in Firestore
         const nowIso = new Date().toISOString();
         const registryRecord = {
@@ -3421,9 +3524,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           last_login_method: isGoogleVerified ? 'google_oauth' : 'password'
         };
 
-        setDoc(doc(db, 'shops', activeShopId), sanitizeForFirestore(existingShop), { merge: true }).catch(() => {});
-        setDoc(doc(db, 'account_registry', cleanEmailKey), sanitizeForFirestore(registryRecord), { merge: true }).catch(() => {});
-        setDoc(doc(db, 'users', activeShopId), sanitizeForFirestore({
+        const cleanShopPayload = sanitizeForFirestore(existingShop);
+        const cleanRegPayload = sanitizeForFirestore(registryRecord);
+        const cleanUserPayload = sanitizeForFirestore({
           uid: activeShopId,
           email: cleanEmail,
           displayName: userObj.name,
@@ -3431,7 +3534,25 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           shopId: activeShopId,
           shopName: existingShop.shop_name,
           lastLogin: nowIso
-        }), { merge: true }).catch(() => {});
+        });
+
+        void (async () => {
+          try {
+            await withTimeout(
+              Promise.all([
+                setDoc(doc(db, 'shops', activeShopId), cleanShopPayload, { merge: true }),
+                setDoc(doc(db, 'account_registry', cleanEmailKey), cleanRegPayload, { merge: true }),
+                setDoc(doc(db, 'users', activeShopId), cleanUserPayload, { merge: true })
+              ]),
+              3500,
+              'loginPersistCloud'
+            );
+          } catch {
+            void patchFirestoreDocDirect(authRestTarget, `shops/${encodeURIComponent(activeShopId)}`, cleanShopPayload, 6000);
+            void patchFirestoreDocDirect(authRestTarget, `account_registry/${encodeURIComponent(cleanEmailKey)}`, cleanRegPayload, 6000);
+            void patchFirestoreDocDirect(authRestTarget, `users/${encodeURIComponent(activeShopId)}`, cleanUserPayload, 6000);
+          }
+        })();
 
         return { success: true, requiresOtp: false };
       }
@@ -4072,45 +4193,68 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         } catch {}
       }
 
-      // Check Firestore account_registry first (1 single read! Only check `shops/{shopId}` if not in account_registry)
+      const regRestTarget = {
+        projectId: firebaseConfig.projectId,
+        databaseId: firebaseConfig.firestoreDatabaseId || '(default)',
+        apiKey: firebaseConfig.apiKey,
+        authToken: null as string | null
+      };
+
+      const fetchRegOrShopResilient = async (colName: string, docKey: string): Promise<Record<string, any> | null> => {
+        if (!docKey) return null;
+        try {
+          const snap = await withTimeout(getDoc(doc(db, colName, docKey)), 2200, `regCheck:${colName}/${docKey}`);
+          if (snap && snap.exists()) return snap.data() as Record<string, any>;
+          if (snap && !snap.exists()) return null;
+        } catch {}
+        try {
+          const restRes = await getFirestoreDocDirect(
+            regRestTarget,
+            `${encodeURIComponent(colName)}/${encodeURIComponent(docKey)}`,
+            4500
+          );
+          if (restRes.ok && restRes.exists && restRes.data) return restRes.data;
+        } catch {}
+        return null;
+      };
+
+      // Check Firestore account_registry first (SDK + Direct REST fallback)
       if (!existingShop && navigator.onLine) {
         try {
-          const regDoc = await getDoc(doc(db, 'account_registry', cleanEmailKey));
-          if (regDoc.exists()) {
-            const regData = regDoc.data();
-            if (regData?.shop_name && regData.shop_name.trim() !== '') {
+          const regData = await fetchRegOrShopResilient('account_registry', cleanEmailKey);
+          if (regData) {
+            if (regData?.shop_name && String(regData.shop_name).trim() !== '') {
               matchedShopId = regData.shop_id || shopId;
+              const sData = await fetchRegOrShopResilient('shops', matchedShopId);
               existingShop = {
+                ...(sData as ShopProfile),
                 id: matchedShopId,
-                shop_name: regData.shop_name,
-                owner_name: regData.owner_name || cleanOwnerName,
+                shop_name: sData?.shop_name || regData.shop_name,
+                owner_name: sData?.owner_name || regData.owner_name || cleanOwnerName,
                 owner_email: cleanEmail,
                 owner_uid: matchedShopId,
-                passwordHash: regData.password_hash,
-                passwordSalt: regData.password_salt,
-                password: regData.password || '123456',
+                passwordHash: sData?.passwordHash || (sData as any)?.password_hash || regData.password_hash,
+                passwordSalt: sData?.passwordSalt || (sData as any)?.password_salt || regData.password_salt,
+                password: sData?.password || regData.password || (regData.password_hash ? undefined : '123456'),
                 password_configured: regData.password_configured ?? true,
-                created_at: regData.account_created_at || new Date().toISOString()
+                created_at: sData?.created_at || regData.account_created_at || new Date().toISOString()
               } as ShopProfile;
             } else if (regData?.shop_id) {
-              const sDoc = await getDoc(doc(db, 'shops', regData.shop_id));
-              if (sDoc.exists()) {
-                const sData = sDoc.data() as ShopProfile;
-                if (sData?.shop_name && sData.shop_name.trim() !== '') {
-                  existingShop = sData;
-                  matchedShopId = regData.shop_id;
-                }
+              const sData = await fetchRegOrShopResilient('shops', regData.shop_id);
+              if (sData?.shop_name && String(sData.shop_name).trim() !== '') {
+                existingShop = {
+                  ...(sData as ShopProfile),
+                  passwordHash: sData.passwordHash || (sData as any).password_hash || regData.password_hash,
+                  passwordSalt: sData.passwordSalt || (sData as any).password_salt || regData.password_salt
+                };
+                matchedShopId = regData.shop_id;
               }
             }
           } else {
-            // Only fallback to shops/{shopId} if account_registry doc doesn't exist
-            const sDoc = await getDoc(doc(db, 'shops', shopId));
-            if (sDoc.exists()) {
-              const sData = sDoc.data() as ShopProfile;
-              if (sData?.shop_name && sData.shop_name.trim() !== '') {
-                existingShop = sData;
-                matchedShopId = shopId;
-              }
+            const sData = await fetchRegOrShopResilient('shops', shopId);
+            if (sData?.shop_name && String(sData.shop_name).trim() !== '') {
+              existingShop = sData as ShopProfile;
+              matchedShopId = shopId;
             }
           }
         } catch (cloudCheckErr) {
@@ -4122,9 +4266,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (existingShop && existingShop.shop_name && existingShop.shop_name.trim() !== '') {
         const storedHash =
           existingShop.passwordHash ||
+          (existingShop as any).password_hash ||
           existingShop.password ||
           '123456';
-        const salt = existingShop.passwordSalt;
+        const salt = existingShop.passwordSalt || (existingShop as any).password_salt;
         const verifyRes = await authApi.verifyOwnerPassword(cleanEmail, cleanPassword, storedHash, salt);
 
         if (verifyRes.success) {
@@ -4226,6 +4371,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       localStorage.setItem('taj_pos_user', JSON.stringify(userObj));
       localStorage.setItem('taj_pos_shop', JSON.stringify(newShop));
       localStorage.setItem(`taj_pos_shop_${shopId}`, JSON.stringify(newShop));
+      try {
+        localStorage.setItem('taj_pos_saved_login_email', cleanEmail);
+      } catch {}
 
       // Register email to shopId
       try {
@@ -4239,7 +4387,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         await authorizeDeviceForEmail(cleanEmail, 'password_auth');
       } catch {}
 
-      // Save to Firestore collections asynchronously (Hash-only password storage — zero plaintext)
+      // Save to Firestore collections reliably (SDK with 3.5s timeout + Direct REST PATCH guarantee!)
       try {
         const nowIso = new Date().toISOString();
         const registryRecord = {
@@ -4268,19 +4416,35 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           address: cleanAddress || [cleanCity, cleanDistrict, cleanProvince].filter(Boolean).join(', ')
         };
 
-        await Promise.allSettled([
-          setDoc(doc(db, 'shops', shopId), sanitizeForFirestore(newShop), { merge: true }),
-          setDoc(doc(db, 'account_registry', cleanEmailKey), sanitizeForFirestore(registryRecord), { merge: true }),
-          setDoc(doc(db, 'users', shopId), sanitizeForFirestore({
-            uid: shopId,
-            email: cleanEmail,
-            displayName: cleanOwnerName,
-            role: assignedRole,
-            shopId: shopId,
-            shopName: cleanShopName,
-            lastLogin: nowIso
-          }), { merge: true })
-        ]);
+        const cleanShopPayload = sanitizeForFirestore(newShop);
+        const cleanRegPayload = sanitizeForFirestore(registryRecord);
+        const cleanUserPayload = sanitizeForFirestore({
+          uid: shopId,
+          email: cleanEmail,
+          displayName: cleanOwnerName,
+          role: assignedRole,
+          shopId: shopId,
+          shopName: cleanShopName,
+          lastLogin: nowIso
+        });
+
+        try {
+          await withTimeout(
+            Promise.all([
+              setDoc(doc(db, 'shops', shopId), cleanShopPayload, { merge: true }),
+              setDoc(doc(db, 'account_registry', cleanEmailKey), cleanRegPayload, { merge: true }),
+              setDoc(doc(db, 'users', shopId), cleanUserPayload, { merge: true })
+            ]),
+            3500,
+            'registerNewShopCloud'
+          );
+        } catch {
+          await Promise.allSettled([
+            patchFirestoreDocDirect(regRestTarget, `shops/${encodeURIComponent(shopId)}`, cleanShopPayload, 6500),
+            patchFirestoreDocDirect(regRestTarget, `account_registry/${encodeURIComponent(cleanEmailKey)}`, cleanRegPayload, 6500),
+            patchFirestoreDocDirect(regRestTarget, `users/${encodeURIComponent(shopId)}`, cleanUserPayload, 6500)
+          ]);
+        }
       } catch (cloudErr) {
         console.warn('Register cloud sync note:', cloudErr);
       }
@@ -4629,17 +4793,40 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const cleanEmail = (updatedShop.owner_email || currentUser?.email || '').toLowerCase().trim();
       const cleanEmailKey = cleanEmail.replace(/[^a-zA-Z0-9]/g, '_');
 
-      // Persist to Firestore (sanitized so undefined fields never fail setDoc)
+      // Persist to Firestore (SDK with 3.5s timeout + Direct REST PATCH fallback)
       if (navigator.onLine) {
-        await setDoc(doc(db, 'shops', currentShopId), sanitizeForFirestore(updatedShop), { merge: true });
-        if (cleanEmailKey) {
-          await setDoc(doc(db, 'account_registry', cleanEmailKey), sanitizeForFirestore({
-            password: cleanPass,
-            password_configured: true,
-            password_hash: passwordHash || cleanPass,
-            password_salt: passwordSalt || null,
-            last_password_updated_at: new Date().toISOString()
-          }), { merge: true });
+        const pwdRestTarget = {
+          projectId: firebaseConfig.projectId,
+          databaseId: firebaseConfig.firestoreDatabaseId || '(default)',
+          apiKey: firebaseConfig.apiKey,
+          authToken: null as string | null
+        };
+        const cleanShopPayload = sanitizeForFirestore(updatedShop);
+        const cleanRegPayload = sanitizeForFirestore({
+          password: passwordHash && passwordSalt ? undefined : cleanPass,
+          password_configured: true,
+          password_hash: passwordHash || cleanPass,
+          password_salt: passwordSalt || null,
+          last_password_updated_at: new Date().toISOString()
+        });
+        try {
+          await withTimeout(
+            Promise.all([
+              setDoc(doc(db, 'shops', currentShopId), cleanShopPayload, { merge: true }),
+              ...(cleanEmailKey
+                ? [setDoc(doc(db, 'account_registry', cleanEmailKey), cleanRegPayload, { merge: true })]
+                : [])
+            ]),
+            3500,
+            'changeOwnerPasswordCloud'
+          );
+        } catch {
+          await Promise.allSettled([
+            patchFirestoreDocDirect(pwdRestTarget, `shops/${encodeURIComponent(currentShopId)}`, cleanShopPayload, 6000),
+            ...(cleanEmailKey
+              ? [patchFirestoreDocDirect(pwdRestTarget, `account_registry/${encodeURIComponent(cleanEmailKey)}`, cleanRegPayload, 6000)]
+              : [])
+          ]);
         }
       }
 
@@ -4736,22 +4923,40 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       // If online and local password did not match, fall through to Step 2 to check if Admin updated the password in Firestore!
     }
 
-    // STEP 2: IF NOT LOCAL (OR PASSWORD UPDATED IN CLOUD), CHECK GLOBAL FIRESTORE staff_directory (Fast 3s timeout)
+    // STEP 2: IF NOT LOCAL (OR PASSWORD UPDATED IN CLOUD), CHECK GLOBAL FIRESTORE staff_directory (SDK + Direct REST GET fallback)
     if (typeof navigator === 'undefined' || navigator.onLine) {
+      const staffRestTarget = {
+        projectId: firebaseConfig.projectId,
+        databaseId: firebaseConfig.firestoreDatabaseId || '(default)',
+        apiKey: firebaseConfig.apiKey,
+        authToken: null as string | null
+      };
+
+      const fetchStaffDocResilient = async (colName: string, docKey: string): Promise<Record<string, any> | null> => {
+        if (!docKey) return null;
+        try {
+          const snap = await withTimeout(getDoc(doc(db, colName, docKey)), 2200, `staffGet:${colName}/${docKey}`);
+          if (snap && snap.exists()) return snap.data() as Record<string, any>;
+          if (snap && !snap.exists()) return null;
+        } catch {}
+        try {
+          const restRes = await getFirestoreDocDirect(
+            staffRestTarget,
+            `${encodeURIComponent(colName)}/${encodeURIComponent(docKey)}`,
+            4500
+          );
+          if (restRes.ok && restRes.exists && restRes.data) return restRes.data;
+        } catch {}
+        return null;
+      };
+
       try {
-        const fetchDir = async () => {
-          let snap = await getDoc(doc(db, 'staff_directory', canonicalKey));
-          if (!snap.exists()) {
-            snap = await getDoc(doc(db, 'staff_directory', cleanSuffix));
-          }
-          return snap;
-        };
+        let staffData = await fetchStaffDocResilient('staff_directory', canonicalKey);
+        if (!staffData) {
+          staffData = await fetchStaffDocResilient('staff_directory', cleanSuffix);
+        }
 
-        const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000));
-        const dirDoc = await Promise.race([fetchDir(), timeoutPromise]);
-
-        if (dirDoc && dirDoc.exists()) {
-          const staffData = dirDoc.data() as any;
+        if (staffData) {
           if (!staffData.is_active) {
             return { success: false, error: 'یہ اسٹاف اکاؤنٹ غیر فعال (Deactivated) ہے۔ دکان کے مالک سے رابطہ کریں۔' };
           }
@@ -4773,13 +4978,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
           let shopName = 'Shop';
           try {
-            const shopSnap = await Promise.race([
-              getDoc(doc(db, 'shops', shopId)),
-              new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000))
-            ]);
-            if (shopSnap && shopSnap.exists()) {
-              const sData = shopSnap.data() as ShopProfile & { staff_permissions_config?: any };
-              shopName = sData.shop_name;
+            const sDataRaw = await fetchStaffDocResilient('shops', shopId);
+            if (sDataRaw) {
+              const sData = sDataRaw as ShopProfile & { staff_permissions_config?: any };
+              shopName = sData.shop_name || 'Shop';
               setCurrentShop(sData);
               localStorage.setItem(`taj_pos_shop_${shopId}`, JSON.stringify(sData));
               localStorage.setItem('taj_pos_shop', JSON.stringify(sData));

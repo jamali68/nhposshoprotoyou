@@ -590,6 +590,136 @@ export async function deleteFirestoreDocDirect(
   return res;
 }
 
+export interface DirectRestGetResult<T = Record<string, any>> {
+  ok: boolean;
+  exists: boolean;
+  data?: T;
+  status?: number;
+  code?: string;
+  error?: string;
+  transient?: boolean;
+}
+
+function fromRestValue(fieldVal: any): any {
+  if (!fieldVal || typeof fieldVal !== 'object') return undefined;
+  if ('nullValue' in fieldVal) return null;
+  if ('booleanValue' in fieldVal) return Boolean(fieldVal.booleanValue);
+  if ('integerValue' in fieldVal) {
+    const parsed = Number(fieldVal.integerValue);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if ('doubleValue' in fieldVal) {
+    const parsed = Number(fieldVal.doubleValue);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if ('stringValue' in fieldVal) return String(fieldVal.stringValue);
+  if ('timestampValue' in fieldVal) return String(fieldVal.timestampValue);
+  if ('arrayValue' in fieldVal) {
+    const vals = fieldVal.arrayValue?.values;
+    return Array.isArray(vals) ? vals.map((v: any) => fromRestValue(v)) : [];
+  }
+  if ('mapValue' in fieldVal) {
+    return fromRestFields(fieldVal.mapValue?.fields || {});
+  }
+  return undefined;
+}
+
+function fromRestFields(fieldsObj: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {};
+  if (!fieldsObj || typeof fieldsObj !== 'object') return out;
+  for (const key of Object.keys(fieldsObj)) {
+    const val = fromRestValue(fieldsObj[key]);
+    if (val !== undefined) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+/**
+ * Fetches a single document directly via Firestore REST API (GET).
+ * Used as a fast, non-blocking fallback during Login & Sign Up when the Firestore SDK
+ * WebChannel socket stalls or times out on mobile networks or inside iframes.
+ */
+export async function getFirestoreDocDirect<T = Record<string, any>>(
+  target: DirectRestTarget,
+  docPath: string,
+  timeoutMs = 5500
+): Promise<DirectRestGetResult<T>> {
+  const url = `${buildDirectDocUrl(target, docPath)}?key=${encodeURIComponent(target.apiKey)}`;
+  const headers: Record<string, string> = {};
+  if (target.authToken) {
+    headers['Authorization'] = `Bearer ${target.authToken}`;
+  }
+
+  const doGet = async (bearerToken?: string | null): Promise<DirectRestGetResult<T>> => {
+    const reqHeaders: Record<string, string> = {};
+    if (bearerToken) {
+      reqHeaders['Authorization'] = `Bearer ${bearerToken}`;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: reqHeaders,
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (resp.status === 404) {
+        return { ok: true, exists: false, status: 404, transient: false };
+      }
+      if (resp.ok) {
+        const json = await resp.json().catch(() => null);
+        if (json && json.fields) {
+          return {
+            ok: true,
+            exists: true,
+            data: fromRestFields(json.fields) as T,
+            status: resp.status,
+            transient: false
+          };
+        }
+        return { ok: true, exists: false, status: resp.status, transient: false };
+      }
+      const text = await resp.text().catch(() => '');
+      const code = parseFirestoreRestErrorCode(resp.status, text);
+      return {
+        ok: false,
+        exists: false,
+        status: resp.status,
+        code,
+        error: text || `HTTP ${resp.status}`,
+        transient: isTransientHttpStatus(resp.status)
+      };
+    } catch (err: any) {
+      clearTimeout(timer);
+      return {
+        ok: false,
+        exists: false,
+        code: 'NETWORK_ERROR',
+        error: err?.message || 'REST GET network error',
+        transient: true
+      };
+    }
+  };
+
+  const res = await doGet(target.authToken);
+  if (res.ok) return res;
+
+  if (target.authToken && (res.status === 401 || res.status === 403)) {
+    const anonRes = await doGet(null);
+    if (anonRes.ok) {
+      if (res.status === 401) {
+        target.authToken = null;
+      }
+      return anonRes;
+    }
+  }
+
+  return res;
+}
+
 /**
  * Ensures the parent `shops/{shopId}` document exists in Firestore without touching immutable
  * `id` or `owner_email` fields (passes both `isValidShopData` and `isShopOwnerImmutable` rules,
@@ -616,5 +746,6 @@ export async function ensureParentShopDocDirect(
     timeoutMs
   );
 }
+
 
 

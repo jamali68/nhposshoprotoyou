@@ -111,7 +111,15 @@ export const LoginView: React.FC = () => {
   const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
 
   // Login Form State
-  const [gmailInput, setGmailInput] = useState<string>(() => getStoredAuthorizedEmail() || '');
+  const [gmailInput, setGmailInput] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('taj_pos_saved_login_email');
+      if (saved && saved.includes('@') && saved !== 'demo@tajpos.com') {
+        return saved;
+      }
+    } catch {}
+    return getStoredAuthorizedEmail() || '';
+  });
   const [ownerPassword, setOwnerPassword] = useState<string>('');
   const [showOwnerPassword, setShowOwnerPassword] = useState<boolean>(false);
   const [isGmailLoading, setIsGmailLoading] = useState<boolean>(false);
@@ -827,7 +835,11 @@ export const LoginView: React.FC = () => {
                     name="password"
                     autoComplete="current-password"
                     value={ownerPassword}
+                    onFocus={() => {
+                      hasInteractedRef.current = true;
+                    }}
                     onChange={e => {
+                      hasInteractedRef.current = true;
                       setOwnerPassword(e.target.value);
                       setError('');
                     }}

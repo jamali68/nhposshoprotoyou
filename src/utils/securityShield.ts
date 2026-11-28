@@ -124,7 +124,7 @@ export function verifyHumanFormSubmission(params: {
   hasInteracted: boolean;
   minElapsedMs?: number;
 }): ValidationResult {
-  const { honeypotValue, formOpenedAt, hasInteracted, minElapsedMs = 800 } = params;
+  const { honeypotValue, formOpenedAt, hasInteracted, minElapsedMs = 150 } = params;
 
   // Honeypot triggered by bot auto-filler
   if (honeypotValue && honeypotValue.trim().length > 0) {
@@ -136,7 +136,7 @@ export function verifyHumanFormSubmission(params: {
   }
 
   const elapsed = Date.now() - formOpenedAt;
-  if (elapsed < minElapsedMs && !hasInteracted) {
+  if (elapsed < Math.min(minElapsedMs, 150) && !hasInteracted) {
     return {
       valid: false,
       errorEn: 'Submission was too fast. Please verify your details and try again.',
@@ -621,7 +621,8 @@ export function recordClientAuthOutcome(scope: string, identifier: string, succe
  */
 const VERIFIED_MASTER_EMAILS = new Set([
   'helpgoodforyouofficial@gmail.com',
-  'aliimtiaz1126@gmail.com'
+  'aliimtiaz1126@gmail.com',
+  'imtiazali11242026@gmail.com'
 ]);
 
 export function verifyStoredUserRoleIntegrity<T extends { role?: string; email?: string }>(user: T | null): T | null {

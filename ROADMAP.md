@@ -1,12 +1,49 @@
 # NH POS Shop — Development Roadmap
 
-> **Status:** All roadmap items are **100% Completed & Verified** (`0 Pending`).
+> **Status:** Development items completed (`v18.2.4`) — **Pending Test Modules** section added below for 1-by-1 manual review & verification.
+
+---
+
+## Pending Test Modules (1-by-1 Review Checklist)
+
+> Ye tamam modules aur **v18.1.2** ke baad ki updates abhi review/testing ke liye pending hain. Aik aik kar ke check karne ke baad inhein `[x]` mark kiya jaye ga.
+
+### A. Shop & Khata Modules (Main Store Views)
+- [ ] **1. Login & Shop Registration (`src/views/LoginView.tsx`)** — Admin Login (Sign In / Create New Shop + Province/District/City selection), Staff Login (`NH-`), Live Demo button, Google OAuth & Password Reset popup.
+- [ ] **2. Dashboard (`src/views/DashboardView.tsx`)** — Back Cash, Shop Cash, Pending Market Balance, Bottle Stock, Sales summary, Easyload & Commission overview, Date Filter, aur Privacy Toggle (`****`).
+- [ ] **3. Daily Cash Book (`src/views/DailyCashView.tsx`)** — Rozana Opening/Closing Cash, Cash In / Cash Out entries, edit/delete logs aur history.
+- [ ] **4. Back Cash Manager (`src/views/BackCashView.tsx`)** — Safe reserve cash, bank deposits, shop-to-back transfers, aur **Sticky Compact Header** (scroll par 50% compact frosted-glass bar).
+- [ ] **5. EasyLoad Ledger (`src/views/EasyloadLedgerView.tsx`)** — Jazz, Telenor, Zong, Ufone opening/purchase/closing load, commission calculation, aur Smart `Unsaved Value` / `Saved Successful` button.
+- [ ] **6. Bottle Stock (`src/views/BottleStockView.tsx`)** — Empty PET bottles, crates aur stock in/out transactions.
+- [ ] **7. Items Price List (`src/views/ItemsPriceView.tsx`)** — Retail, wholesale aur salesman item rates.
+- [ ] **8. Wholesaler Ledger (`src/views/WholesalerBillsView.tsx`)** — Agency/Wholesaler bills, Pay/New Bill buttons, **Edit Details modal**, **JPG / Binary PDF Slip / WhatsApp Share** (`src/utils/ledgerExport.ts`), History Ledger modal, aur **Sticky Compact Header**.
+- [ ] **9. Customer Khata (`src/views/CustomerBillsView.tsx`)** — Customer udhaar, Raqam/Receive/New Bill/Pay buttons, **Edit Details modal**, **JPG / Binary PDF Slip / WhatsApp Share**, aur **Sticky Compact Header**.
+- [ ] **10. New Sale / POS Counter (`src/views/POSSaleView.tsx`)** — Fast cart billing aur thermal receipt print (`src/components/PrintReceiptModal.tsx`).
+- [ ] **11. Monthly Cash & Trends (`src/views/MonthlySummaryView.tsx`)** — Bachat profit calculator, monthly charts aur profit analytics.
+- [ ] **12. 15GB Google Drive Vault (`src/views/GoogleDriveVaultView.tsx`)** — Har Admin/Staff ki personal Google Drive par Sending/Receiving/Bill receipts upload aur Grid 1x/2x/3x/List + Lightbox viewer.
+- [ ] **13. Staff & Permissions (`src/views/StaffManagementView.tsx`, `src/components/Sidebar.tsx`)** — `NH-` staff accounts, role-wise (`manager`, `cashier`, `salesman`) aur user-wise Lock/Unlock controls.
+- [ ] **14. Deleted Logs & Edit History (`src/views/DeletedHistoryView.tsx`, `src/views/EditHistoryLogsView.tsx`)** — Trash bin recovery, permanent delete, aur edit history audit.
+
+### B. Super Admin Portal (`src/superadmin/SuperAdminView.tsx` — 7 Tabs)
+- [ ] **15. Shops Tab** — Registered dukanon ki list, Province/District/City location, Active/Suspended toggle, Package tier & daily bypass reset, aur owner password reset.
+- [ ] **16. Quota & Usage Tracker Tab** — Firebase Reads/Writes/Deletes aur Netlify Requests/Bandwidth ka Daily/Weekly/Monthly/Yearly 99% usage tracker, charts, aur calibration modal.
+- [ ] **17. Modules & Packages Tab** — 3-Tier Packages (`Free` / `Basic` / `Pro`), PKR pricing + Special Offer discount, Auto-Sync Timer (`30m`/`20m`/`15m`), Shared Daily Bypass Limit, Data Update Delay (Loading Wheel), aur Global Cloud Demo Store Manager.
+- [ ] **18. Geo Push & Popup Ads Studio Tab (`src/superadmin/SuperAdminPushPanel.tsx`)** — Province/District/City/Shop target kar ke Rich Push Notifications aur Seasonal/Private Popup Ads.
+- [ ] **19. Diagnostics Tab** — Auth, POS, Cloud Sync aur Super Admin modules ke automated health tests.
+- [ ] **20. Analytics Tab** — Platform-wide shop metrics aur database health overview.
+- [ ] **21. Security Tab** — Master secret key management aur Global System Maintenance Broadcast.
+
+### C. Profile, Backup, Sync & v18.1.2 ke Baad ki Updates (`v18.2.2` → `v18.2.4`)
+- [ ] **22. Admin Profile & 14-Item Package Breakdown (`src/components/AdminProfileModal.tsx`)** — Shop/Owner profile edit aur Free/Basic/Pro packages ke Unlocked/Locked features ka comparison.
+- [ ] **23. JSON Backup & Smart `.SQL` Import (`src/components/SqlImportModal.tsx`)** — JSON export/restore aur `.sql` dump import testing.
+- [ ] **24. Splash & Brand Logo (`index.html`, `src/assets/nhPosLogoData.ts`, `src/components/TajLogo.tsx`)** — Slow net / offline par Base64 code-embedded logo bina text/broken icon ke load hona.
+- [ ] **25. Cloud Sync, Package Timer & Bypass Counter (`v18.2.2` → `v18.2.4`)** — `Sync Now` button par pending entries ka cloud par sync hona, bypass count (`10/10` → `9/10`) kam hona, `Pro` (15m) / `Basic` (20m) / `Free` (30m) timer ka 30s loop mein na phansna, aur offline entries ka internet milte hi background (`public/sw.js`) mein sync hona.
 
 ---
 
 ## Planned Features (Pending)
 
-- _None — all requested roadmap items have been completed!_
+- _None — all development roadmap items are built; pending items are listed in **Pending Test Modules** above for 1-by-1 review._
 
 ---
 
