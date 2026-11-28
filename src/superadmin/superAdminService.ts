@@ -5,7 +5,7 @@
 
 import { db, auth, collection, doc, getDocs, getDoc, setDoc, updateDoc } from '../firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { withTimeout, patchFirestoreDocDirect } from '../utils/bgSyncStore';
+import { withTimeout, patchFirestoreDocDirect, getFirestoreDocDirect } from '../utils/bgSyncStore';
 import { authApi } from '../services/authApi';
 import { generateSecurityRequestHeaders } from '../utils/securityShield';
 
@@ -1533,53 +1533,112 @@ export const superAdminService = {
   async fetchAllShops(): Promise<TenantShopInfo[]> {
     const shopsMap = new Map<string, TenantShopInfo>();
 
+    const ingestShopRecord = (shopId: string, data: Record<string, any>) => {
+      if (!data || !shopId) return;
+      const isActive = data.is_active !== false;
+      try {
+        localStorage.setItem(`taj_shop_status_${shopId}`, isActive ? 'active' : 'suspended');
+      } catch {}
+
+      const mergedTelemetry = mergeShopUsageTelemetry(shopId, data.usage_telemetry);
+      if (data.daily_bypass_state || data.package_type || data.auto_sync_interval_minutes || data.daily_manual_bypass_limit) {
+        this.applyIncomingShopBypassState(shopId, data.daily_bypass_state, {
+          package_type: data.package_type,
+          auto_sync_interval_minutes: data.auto_sync_interval_minutes,
+          daily_manual_bypass_limit: data.daily_manual_bypass_limit
+        });
+      }
+      shopsMap.set(shopId, {
+        id: shopId,
+        shop_name: data.shop_name || `Shop #${shopId.slice(0, 6)}`,
+        owner_name: data.owner_name || 'Store Owner',
+        owner_email: data.owner_email || '',
+        phone: data.phone || '',
+        province: data.province || '',
+        district: data.district || '',
+        city: data.city || '',
+        address: data.address || '',
+        created_at: data.created_at || new Date().toISOString(),
+        is_active: isActive,
+        package_type: data.package_type,
+        auto_sync_interval_minutes: data.auto_sync_interval_minutes,
+        daily_manual_bypass_limit: data.daily_manual_bypass_limit,
+        daily_bypass_state: data.daily_bypass_state,
+        total_transactions: data.total_transactions || 0,
+        total_staff: data.total_staff || 1,
+        last_activity: data.last_sync || data.last_login || data.created_at || new Date().toISOString(),
+        estimated_balance: data.estimated_balance || 0,
+        usage_telemetry: mergedTelemetry
+      });
+    };
+
     // 1. Try fetching from Firestore /shops
     try {
-      const snap = await getDocs(collection(db, 'shops'));
-      if (!snap.empty) {
+      const snap = await withTimeout(getDocs(collection(db, 'shops')), 3000, 'fetchAllShopsList');
+      if (snap && !snap.empty) {
         snap.forEach(d => {
-          const data = d.data();
-          const shopId = d.id;
-          const isActive = data.is_active !== false;
-          try {
-            localStorage.setItem(`taj_shop_status_${shopId}`, isActive ? 'active' : 'suspended');
-          } catch {}
-
-          const mergedTelemetry = mergeShopUsageTelemetry(shopId, data.usage_telemetry);
-          if (data.daily_bypass_state || data.package_type || data.auto_sync_interval_minutes || data.daily_manual_bypass_limit) {
-            this.applyIncomingShopBypassState(shopId, data.daily_bypass_state, {
-              package_type: data.package_type,
-              auto_sync_interval_minutes: data.auto_sync_interval_minutes,
-              daily_manual_bypass_limit: data.daily_manual_bypass_limit
-            });
-          }
-          shopsMap.set(shopId, {
-            id: shopId,
-            shop_name: data.shop_name || `Shop #${shopId.slice(0, 6)}`,
-            owner_name: data.owner_name || 'Store Owner',
-            owner_email: data.owner_email || '',
-            phone: data.phone || '',
-            province: data.province || '',
-            district: data.district || '',
-            city: data.city || '',
-            address: data.address || '',
-            created_at: data.created_at || new Date().toISOString(),
-            is_active: isActive,
-            package_type: data.package_type,
-            auto_sync_interval_minutes: data.auto_sync_interval_minutes,
-            daily_manual_bypass_limit: data.daily_manual_bypass_limit,
-            daily_bypass_state: data.daily_bypass_state,
-            total_transactions: data.total_transactions || 0,
-            total_staff: data.total_staff || 1,
-            last_activity: data.last_sync || data.last_login || data.created_at || new Date().toISOString(),
-            estimated_balance: data.estimated_balance || 0,
-            usage_telemetry: mergedTelemetry
-          });
+          ingestShopRecord(d.id, d.data());
         });
       }
     } catch (err) {
-      console.warn('Super Admin Firestore shops fetch note:', err);
+      console.warn('Super Admin Firestore shops list note (falling back to directory index):', err);
     }
+
+    // 1B. Always supplement from platform_settings/shop_directory_index (works via single-doc GET even without Firebase Auth token!)
+    try {
+      const restTarget = {
+        projectId: firebaseConfig.projectId,
+        databaseId: firebaseConfig.firestoreDatabaseId || '(default)',
+        apiKey: firebaseConfig.apiKey,
+        authToken: null as string | null
+      };
+      let indexData: Record<string, any> | null = null;
+      try {
+        const idxSnap = await withTimeout(getDoc(doc(db, 'platform_settings', 'shop_directory_index')), 2200, 'getShopDirIdx');
+        if (idxSnap && idxSnap.exists()) {
+          indexData = idxSnap.data() as Record<string, any>;
+        }
+      } catch {}
+      if (!indexData) {
+        const restIdx = await getFirestoreDocDirect(restTarget, 'platform_settings/shop_directory_index', 4500);
+        if (restIdx.ok && restIdx.exists && restIdx.data) {
+          indexData = restIdx.data;
+        }
+      }
+
+      const candidateIds = new Set<string>([
+        'shop_aliimtiaz1126_gmail_com',
+        'shop_helpgoodforyouofficial_gmail_com',
+        'shop_imtiazali11242026_gmail_com',
+        'shop_1234_gmail_com',
+        'shop_12_gmail_com',
+        ...(Array.isArray(indexData?.shop_ids) ? indexData!.shop_ids : [])
+      ]);
+
+      const missingIds = Array.from(candidateIds).filter(id => id && !shopsMap.has(id));
+      if (missingIds.length > 0) {
+        await Promise.allSettled(
+          missingIds.map(async (sId) => {
+            let sData: Record<string, any> | null = null;
+            try {
+              const sSnap = await withTimeout(getDoc(doc(db, 'shops', sId)), 2200, `getShop:${sId}`);
+              if (sSnap && sSnap.exists()) {
+                sData = sSnap.data() as Record<string, any>;
+              }
+            } catch {}
+            if (!sData) {
+              const restShop = await getFirestoreDocDirect(restTarget, `shops/${encodeURIComponent(sId)}`, 4500);
+              if (restShop.ok && restShop.exists && restShop.data) {
+                sData = restShop.data;
+              }
+            }
+            if (sData && sData.shop_name) {
+              ingestShopRecord(sId, sData);
+            }
+          })
+        );
+      }
+    } catch {}
 
     // 2. Supplement from all localStorage shop keys (`taj_pos_shop_*` and `taj_pos_shop`)
     try {

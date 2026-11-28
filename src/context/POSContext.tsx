@@ -3218,7 +3218,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             ...existingShop,
             shop_name: existingShop.shop_name || 'Taj Karyana and Mobile Shop',
             owner_name: existingShop.owner_name || displayName || 'Ali Imtiaz',
-            owner_email: cleanEmail,
+            owner_email: existingShop.owner_email || cleanEmail,
             google_uid: googleUid || existingShop.google_uid,
             google_verified: true,
             password: existingShop.password || serverRegistryData?.password,
@@ -4445,6 +4445,21 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             patchFirestoreDocDirect(regRestTarget, `users/${encodeURIComponent(shopId)}`, cleanUserPayload, 6500)
           ]);
         }
+
+        // Also append shopId to platform_settings/shop_directory_index in background
+        void (async () => {
+          try {
+            const idxDoc = await fetchRegOrShopResilient('platform_settings', 'shop_directory_index');
+            const existingIds = Array.isArray(idxDoc?.shop_ids) ? idxDoc!.shop_ids : [];
+            if (!existingIds.includes(shopId)) {
+              const updatedIndex = {
+                shop_ids: Array.from(new Set([...existingIds, shopId])),
+                updated_at: nowIso
+              };
+              await patchFirestoreDocDirect(regRestTarget, 'platform_settings/shop_directory_index', updatedIndex, 5000);
+            }
+          } catch {}
+        })();
       } catch (cloudErr) {
         console.warn('Register cloud sync note:', cloudErr);
       }

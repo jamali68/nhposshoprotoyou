@@ -1,12 +1,12 @@
 {
-  "projectId": "nhpos-bfd1c",
-  "appId": "1:533348068082:web:4fed4f9b556acdbdb83e6b",
-  "apiKey": "AIzaSyDR58BdCDW24psxyp9tKvuKgg-hZKecDZo",
-  "authDomain": "nhpos-bfd1c.firebaseapp.com",
-  "storageBucket": "nhpos-bfd1c.firebasestorage.app",
-  "messagingSenderId": "533348068082",
+  "projectId": "taj-pos-sadiqabad",
+  "appId": "1:667439771915:web:c3bd879f572c8ec25e320e",
+  "apiKey": "AIzaSyD8coXy7JC1HrhdXazfz3LdQkL7QHsvB9Q",
+  "authDomain": "taj-pos-sadiqabad.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "taj-pos-sadiqabad.firebasestorage.app",
+  "messagingSenderId": "667439771915",
   "measurementId": "",
-  "oAuthClientId": "533348068082-6ipgbddm5sse3c1e7n41h04c86bp36h2.apps.googleusercontent.com",
-  "recaptchaSiteKey": "",
-  "firestoreDatabaseId": "(default)"
+  "oAuthClientId": "667439771915-a7pj9p36svh5b20eup37u63nfa782k9i.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }
