@@ -221,10 +221,11 @@ export const SuperAdminView: React.FC = () => {
     superAdminService.getShopStaffPermissions(targetShopIdForStaffPerms)
   );
 
-  // 3-Tier Package & Sync System Control State (Free / Basic / Pro, Auto Sync Timer, Shared Daily Bypass Limit)
+  // 3-Tier Package & Sync System Control State (Free / Basic / Pro, Auto Sync Timer, Shared Daily Bypass Limit, Max Staff Users)
   const [selectedPackageTier, setSelectedPackageTier] = useState<ShopPackageType>('free');
   const [pkgSyncMinutes, setPkgSyncMinutes] = useState<number>(30);
   const [pkgDailyBypassLimit, setPkgDailyBypassLimit] = useState<number>(10);
+  const [pkgMaxStaffUsers, setPkgMaxStaffUsers] = useState<number>(0);
   const [pkgAllowDriveVault, setPkgAllowDriveVault] = useState<boolean>(true);
   const [pkgOriginalPricePkr, setPkgOriginalPricePkr] = useState<number>(0);
   const [pkgSpecialOfferActive, setPkgSpecialOfferActive] = useState<boolean>(false);
@@ -356,10 +357,15 @@ export const SuperAdminView: React.FC = () => {
         DEFAULT_PACKAGE_POLICIES[selectedPackageTier];
       const fallbackPrice =
         selectedPackageTier === 'pro' ? 1000 : selectedPackageTier === 'basic' ? 500 : 0;
+      const fallbackMaxUsers =
+        selectedPackageTier === 'pro' ? 20 : selectedPackageTier === 'basic' ? 5 : 0;
       const origPrice =
         typeof tierCfg.originalPricePkr === 'number' ? tierCfg.originalPricePkr : fallbackPrice;
       setPkgSyncMinutes(tierCfg.autoSyncIntervalMinutes);
       setPkgDailyBypassLimit(tierCfg.dailyManualBypassLimit);
+      setPkgMaxStaffUsers(
+        typeof tierCfg.maxStaffUsers === 'number' ? tierCfg.maxStaffUsers : fallbackMaxUsers
+      );
       setPkgAllowDriveVault(tierCfg.allowGoogleDriveVault !== false);
       setPkgOriginalPricePkr(origPrice);
       setPkgSpecialOfferActive(Boolean(tierCfg.isSpecialOfferActive));
@@ -380,6 +386,7 @@ export const SuperAdminView: React.FC = () => {
       setSelectedPackageTier(eff.packageType);
       setPkgSyncMinutes(eff.autoSyncIntervalMinutes);
       setPkgDailyBypassLimit(eff.dailyManualBypassLimit);
+      setPkgMaxStaffUsers(eff.maxStaffUsers);
       setPkgAllowDriveVault(eff.allowGoogleDriveVault);
       setPkgOriginalPricePkr(eff.originalPricePkr);
       setPkgSpecialOfferActive(eff.isSpecialOfferActive);
@@ -398,10 +405,15 @@ export const SuperAdminView: React.FC = () => {
     const tierDefaults =
       moduleConfig.packageDefaults?.[tier] || DEFAULT_PACKAGE_POLICIES[tier];
     const fallbackPrice = tier === 'pro' ? 1000 : tier === 'basic' ? 500 : 0;
+    const fallbackMaxUsers = tier === 'pro' ? 20 : tier === 'basic' ? 5 : 0;
     const defaultOrigPrice =
       typeof tierDefaults.originalPricePkr === 'number'
         ? tierDefaults.originalPricePkr
         : fallbackPrice;
+    const defaultMaxUsers =
+      typeof tierDefaults.maxStaffUsers === 'number'
+        ? tierDefaults.maxStaffUsers
+        : fallbackMaxUsers;
     const nextTierMods = {
       ...(DEFAULT_PACKAGE_POLICIES[tier].packageModules || {}),
       ...(tierDefaults.packageModules || {}),
@@ -413,6 +425,7 @@ export const SuperAdminView: React.FC = () => {
     if (selectedShopForModules === 'GLOBAL') {
       setPkgSyncMinutes(tierDefaults.autoSyncIntervalMinutes);
       setPkgDailyBypassLimit(tierDefaults.dailyManualBypassLimit);
+      setPkgMaxStaffUsers(defaultMaxUsers);
       setPkgAllowDriveVault(nextTierMods.google_drive_vault !== false);
       setPkgOriginalPricePkr(defaultOrigPrice);
       setPkgSpecialOfferActive(Boolean(tierDefaults.isSpecialOfferActive));
@@ -427,6 +440,7 @@ export const SuperAdminView: React.FC = () => {
       if (shopOvr && shopOvr.packageType === tier) {
         setPkgSyncMinutes(shopOvr.autoSyncIntervalMinutes ?? tierDefaults.autoSyncIntervalMinutes);
         setPkgDailyBypassLimit(shopOvr.dailyManualBypassLimit ?? tierDefaults.dailyManualBypassLimit);
+        setPkgMaxStaffUsers(shopOvr.maxStaffUsers ?? defaultMaxUsers);
         setPkgAllowDriveVault(shopOvr.allowGoogleDriveVault ?? (nextTierMods.google_drive_vault !== false));
         setPkgOriginalPricePkr(shopOvr.originalPricePkr ?? defaultOrigPrice);
         setPkgSpecialOfferActive(shopOvr.isSpecialOfferActive ?? Boolean(tierDefaults.isSpecialOfferActive));
@@ -437,6 +451,7 @@ export const SuperAdminView: React.FC = () => {
       } else {
         setPkgSyncMinutes(tierDefaults.autoSyncIntervalMinutes);
         setPkgDailyBypassLimit(tierDefaults.dailyManualBypassLimit);
+        setPkgMaxStaffUsers(defaultMaxUsers);
         setPkgAllowDriveVault(nextTierMods.google_drive_vault !== false);
         setPkgOriginalPricePkr(defaultOrigPrice);
         setPkgSpecialOfferActive(Boolean(tierDefaults.isSpecialOfferActive));
@@ -463,6 +478,7 @@ export const SuperAdminView: React.FC = () => {
         packageType: selectedPackageTier,
         autoSyncIntervalMinutes: pkgSyncMinutes,
         dailyManualBypassLimit: pkgDailyBypassLimit,
+        maxStaffUsers: pkgMaxStaffUsers,
         allowGoogleDriveVault: pkgAllowDriveVault,
         packageModules: mergedPkgMods,
         originalPricePkr: pkgOriginalPricePkr,
@@ -492,8 +508,8 @@ export const SuperAdminView: React.FC = () => {
           : `PKR ${pkgOriginalPricePkr.toLocaleString()}`;
       const successText =
         selectedShopForModules === 'GLOBAL'
-          ? `✓ ${selectedPackageTier.toUpperCase()} Package Defaults & Price (${priceSummary}) saved & live-synced!`
-          : `✓ Store updated to ${selectedPackageTier.toUpperCase()} (${priceSummary} · ${pkgSyncMinutes}m Timer · ${pkgDailyBypassLimit} Bypass)!`;
+          ? `✓ ${selectedPackageTier.toUpperCase()} Package Defaults (${priceSummary} · Max ${pkgMaxStaffUsers} Users) saved & live-synced!`
+          : `✓ Store updated to ${selectedPackageTier.toUpperCase()} (${priceSummary} · Max ${pkgMaxStaffUsers} Users · ${pkgSyncMinutes}m Timer · ${pkgDailyBypassLimit} Bypass)!`;
       const errorText = !isFirebaseMasterVerified
         ? '⚠️ Saved locally, but Cloud Sync needs Master Google Auth — tap "Verify Cloud Auth" below to sync live across all devices!'
         : '⚠️ Saved locally, but Cloud sync timed out. Check internet and tap Save again.';
@@ -3104,17 +3120,33 @@ export const SuperAdminView: React.FC = () => {
                           )}
                         </div>
 
-                        <div className="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-white/10 text-[10px] font-mono">
+                        <div className="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-white/10 text-[10px] font-mono">
                           <div className="bg-black/25 px-2 py-1 rounded-lg">
                             <span className="text-slate-400 block">Auto Timer:</span>
                             <span className="text-cyan-300 font-bold">
-                              Every {isSelected ? pkgSyncMinutes : tierDef.autoSyncIntervalMinutes}m (No Limit)
+                              Every {isSelected ? pkgSyncMinutes : tierDef.autoSyncIntervalMinutes}m
                             </span>
                           </div>
                           <div className="bg-black/25 px-2 py-1 rounded-lg">
                             <span className="text-slate-400 block">Daily Bypass:</span>
                             <span className="text-amber-300 font-bold">
-                              {isSelected ? pkgDailyBypassLimit : tierDef.dailyManualBypassLimit} Shared / Day
+                              {isSelected ? pkgDailyBypassLimit : tierDef.dailyManualBypassLimit} / Day
+                            </span>
+                          </div>
+                          <div className="bg-black/25 px-2 py-1 rounded-lg">
+                            <span className="text-slate-400 block">Staff Users:</span>
+                            <span className="text-emerald-300 font-bold">
+                              Max{' '}
+                              {isSelected
+                                ? pkgMaxStaffUsers
+                                : typeof tierDef.maxStaffUsers === 'number'
+                                ? tierDef.maxStaffUsers
+                                : tier === 'pro'
+                                ? 20
+                                : tier === 'basic'
+                                ? 5
+                                : 0}{' '}
+                              Users
                             </span>
                           </div>
                         </div>
@@ -3446,6 +3478,62 @@ export const SuperAdminView: React.FC = () => {
                         {pkgAllowDriveVault ? <Unlock className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
                         <span>15GB Google Drive Vault: {pkgAllowDriveVault ? 'Unlocked' : 'Locked'}</span>
                       </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Package-Wise Max Staff / User Accounts Limit Control (Default: Basic = 5 Users, Pro = 20 Users) */}
+                <div className="bg-slate-950/65 border border-emerald-500/30 rounded-2xl p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-black text-white block">
+                        👥 Package Max Staff / Users Limit (اسٹاف اور یوزرز بنانے کی لمٹ — {selectedPackageTier.toUpperCase()})
+                      </span>
+                      <span className="text-[10px] text-slate-400 block">
+                        ہر پیکج کیلئے اسٹاف یوزرز کی زیادہ سے زیادہ تعداد سیٹ کریں (ڈیفالٹ: Free = 0, Basic = 5 Users, Pro = 20 Users)۔ سپر ایڈمن یہاں سے کسی بھی پیکج یا دکان کی یوزر لمٹ کم یا زیادہ کر سکتا ہے۔
+                      </span>
+                    </div>
+                    <span className="px-3 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/40 font-mono font-black text-xs text-emerald-300">
+                      Max {pkgMaxStaffUsers} Users Allowed
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {[0, 2, 3, 5, 10, 15, 20, 30, 50, 100].map(uLim => (
+                        <button
+                          key={uLim}
+                          type="button"
+                          onClick={() => setPkgMaxStaffUsers(uLim)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                            pkgMaxStaffUsers === uLim
+                              ? 'bg-emerald-500 text-slate-950 border-emerald-300 font-black'
+                              : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                          }`}
+                        >
+                          {uLim === 0
+                            ? '0 (No Staff)'
+                            : uLim === 5
+                            ? '5 Users (Basic Default)'
+                            : uLim === 20
+                            ? '20 Users (Pro Default)'
+                            : `${uLim} Users`}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-slate-400 font-bold shrink-0">Custom Max Users:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1000}
+                        value={pkgMaxStaffUsers}
+                        onChange={e =>
+                          setPkgMaxStaffUsers(Math.max(0, Math.min(1000, Math.round(Number(e.target.value) || 0))))
+                        }
+                        className="w-24 px-2.5 py-1 bg-slate-900 border border-slate-700 rounded-lg text-xs font-mono font-bold text-emerald-300 focus:outline-none focus:border-emerald-400"
+                      />
                     </div>
                   </div>
                 </div>

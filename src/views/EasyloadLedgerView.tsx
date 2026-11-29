@@ -381,7 +381,7 @@ export const EasyloadLedgerView: React.FC = () => {
             ) : (
               <>
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Saved Successful</span>
+                <span>Saved Successfully</span>
               </>
             )}
           </button>

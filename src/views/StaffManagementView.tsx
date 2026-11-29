@@ -85,17 +85,26 @@ export const StaffManagementView: React.FC = () => {
   const [permSaveBanner, setPermSaveBanner] = useState<string | null>(null);
 
   const [permSaveStatus, setPermSaveStatus] = useState<'synced' | 'offline' | 'error'>('synced');
+  const [effectiveSyncPolicy, setEffectiveSyncPolicy] = useState(() =>
+    superAdminService.getShopEffectiveSyncPolicy(shopId)
+  );
 
   useEffect(() => {
     setStaffPerms(superAdminService.getShopStaffPermissions(shopId));
+    setEffectiveSyncPolicy(superAdminService.getShopEffectiveSyncPolicy(shopId));
     superAdminService.syncShopStaffPermissionsFromCloud(shopId).then(cloudPerms => {
       if (cloudPerms) setStaffPerms(cloudPerms);
     });
     const handleUpdate = () => {
       setStaffPerms(superAdminService.getShopStaffPermissions(shopId));
+      setEffectiveSyncPolicy(superAdminService.getShopEffectiveSyncPolicy(shopId));
     };
     window.addEventListener('taj_module_control_updated', handleUpdate);
-    return () => window.removeEventListener('taj_module_control_updated', handleUpdate);
+    window.addEventListener('taj_shop_bypass_updated', handleUpdate);
+    return () => {
+      window.removeEventListener('taj_module_control_updated', handleUpdate);
+      window.removeEventListener('taj_shop_bypass_updated', handleUpdate);
+    };
   }, [shopId]);
 
   const getEffectiveTargetPerms = (
@@ -448,6 +457,9 @@ export const StaffManagementView: React.FC = () => {
   const isStaffCreationAllowed =
     isSuperAdminAccount ||
     superAdminService.getModuleControlConfig().featurePermissions.allowStaffCreation !== false;
+  const maxStaffUsers = effectiveSyncPolicy.maxStaffUsers;
+  const isStaffLimitReached = !isSuperAdminAccount && staffAccounts.length >= maxStaffUsers;
+  const remainingStaffSlots = Math.max(0, maxStaffUsers - staffAccounts.length);
 
   const handleOpenAdd = () => {
     if (!isOnline) {
@@ -457,6 +469,14 @@ export const StaffManagementView: React.FC = () => {
     if (!isStoreAdmin) return;
     if (!isStaffCreationAllowed) {
       showAppAlert('🔒 نیا اسٹاف اکاؤنٹ بنانا فی الحال سپر ایڈمن کی جانب سے لاک (Locked) ہے۔');
+      return;
+    }
+    if (isStaffLimitReached) {
+      showAppAlert(
+        maxStaffUsers === 0
+          ? `🔒 آپ کے ${effectiveSyncPolicy.packageLabel} میں اسٹاف یوزر بنانے کی لمٹ 0 ہے۔ مزید اسٹاف شامل کرنے کیلئے اپنا پیکج اپگریڈ کریں یا سپر ایڈمن سے رابطہ کریں۔`
+          : `🔒 آپ کے ${effectiveSyncPolicy.packageLabel} کی اسٹاف یوزرز لمٹ (${staffAccounts.length}/${maxStaffUsers}) مکمل ہو چکی ہے۔ مزید اسٹاف بنانے کیلئے پیکج اپگریڈ کریں یا سپر ایڈمن سے لمٹ بڑھوائیں۔`
+      );
       return;
     }
     resetForm();
@@ -615,6 +635,15 @@ export const StaffManagementView: React.FC = () => {
 
     if (!isStoreAdmin) {
       setFormError('صرف دکان کے اصل ایڈمن / مالک کو نیا اسٹاف بنانے کی اجازت ہے۔ کوئی بھی اسٹاف اکاؤنٹ نیا اسٹاف نہیں بنا سکتا۔');
+      return;
+    }
+
+    if (!editingAccount && isStaffLimitReached) {
+      setFormError(
+        maxStaffUsers === 0
+          ? `آپ کے ${effectiveSyncPolicy.packageLabel} میں اسٹاف یوزر بنانے کی لمٹ 0 ہے۔ مزید اسٹاف شامل کرنے کیلئے اپنا پیکج اپگریڈ کریں یا سپر ایڈمن سے رابطہ کریں۔`
+          : `آپ کے ${effectiveSyncPolicy.packageLabel} کی اسٹاف یوزرز لمٹ (${staffAccounts.length}/${maxStaffUsers}) مکمل ہو چکی ہے۔ مزید اسٹاف بنانے کیلئے پیکج اپگریڈ کریں یا سپر ایڈمن سے لمٹ بڑھوائیں۔`
+      );
       return;
     }
 
@@ -1105,8 +1134,17 @@ export const StaffManagementView: React.FC = () => {
               <Users className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-800 tracking-tight flex items-center gap-2">
+              <h2 className="text-lg font-bold text-slate-800 tracking-tight flex items-center gap-2 flex-wrap">
                 <span>Staff & User Accounts</span>
+                <span
+                  className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full border ${
+                    isStaffLimitReached
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  }`}
+                >
+                  {effectiveSyncPolicy.packageType.toUpperCase()} Limit: {staffAccounts.length} / {maxStaffUsers} Users
+                </span>
               </h2>
               <p className="text-xs text-slate-500">
                 Manage login credentials for cashiers, managers, and salespersons with role-based permissions.
@@ -1133,20 +1171,25 @@ export const StaffManagementView: React.FC = () => {
               type="button"
               onClick={handleOpenAdd}
               className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold shadow-md transition-all active:scale-95 cursor-pointer ${
-                isStaffCreationAllowed
-                  ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20'
-                  : 'bg-rose-100 hover:bg-rose-200 text-rose-700 border border-rose-300 shadow-none'
+                !isStaffCreationAllowed || isStaffLimitReached
+                  ? 'bg-rose-100 hover:bg-rose-200 text-rose-700 border border-rose-300 shadow-none'
+                  : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20'
               }`}
             >
-              {isStaffCreationAllowed ? (
-                <>
-                  <UserPlus className="w-4 h-4" />
-                  <span>+ Create New Staff</span>
-                </>
-              ) : (
+              {!isStaffCreationAllowed ? (
                 <>
                   <Lock className="w-4 h-4" />
                   <span>Staff Creation Locked</span>
+                </>
+              ) : isStaffLimitReached ? (
+                <>
+                  <Lock className="w-4 h-4" />
+                  <span>Limit Reached ({staffAccounts.length}/{maxStaffUsers})</span>
+                </>
+              ) : (
+                <>
+                  <UserPlus className="w-4 h-4" />
+                  <span>+ Create New Staff</span>
                 </>
               )}
             </button>
@@ -1155,7 +1198,7 @@ export const StaffManagementView: React.FC = () => {
       </div>
 
       {/* Main Admin Card Info */}
-      <div className="bg-gradient-to-r from-slate-900 to-[#1b263b] text-white p-4 sm:p-5 rounded-2xl shadow-md flex items-center justify-between">
+      <div className="bg-gradient-to-r from-slate-900 to-[#1b263b] text-white p-4 sm:p-5 rounded-2xl shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center font-bold text-emerald-300 text-base">
             👑
@@ -1172,13 +1215,26 @@ export const StaffManagementView: React.FC = () => {
             </p>
           </div>
         </div>
+        <div className="bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-xs font-mono shrink-0">
+          <div className="text-[10px] text-slate-300 uppercase font-sans font-bold">
+            {effectiveSyncPolicy.packageLabel} Staff Quota
+          </div>
+          <div className="flex items-center gap-2 mt-0.5">
+            <span className={`font-black ${isStaffLimitReached ? 'text-rose-300' : 'text-emerald-300'}`}>
+              {staffAccounts.length} / {maxStaffUsers} Used
+            </span>
+            <span className="text-[10px] text-slate-300">
+              ({remainingStaffSlots} Left)
+            </span>
+          </div>
+        </div>
       </div>
 
       {/* Staff Accounts List */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
-        <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-2 flex-wrap">
           <h3 className="font-bold text-sm text-slate-800 flex items-center gap-2">
-            <span>Registered Staff ({staffAccounts.length})</span>
+            <span>Registered Staff ({staffAccounts.length} / {maxStaffUsers})</span>
           </h3>
           <span className="text-xs text-slate-400">All accounts use NH- format for login</span>
         </div>

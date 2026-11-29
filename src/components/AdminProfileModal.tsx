@@ -23,7 +23,8 @@ import {
   Package,
   Tag,
   Clock,
-  RefreshCw
+  RefreshCw,
+  Users
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { TajLogo } from './TajLogo';
@@ -583,6 +584,13 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
             const selectedBypassLimit = isViewingActiveTier
               ? activePolicy.dailyManualBypassLimit
               : selectedTierDef.dailyManualBypassLimit;
+            const selectedFallbackStaffLimit =
+              selectedTier === 'pro' ? 20 : selectedTier === 'basic' ? 5 : 0;
+            const selectedMaxStaffUsers = isViewingActiveTier
+              ? activePolicy.maxStaffUsers
+              : typeof selectedTierDef.maxStaffUsers === 'number'
+              ? selectedTierDef.maxStaffUsers
+              : selectedFallbackStaffLimit;
 
             // Build complete 14-item permissions breakdown for the selected/clicked package tier
             const permissionRows = superAdminService.getPackagePermissionsBreakdown(
@@ -670,8 +678,8 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
                     </div>
                   </div>
 
-                  {/* Active Package Sync Timer & Shared Daily Bypass Limits */}
-                  <div className="grid grid-cols-2 gap-2 text-[10px]">
+                  {/* Active Package Sync Timer, Shared Daily Bypass & Max Staff Users Limits */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10px]">
                     <div className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 flex items-center gap-2">
                       <Clock className="w-4 h-4 text-cyan-300 shrink-0" />
                       <div>
@@ -688,6 +696,16 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
                         <span className="text-slate-400 block">Shared Daily Bypass:</span>
                         <span className="font-mono font-black text-amber-300">
                           {bypassStatus.remainingCount}/{bypassStatus.dailyLimit} Remaining
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 flex items-center gap-2">
+                      <Users className="w-4 h-4 text-emerald-300 shrink-0" />
+                      <div>
+                        <span className="text-slate-400 block">Max Staff Users:</span>
+                        <span className="font-mono font-black text-emerald-300">
+                          {activePolicy.maxStaffUsers} Users
                         </span>
                       </div>
                     </div>
@@ -800,6 +818,19 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
                               <div>
                                 {tierDef.autoSyncIntervalMinutes}m · {tierDef.dailyManualBypassLimit} Bypass
                               </div>
+                              <div className="text-emerald-200 font-bold">
+                                👥 Max{' '}
+                                {isCurrentTier
+                                  ? activePolicy.maxStaffUsers
+                                  : typeof tierDef.maxStaffUsers === 'number'
+                                  ? tierDef.maxStaffUsers
+                                  : tier === 'pro'
+                                  ? 20
+                                  : tier === 'basic'
+                                  ? 5
+                                  : 0}{' '}
+                                Users
+                              </div>
                               <div className="flex items-center justify-between text-[8.5px] font-bold">
                                 <span className="text-emerald-300">🔓 {tierUnlockedCount}</span>
                                 <span className={tierLockedCount > 0 ? 'text-rose-400' : 'text-slate-400'}>
@@ -859,9 +890,9 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
                     )}
                   </div>
 
-                  {/* Selected Package Quick Specs Strip (Price, Auto-Sync Timer, Daily Bypass Counts) */}
-                  <div className="grid grid-cols-3 gap-2 bg-white p-2.5 rounded-xl border border-slate-200 text-center">
-                    <div className="border-r border-slate-100 pr-1">
+                  {/* Selected Package Quick Specs Strip (Price, Auto-Sync Timer, Daily Bypass Counts, Max Staff Users) */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-white p-2.5 rounded-xl border border-slate-200 text-center">
+                    <div className="sm:border-r border-slate-100 pr-1">
                       <span className="text-[9px] font-bold text-slate-400 uppercase block">
                         Package Price
                       </span>
@@ -883,7 +914,7 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
                       )}
                     </div>
 
-                    <div className="border-r border-slate-100 px-1">
+                    <div className="sm:border-r border-slate-100 px-1">
                       <span className="text-[9px] font-bold text-slate-400 uppercase block">
                         Auto Sync Timer
                       </span>
@@ -892,12 +923,21 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
                       </span>
                     </div>
 
-                    <div className="pl-1">
+                    <div className="sm:border-r border-slate-100 px-1">
                       <span className="text-[9px] font-bold text-slate-400 uppercase block">
                         Shared Bypass / Day
                       </span>
                       <span className="text-xs font-mono font-black text-amber-700">
                         {selectedBypassLimit} Counts / Day
+                      </span>
+                    </div>
+
+                    <div className="pl-1">
+                      <span className="text-[9px] font-bold text-slate-400 uppercase block">
+                        Max Staff Users
+                      </span>
+                      <span className="text-xs font-mono font-black text-emerald-700">
+                        {selectedMaxStaffUsers} Users
                       </span>
                     </div>
                   </div>

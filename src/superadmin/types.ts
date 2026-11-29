@@ -34,6 +34,7 @@ export interface ShopPackagePolicy {
   urduLabel: string;
   autoSyncIntervalMinutes: number; // Default 30m (Super Admin can set lower or higher, e.g. 5m, 10m, 15m, 30m, 60m)
   dailyManualBypassLimit: number; // Daily shared shop-wide manual "Update Now" bypass button clicks across all users of a shop
+  maxStaffUsers: number; // Max staff/user accounts allowed in this package (Default: Free = 0, Basic = 5, Pro = 20)
   allowGoogleDriveVault: boolean; // 15GB Free Google Drive Receipt & Bill Screenshot Vault permission
   packageModules?: Record<string, boolean>; // Per-package tier default module & feature lock/unlock map (e.g. pos, monthly_summary, staff_management, sql_import, data_export, google_drive_vault)
   originalPricePkr: number; // Default: Free = 0, Basic = 500, Pro = 1000
@@ -46,6 +47,7 @@ export interface ShopCustomSyncOverrides {
   packageType?: ShopPackageType;
   autoSyncIntervalMinutes?: number;
   dailyManualBypassLimit?: number;
+  maxStaffUsers?: number;
   allowGoogleDriveVault?: boolean;
   originalPricePkr?: number;
   isSpecialOfferActive?: boolean;
@@ -58,6 +60,7 @@ export interface ShopDailyBypassState {
   usedCount: number; // Shared count across Admin + all Staff of the shop today
   dailyLimit?: number;
   autoSyncIntervalMinutes?: number;
+  maxStaffUsers?: number;
   packageType?: ShopPackageType;
   lastBypassedBy?: string;
   lastBypassedAt?: string;
@@ -99,6 +102,7 @@ export interface TenantShopInfo {
   package_type?: ShopPackageType;
   auto_sync_interval_minutes?: number;
   daily_manual_bypass_limit?: number;
+  max_staff_users?: number;
   daily_bypass_state?: ShopDailyBypassState;
   total_transactions?: number;
   total_staff?: number;

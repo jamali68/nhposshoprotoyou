@@ -1745,12 +1745,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           sData.daily_bypass_state ||
           sData.package_type ||
           typeof sData.auto_sync_interval_minutes === 'number' ||
-          typeof sData.daily_manual_bypass_limit === 'number'
+          typeof sData.daily_manual_bypass_limit === 'number' ||
+          typeof sData.max_staff_users === 'number'
         ) {
           superAdminService.applyIncomingShopBypassState(currentShopId, sData.daily_bypass_state, {
             package_type: sData.package_type,
             auto_sync_interval_minutes: sData.auto_sync_interval_minutes,
-            daily_manual_bypass_limit: sData.daily_manual_bypass_limit
+            daily_manual_bypass_limit: sData.daily_manual_bypass_limit,
+            max_staff_users: sData.max_staff_users
           });
         }
 
@@ -5329,6 +5331,18 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return {
         success: false,
         error: 'نیا اسٹاف اکاؤنٹ بنانے کی سہولت عارضی طور پر سپر ایڈمن کی جانب سے لاک (Locked) ہے۔'
+      };
+    }
+
+    // 0B. Package-Wise Max Staff / Users Limit Enforcement (Free: 0, Basic: 5, Pro: 20 — customizable by Super Admin)
+    const effectiveSyncPolicy = superAdminService.getShopEffectiveSyncPolicy(currentShopId);
+    if (!isMasterSuperAdmin && staffAccounts.length >= effectiveSyncPolicy.maxStaffUsers) {
+      return {
+        success: false,
+        error:
+          effectiveSyncPolicy.maxStaffUsers === 0
+            ? `آپ کے ${effectiveSyncPolicy.packageLabel} میں اسٹاف یوزر بنانے کی لمٹ 0 ہے۔ مزید اسٹاف شامل کرنے کیلئے اپنا پیکج اپگریڈ کریں یا سپر ایڈمن سے رابطہ کریں۔`
+            : `آپ کے ${effectiveSyncPolicy.packageLabel} کی اسٹاف یوزرز لمٹ (${staffAccounts.length}/${effectiveSyncPolicy.maxStaffUsers}) مکمل ہو چکی ہے۔ مزید اسٹاف بنانے کیلئے اپنا پیکج اپگریڈ کریں یا سپر ایڈمن سے لمٹ بڑھوائیں۔`
       };
     }
 

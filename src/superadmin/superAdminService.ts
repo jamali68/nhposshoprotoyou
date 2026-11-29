@@ -126,6 +126,7 @@ export const DEFAULT_PACKAGE_POLICIES: Record<ShopPackageType, ShopPackagePolicy
     urduLabel: 'فری پیکج (بنیادی کھاتہ)',
     autoSyncIntervalMinutes: 30,
     dailyManualBypassLimit: 10,
+    maxStaffUsers: 0,
     allowGoogleDriveVault: false,
     packageModules: {
       daily_cash: true,
@@ -154,6 +155,7 @@ export const DEFAULT_PACKAGE_POLICIES: Record<ShopPackageType, ShopPackagePolicy
     urduLabel: 'بیسک پیکج (معیاری دکان)',
     autoSyncIntervalMinutes: 30,
     dailyManualBypassLimit: 50,
+    maxStaffUsers: 5,
     allowGoogleDriveVault: false,
     packageModules: {
       daily_cash: true,
@@ -182,6 +184,7 @@ export const DEFAULT_PACKAGE_POLICIES: Record<ShopPackageType, ShopPackagePolicy
     urduLabel: 'پرو پیکج (ہائی اسپیڈ ایڈوانس)',
     autoSyncIntervalMinutes: 15,
     dailyManualBypassLimit: 200,
+    maxStaffUsers: 20,
     allowGoogleDriveVault: true,
     packageModules: {
       daily_cash: true,
@@ -1047,6 +1050,7 @@ export const superAdminService = {
     packageUrduLabel: string;
     autoSyncIntervalMinutes: number;
     dailyManualBypassLimit: number;
+    maxStaffUsers: number;
     allowGoogleDriveVault: boolean;
     originalPricePkr: number;
     isSpecialOfferActive: boolean;
@@ -1063,6 +1067,7 @@ export const superAdminService = {
     let docPkg: ShopPackageType | undefined;
     let docTimer: number | undefined;
     let docLimit: number | undefined;
+    let docMaxUsers: number | undefined;
     if (shopId) {
       try {
         const rawBypass = localStorage.getItem(`taj_shop_bypass_state_${shopId}`);
@@ -1075,6 +1080,9 @@ export const superAdminService = {
           if (typeof parsedB.dailyLimit === 'number' && parsedB.dailyLimit >= 0) {
             docLimit = parsedB.dailyLimit;
           }
+          if (typeof parsedB.maxStaffUsers === 'number' && parsedB.maxStaffUsers >= 0) {
+            docMaxUsers = parsedB.maxStaffUsers;
+          }
         }
       } catch {}
     }
@@ -1084,6 +1092,8 @@ export const superAdminService = {
     const tierPolicy = pkgDefaults[packageType] || DEFAULT_PACKAGE_POLICIES[packageType] || DEFAULT_PACKAGE_POLICIES.free;
     const fallbackDefaultPrice =
       packageType === 'pro' ? 1000 : packageType === 'basic' ? 500 : 0;
+    const fallbackMaxUsers =
+      packageType === 'pro' ? 20 : packageType === 'basic' ? 5 : 0;
 
     const rawMinutes =
       typeof shopOvr.autoSyncIntervalMinutes === 'number'
@@ -1100,6 +1110,16 @@ export const superAdminService = {
         ? docLimit
         : tierPolicy.dailyManualBypassLimit;
     const dailyManualBypassLimit = Math.max(0, Math.min(10000, Math.round(Number(rawLimit) ?? 50)));
+
+    const rawMaxUsers =
+      typeof shopOvr.maxStaffUsers === 'number'
+        ? shopOvr.maxStaffUsers
+        : typeof docMaxUsers === 'number'
+        ? docMaxUsers
+        : typeof tierPolicy.maxStaffUsers === 'number'
+        ? tierPolicy.maxStaffUsers
+        : fallbackMaxUsers;
+    const maxStaffUsers = Math.max(0, Math.min(1000, Math.round(Number(rawMaxUsers) ?? fallbackMaxUsers)));
 
     const allowGoogleDriveVault =
       this.isModuleEnabledForShop('google_drive_vault', shopId) &&
@@ -1156,6 +1176,7 @@ export const superAdminService = {
       packageUrduLabel: tierPolicy.urduLabel,
       autoSyncIntervalMinutes,
       dailyManualBypassLimit,
+      maxStaffUsers,
       allowGoogleDriveVault,
       originalPricePkr,
       isSpecialOfferActive,
@@ -1225,6 +1246,7 @@ export const superAdminService = {
       package_type?: ShopPackageType;
       auto_sync_interval_minutes?: number;
       daily_manual_bypass_limit?: number;
+      max_staff_users?: number;
     }
   ): void {
     if (!shopId) return;
@@ -1278,6 +1300,12 @@ export const superAdminService = {
             : typeof incoming?.autoSyncIntervalMinutes === 'number'
             ? incoming.autoSyncIntervalMinutes
             : prevParsed?.autoSyncIntervalMinutes,
+        maxStaffUsers:
+          typeof shopDocOverrides?.max_staff_users === 'number'
+            ? shopDocOverrides.max_staff_users
+            : typeof incoming?.maxStaffUsers === 'number'
+            ? incoming.maxStaffUsers
+            : prevParsed?.maxStaffUsers,
         packageType:
           shopDocOverrides?.package_type || incoming?.packageType || prevParsed?.packageType,
         lastBypassedBy: useIncomingMeta ? incoming?.lastBypassedBy : prevParsed?.lastBypassedBy,
@@ -1412,6 +1440,7 @@ export const superAdminService = {
       packageType: ShopPackageType;
       autoSyncIntervalMinutes: number;
       dailyManualBypassLimit: number;
+      maxStaffUsers?: number;
       allowGoogleDriveVault?: boolean;
       packageModules?: Record<string, boolean>;
       originalPricePkr?: number;
@@ -1423,6 +1452,8 @@ export const superAdminService = {
   ): Promise<boolean> {
     const clampedTimer = Math.max(1, Math.min(360, Math.round(Number(params.autoSyncIntervalMinutes) || 30)));
     const clampedLimit = Math.max(0, Math.min(10000, Math.round(Number(params.dailyManualBypassLimit) ?? 50)));
+    const fallbackTierUsers =
+      params.packageType === 'pro' ? 20 : params.packageType === 'basic' ? 5 : 0;
     const current = this.getModuleControlConfig();
     const pkgDefaults = {
       ...(current.packageDefaults || DEFAULT_PACKAGE_POLICIES)
@@ -1432,6 +1463,12 @@ export const superAdminService = {
     };
 
     const existingTier = pkgDefaults[params.packageType] || DEFAULT_PACKAGE_POLICIES[params.packageType];
+    const clampedMaxUsers =
+      typeof params.maxStaffUsers === 'number'
+        ? Math.max(0, Math.min(1000, Math.round(params.maxStaffUsers)))
+        : typeof existingTier.maxStaffUsers === 'number'
+        ? existingTier.maxStaffUsers
+        : fallbackTierUsers;
     const nextOriginalPrice =
       typeof params.originalPricePkr === 'number'
         ? Math.max(0, Math.round(params.originalPricePkr))
@@ -1462,6 +1499,7 @@ export const superAdminService = {
         ? {
             autoSyncIntervalMinutes: clampedTimer,
             dailyManualBypassLimit: clampedLimit,
+            maxStaffUsers: clampedMaxUsers,
             allowGoogleDriveVault:
               typeof params.allowGoogleDriveVault === 'boolean'
                 ? params.allowGoogleDriveVault
@@ -1481,6 +1519,7 @@ export const superAdminService = {
         packageType: params.packageType,
         autoSyncIntervalMinutes: clampedTimer,
         dailyManualBypassLimit: clampedLimit,
+        maxStaffUsers: clampedMaxUsers,
         ...(typeof params.allowGoogleDriveVault === 'boolean'
           ? { allowGoogleDriveVault: params.allowGoogleDriveVault }
           : {}),
@@ -1497,6 +1536,7 @@ export const superAdminService = {
         usedCount: currentStatus.usedCount,
         dailyLimit: clampedLimit,
         autoSyncIntervalMinutes: clampedTimer,
+        maxStaffUsers: clampedMaxUsers,
         packageType: params.packageType,
         lastBypassedBy: currentStatus.lastBypassedBy,
         lastBypassedAt: currentStatus.lastBypassedAt
@@ -1514,6 +1554,7 @@ export const superAdminService = {
             package_type: params.packageType,
             auto_sync_interval_minutes: clampedTimer,
             daily_manual_bypass_limit: clampedLimit,
+            max_staff_users: clampedMaxUsers,
             daily_bypass_state: nextState
           });
         } catch (err) {
@@ -1556,11 +1597,18 @@ export const superAdminService = {
       } catch {}
 
       const mergedTelemetry = mergeShopUsageTelemetry(shopId, data.usage_telemetry);
-      if (data.daily_bypass_state || data.package_type || data.auto_sync_interval_minutes || data.daily_manual_bypass_limit) {
+      if (
+        data.daily_bypass_state ||
+        data.package_type ||
+        data.auto_sync_interval_minutes ||
+        data.daily_manual_bypass_limit ||
+        typeof data.max_staff_users === 'number'
+      ) {
         this.applyIncomingShopBypassState(shopId, data.daily_bypass_state, {
           package_type: data.package_type,
           auto_sync_interval_minutes: data.auto_sync_interval_minutes,
-          daily_manual_bypass_limit: data.daily_manual_bypass_limit
+          daily_manual_bypass_limit: data.daily_manual_bypass_limit,
+          max_staff_users: data.max_staff_users
         });
       }
       shopsMap.set(shopId, {
@@ -1578,6 +1626,7 @@ export const superAdminService = {
         package_type: data.package_type,
         auto_sync_interval_minutes: data.auto_sync_interval_minutes,
         daily_manual_bypass_limit: data.daily_manual_bypass_limit,
+        max_staff_users: data.max_staff_users,
         daily_bypass_state: data.daily_bypass_state,
         total_transactions: data.total_transactions || 0,
         total_staff: data.total_staff || 1,
