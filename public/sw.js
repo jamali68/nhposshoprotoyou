@@ -1,9 +1,9 @@
 /**
  * Service Worker for NH POS Shop PWA
- * Version: v18.2.11
+ * Version: v18.3.0
  * Smart Background Pre-Download, Non-Disruptive Updates & True Background Cloud Sync (GitHub Pages + Netlify)
  */
-const SW_VERSION = 'v18.2.11';
+const SW_VERSION = 'v18.3.0';
 const BUILD_ID = '/* __BUILD_ID__ */';
 const SMART_CACHE_PREFIX = 'nh-pos-smart-';
 const CACHE_NAME =
@@ -16,6 +16,7 @@ const CORE_ASSETS = [
   './',
   'index.html',
   '404.html',
+  'pwa-bootstrap.js',
   'manifest.json',
   'icon-192.png',
   'icon-512.png',

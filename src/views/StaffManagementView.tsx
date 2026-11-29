@@ -418,6 +418,14 @@ export const StaffManagementView: React.FC = () => {
   const [suggestedSuffix, setSuggestedSuffix] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  // One-time in-memory credentials banner after creating/resetting a staff password (never persisted to storage)
+  const [oneTimeCredentials, setOneTimeCredentials] = useState<{
+    name: string;
+    username: string;
+    password: string;
+    role: UserRole;
+  } | null>(null);
+  const [copiedOneTime, setCopiedOneTime] = useState<boolean>(false);
 
   // Live Real-Time Availability Check State (Single-Check Locked — Never Loops)
   const [isCheckingAvailability, setIsCheckingAvailability] = useState<boolean>(false);
@@ -492,7 +500,8 @@ export const StaffManagementView: React.FC = () => {
     setName(acc.name);
     const cleanSuffix = acc.username.replace(/^nh[-_]?/i, '');
     setUsernameSuffix(cleanSuffix);
-    setPassword(acc.password);
+    // Stored staff passwords are one-way PBKDF2-SHA256 hashed; leave blank to keep existing password
+    setPassword('');
     setShowPassword(false);
     setRole(acc.role);
     setPhone(acc.phone || '');
@@ -657,8 +666,13 @@ export const StaffManagementView: React.FC = () => {
       return;
     }
 
-    if (!cleanPass || cleanPass.length < 6) {
+    if (!editingAccount && (!cleanPass || cleanPass.length < 6)) {
       setFormError('Password must be at least 6 characters (پاس ورڈ کم از کم 6 ہندسوں یا حروف کا ہونا لازمی ہے)');
+      return;
+    }
+
+    if (editingAccount && cleanPass.length > 0 && cleanPass.length < 6) {
+      setFormError('New password must be at least 6 characters (نیا پاس ورڈ کم از کم 6 ہندسوں یا حروف کا ہونا لازمی ہے)');
       return;
     }
 
@@ -670,7 +684,7 @@ export const StaffManagementView: React.FC = () => {
         ...editingAccount,
         name: cleanName,
         username: fullUsername,
-        password: cleanPass,
+        password: cleanPass || undefined,
         role,
         phone: phone.trim() || undefined
       });
@@ -681,6 +695,10 @@ export const StaffManagementView: React.FC = () => {
         const fallback = `${cleanSuffix}${Math.floor(10 + Math.random() * 90)}`;
         setSuggestedSuffix(fallback);
       } else {
+        if (cleanPass) {
+          setOneTimeCredentials({ name: cleanName, username: fullUsername, password: cleanPass, role });
+          setCopiedOneTime(false);
+        }
         setShowAddModal(false);
         resetForm();
       }
@@ -700,6 +718,8 @@ export const StaffManagementView: React.FC = () => {
         const fallback = `${cleanSuffix}${Math.floor(10 + Math.random() * 90)}`;
         setSuggestedSuffix(fallback);
       } else {
+        setOneTimeCredentials({ name: cleanName, username: fullUsername, password: cleanPass, role });
+        setCopiedOneTime(false);
         setShowAddModal(false);
         resetForm();
       }
@@ -707,10 +727,18 @@ export const StaffManagementView: React.FC = () => {
   };
 
   const handleCopyDetails = (acc: StaffAccount) => {
-    const text = `NH POS Shop Staff Login Details:\n• Name: ${acc.name}\n• Username: ${acc.username}\n• Password: ${acc.password}\n• Role: ${acc.role.toUpperCase()}`;
+    const text = `NH POS Shop Staff Login Details:\n• Name: ${acc.name}\n• Username: ${acc.username}\n• Role: ${acc.role.toUpperCase()}\n• Password: (Encrypted & Protected — ask Store Admin to reset if forgotten)`;
     navigator.clipboard.writeText(text);
     setCopiedId(acc.id);
     setTimeout(() => setCopiedId(null), 2500);
+  };
+
+  const handleCopyOneTimeCredentials = () => {
+    if (!oneTimeCredentials) return;
+    const text = `NH POS Shop Staff Login Details:\n• Name: ${oneTimeCredentials.name}\n• Username: ${oneTimeCredentials.username}\n• Password: ${oneTimeCredentials.password}\n• Role: ${oneTimeCredentials.role.toUpperCase()}`;
+    navigator.clipboard.writeText(text);
+    setCopiedOneTime(true);
+    setTimeout(() => setCopiedOneTime(false), 2500);
   };
 
   const getRoleBadge = (r: UserRole) => {
@@ -1230,13 +1258,50 @@ export const StaffManagementView: React.FC = () => {
         </div>
       </div>
 
+      {/* One-Time Secure Credential Copy Banner (Shown ONLY immediately after creating/resetting a staff password) */}
+      {oneTimeCredentials && (
+        <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in">
+          <div className="space-y-1 text-xs">
+            <div className="flex items-center gap-1.5 font-black text-emerald-900">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Staff Password Encrypted &amp; Saved! (One-Time Copy)</span>
+            </div>
+            <p className="text-[11px] text-emerald-800">
+              سیکیورٹی کیلئے پاس ورڈ کلاؤڈ میں انکرپٹڈ محفوظ ہو گیا ہے اور دوبارہ نظر نہیں آئے گا۔ اسٹاف کو دینے کیلئے ابھی کاپی کر لیں:
+            </p>
+            <div className="font-mono text-[11px] bg-white/90 border border-emerald-200 rounded-lg px-2.5 py-1.5 inline-flex flex-wrap items-center gap-3 text-slate-800">
+              <span>ID: <strong>{oneTimeCredentials.username}</strong></span>
+              <span>Pass: <strong>{oneTimeCredentials.password}</strong></span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleCopyOneTimeCredentials}
+              className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              {copiedOneTime ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedOneTime ? 'Copied!' : 'Copy Login & Pass'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setOneTimeCredentials(null)}
+              className="p-2 text-emerald-700 hover:bg-emerald-100 rounded-xl cursor-pointer"
+              title="Dismiss"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Staff Accounts List */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
         <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-2 flex-wrap">
           <h3 className="font-bold text-sm text-slate-800 flex items-center gap-2">
             <span>Registered Staff ({staffAccounts.length} / {maxStaffUsers})</span>
           </h3>
-          <span className="text-xs text-slate-400">All accounts use NH- format for login</span>
+          <span className="text-xs text-slate-400">All accounts use NH- format &amp; PBKDF2-SHA256 encryption</span>
         </div>
 
         {staffAccounts.length === 0 ? (
@@ -1277,9 +1342,12 @@ export const StaffManagementView: React.FC = () => {
                           <span className="text-slate-400">Login ID: </span>
                           <span className="font-bold text-slate-700">{acc.username}</span>
                         </div>
-                        <div>
+                        <div className="flex items-center gap-1.5">
                           <span className="text-slate-400">Password: </span>
                           <span className="font-bold text-slate-700">•••••••</span>
+                          <span className="text-[9px] font-sans font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            Encrypted
+                          </span>
                         </div>
                         {acc.phone && (
                           <div className="flex items-center gap-1 font-sans text-slate-600">
@@ -1560,11 +1628,15 @@ export const StaffManagementView: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-[11px] font-bold text-slate-700 uppercase flex items-center gap-1">
-                      <span>Password</span>
-                      <span className="text-rose-500">*</span>
+                      <span>{editingAccount ? 'New Password (Optional)' : 'Password'}</span>
+                      {!editingAccount && <span className="text-rose-500">*</span>}
                     </label>
-                    <span className={`text-[10px] font-bold ${password.length >= 6 ? 'text-emerald-600' : 'text-slate-400'}`}>
-                      {password.length >= 6 ? '✓ 6+ chars' : `${password.length}/6 chars`}
+                    <span className={`text-[10px] font-bold ${password.length >= 6 || (editingAccount && password.length === 0) ? 'text-emerald-600' : 'text-slate-400'}`}>
+                      {editingAccount && password.length === 0
+                        ? 'Kept Encrypted'
+                        : password.length >= 6
+                        ? '✓ 6+ chars'
+                        : `${password.length}/6 chars`}
                     </span>
                   </div>
                   <div className="relative">
@@ -1575,9 +1647,9 @@ export const StaffManagementView: React.FC = () => {
                         setPassword(e.target.value);
                         setFormError('');
                       }}
-                      placeholder="Min 6 characters"
-                      required
-                      minLength={6}
+                      placeholder={editingAccount ? 'Leave blank to keep current' : 'Min 6 characters'}
+                      required={!editingAccount}
+                      minLength={!editingAccount || password.length > 0 ? 6 : undefined}
                       className={`w-full pl-3 pr-10 py-2.5 bg-slate-50 border rounded-xl font-bold focus:outline-none focus:bg-white text-xs font-mono transition-all ${
                         password && password.length < 6
                           ? 'border-amber-300 focus:border-amber-500'
@@ -1594,7 +1666,9 @@ export const StaffManagementView: React.FC = () => {
                     </button>
                   </div>
                   <p className="text-[10px] text-slate-500 mt-1">
-                    • Password must be at least 6 characters
+                    {editingAccount
+                      ? '• Leave blank to keep existing encrypted password, or enter 6+ chars to reset'
+                      : '• Saved with 120k PBKDF2-SHA256 encryption (min 6 characters)'}
                   </p>
                 </div>
               </div>

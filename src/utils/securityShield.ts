@@ -477,6 +477,8 @@ export function formatLockoutCountdown(remainingMs: number): string {
   return `${secs}s`;
 }
 
+const inMemoryClientLockMirror = new Map<string, ClientLockRecord>();
+
 function getLockKey(scope: string, identifier: string): string {
   const safeId = (identifier || 'global').toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 60);
   return `${LOCKOUT_STORAGE_PREFIX}${scope}_${safeId}`;
@@ -495,12 +497,30 @@ export function getClientLockoutStatus(scope: string, identifier: string): Clien
   if (!identifier || !identifier.trim()) return empty;
 
   try {
-    const raw = localStorage.getItem(getLockKey(scope, identifier));
-    if (!raw) return empty;
-    const rec = JSON.parse(raw) as ClientLockRecord;
+    const lockKey = getLockKey(scope, identifier);
+    const memRec = inMemoryClientLockMirror.get(lockKey);
+    let rec: ClientLockRecord | null = memRec || null;
+
+    const raw = localStorage.getItem(lockKey);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as ClientLockRecord;
+        if (
+          !rec ||
+          (parsed.lockUntil || 0) > (rec.lockUntil || 0) ||
+          (parsed.failures || 0) > (rec.failures || 0)
+        ) {
+          rec = parsed;
+        }
+      } catch {}
+    }
+
+    if (!rec) return empty;
     const now = Date.now();
 
     if (rec.lockUntil && now < rec.lockUntil) {
+      inMemoryClientLockMirror.set(lockKey, rec);
+      localStorage.setItem(lockKey, JSON.stringify(rec));
       const remainingMs = rec.lockUntil - now;
       return {
         locked: true,
@@ -516,7 +536,8 @@ export function getClientLockoutStatus(scope: string, identifier: string): Clien
     // Clear stale counter only after 24 hours of complete inactivity beyond any lock period
     const lastRelevantTs = Math.max(rec.lastAttemptAt || 0, rec.lockUntil || 0);
     if (lastRelevantTs && now - lastRelevantTs > 24 * 60 * 60 * 1000) {
-      localStorage.removeItem(getLockKey(scope, identifier));
+      inMemoryClientLockMirror.delete(lockKey);
+      localStorage.removeItem(lockKey);
       return empty;
     }
 
@@ -576,16 +597,24 @@ export function recordClientAuthOutcome(scope: string, identifier: string, succe
 
   try {
     if (success) {
+      inMemoryClientLockMirror.delete(key);
       localStorage.removeItem(key);
       return empty;
     }
 
     const now = Date.now();
-    let rec: ClientLockRecord = { failures: 0, lockUntil: 0, lastAttemptAt: now };
+    let rec: ClientLockRecord = inMemoryClientLockMirror.get(key) || {
+      failures: 0,
+      lockUntil: 0,
+      lastAttemptAt: now
+    };
     const existing = localStorage.getItem(key);
     if (existing) {
       try {
-        rec = JSON.parse(existing);
+        const parsed = JSON.parse(existing) as ClientLockRecord;
+        if ((parsed.failures || 0) > rec.failures || (parsed.lockUntil || 0) > rec.lockUntil) {
+          rec = parsed;
+        }
       } catch {}
     }
 
@@ -609,6 +638,7 @@ export function recordClientAuthOutcome(scope: string, identifier: string, succe
       rec.tierLabel = '24 hours';
     }
 
+    inMemoryClientLockMirror.set(key, rec);
     localStorage.setItem(key, JSON.stringify(rec));
     return getClientLockoutStatus(scope, identifier);
   } catch {
@@ -621,14 +651,36 @@ export function recordClientAuthOutcome(scope: string, identifier: string, succe
  */
 const VERIFIED_MASTER_EMAILS = new Set([
   'helpgoodforyouofficial@gmail.com',
-  'aliimtiaz1126@gmail.com',
-  'imtiazali11242026@gmail.com'
+  'aliimtiaz1126@gmail.com'
 ]);
 
-export function verifyStoredUserRoleIntegrity<T extends { role?: string; email?: string }>(user: T | null): T | null {
+const ALLOWED_SESSION_ROLES = new Set([
+  'super_admin',
+  'admin',
+  'manager',
+  'cashier',
+  'inventory',
+  'recovery',
+  'accountant'
+]);
+
+export function verifyStoredUserRoleIntegrity<T extends { role?: string; email?: string; username?: string }>(
+  user: T | null
+): T | null {
   if (!user || typeof user !== 'object') return null;
-  if (user.role === 'super_admin') {
-    const cleanEmail = String(user.email || '').trim().toLowerCase();
+  const role = String(user.role || '').trim();
+  if (!ALLOWED_SESSION_ROLES.has(role)) {
+    return null;
+  }
+  const cleanEmail = String(user.email || '').trim().toLowerCase();
+  const cleanUsername = String(user.username || '').trim().toLowerCase();
+
+  // NH-* staff accounts can never hold admin or super_admin role
+  if (cleanUsername.startsWith('nh-') && (role === 'admin' || role === 'super_admin')) {
+    return { ...user, role: 'cashier' };
+  }
+
+  if (role === 'super_admin') {
     if (!VERIFIED_MASTER_EMAILS.has(cleanEmail)) {
       return { ...user, role: 'admin' };
     }

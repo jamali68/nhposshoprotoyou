@@ -58,7 +58,9 @@ export interface StaffAccount {
   id: string;
   shop_id?: string;
   username: string;
-  password: string;
+  password?: string; // Transient input only during create/reset — never persisted to Firestore or localStorage
+  passwordHash?: string; // 120k-iteration PBKDF2-SHA256 salted hash
+  passwordSalt?: string; // 128-bit random hex salt
   name: string;
   role: UserRole;
   phone?: string;

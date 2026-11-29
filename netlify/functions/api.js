@@ -4,6 +4,7 @@
 import {
   getClientIp,
   buildSecurityHeaders,
+  verifyRequestPerimeter,
   isBlockedBotUserAgent,
   checkIpBurstLimit
 } from './core/authCore.js';
@@ -11,6 +12,16 @@ import {
 export async function handler(event) {
   const headers = buildSecurityHeaders(event, 'GET, OPTIONS');
   const method = (event.httpMethod || 'GET').toUpperCase();
+
+  // 0. Perimeter Origin / Referer / Cross-Site Firewall
+  const perimeter = verifyRequestPerimeter(event);
+  if (!perimeter.allowed) {
+    return {
+      statusCode: perimeter.statusCode || 403,
+      headers,
+      body: JSON.stringify({ error: perimeter.error })
+    };
+  }
 
   if (method === 'OPTIONS') {
     return { statusCode: 204, headers, body: '' };
@@ -47,7 +58,7 @@ export async function handler(event) {
     body: JSON.stringify({
       status: 'ok',
       appName: 'NH POS Shop',
-      version: 'v18.0.1',
+      version: 'v18.3.0',
       securityShield: '15-Layer Anti-AI Protection Active',
       serverlessTime: new Date().toISOString()
     })

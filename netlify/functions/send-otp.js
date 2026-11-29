@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import {
   getClientIp,
   buildSecurityHeaders,
+  verifyRequestPerimeter,
   isBlockedBotUserAgent,
   checkIpBurstLimit,
   verifyAntiBotShield,
@@ -23,7 +24,17 @@ const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,12}$/;
 export async function handler(event) {
   const headers = buildSecurityHeaders(event, 'POST, OPTIONS');
 
-  // CORS Preflight
+  // 0. Perimeter Origin / Referer / Cross-Site / Content-Type Firewall
+  const perimeter = verifyRequestPerimeter(event);
+  if (!perimeter.allowed) {
+    return {
+      statusCode: perimeter.statusCode || 403,
+      headers,
+      body: JSON.stringify({ success: false, error: perimeter.error })
+    };
+  }
+
+  // CORS Preflight (only reached if Origin is trusted)
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 204, headers, body: '' };
   }

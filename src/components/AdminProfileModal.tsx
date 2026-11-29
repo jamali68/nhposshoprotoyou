@@ -35,6 +35,7 @@ import {
   DEFAULT_PACKAGE_POLICIES
 } from '../superadmin/superAdminService';
 import { ShopPackageType } from '../superadmin/types';
+import { isBannedDefaultPassword } from '../services/authApi';
 
 interface AdminProfileModalProps {
   isOpen: boolean;
@@ -128,11 +129,10 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
     if (isOpen && !wasOpenRef.current && currentShop) {
       wasOpenRef.current = true;
       hasEditedPasswordRef.current = false;
-      const initPass = currentShop.password || '123456';
-      initialPasswordRef.current = initPass;
+      initialPasswordRef.current = '';
       setShopName(currentShop.shop_name || '');
       setOwnerName(currentShop.owner_name || currentUser?.name || '');
-      setPassword(initPass);
+      setPassword('');
       setPhone(currentShop.phone || '');
       setProvince(currentShop.province || '');
       setDistrict(currentShop.district || '');
@@ -166,9 +166,16 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
       setError('مالک کا نام درج کرنا لازمی ہے۔ (Owner name is required)');
       return;
     }
-    if (currentlyOnline && password.trim().length < 6) {
-      setError('پاس ورڈ کم از کم 6 ہندسوں کا ہونا ضروری ہے۔ (Password must be at least 6 characters)');
-      return;
+    const trimmedNewPass = password.trim();
+    if (currentlyOnline && trimmedNewPass.length > 0) {
+      if (trimmedNewPass.length < 6) {
+        setError('پاس ورڈ کم از کم 6 ہندسوں کا ہونا ضروری ہے۔ (Password must be at least 6 characters)');
+        return;
+      }
+      if (isBannedDefaultPassword(trimmedNewPass)) {
+        setError('عام یا عارضی پاس ورڈ (جیسے 123456) ممنوع ہے۔ برائے مہربانی ایک نیا مضبوط پاس ورڈ بنائیں۔ (Default/weak passwords like 123456 are not allowed)');
+        return;
+      }
     }
 
     setIsSaving(true);
@@ -176,7 +183,7 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
       await updateShopProfile({
         shop_name: shopName.trim(),
         owner_name: ownerName.trim(),
-        ...(currentlyOnline ? { password: password.trim() || '123456' } : {}),
+        ...(currentlyOnline && trimmedNewPass.length > 0 ? { password: trimmedNewPass } : {}),
         phone: phone.trim(),
         province: province.trim(),
         district: district.trim(),
@@ -186,7 +193,9 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
 
       setSuccessMessage(
         currentlyOnline
-          ? '✓ دکان کا نام، مالک کا نام اور پاس ورڈ کامیابی سے محفوظ ہو گیا!'
+          ? trimmedNewPass.length > 0
+            ? '✓ دکان کا نام، مالک کا نام اور نیا انکرپٹڈ پاس ورڈ کامیابی سے محفوظ ہو گیا!'
+            : '✓ دکان اور مالک کی تفصیلات کامیابی سے محفوظ ہو گئیں!'
           : '✓ تفصیلات لوکل ڈیٹا بیس میں محفوظ ہو گئیں! انٹرنیٹ ملتے ہی خودکار لائیو اپڈیٹ ہو جائیں گی۔'
       );
       setTimeout(() => {
@@ -199,7 +208,7 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
     }
   };
 
-  const isSuperAdmin = currentUser?.role === 'super_admin' || currentUser?.email === 'aliimtiaz1126@gmail.com';
+  const isSuperAdmin = currentUser?.role === 'super_admin';
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-200">
@@ -271,7 +280,7 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
               </span>
             </div>
             <div className="pl-5.5 font-mono font-bold text-blue-950 text-xs sm:text-sm break-all">
-              {currentUser?.email || currentShop?.owner_email || 'aliimtiaz1126@gmail.com'}
+              {currentUser?.email || currentShop?.owner_email || '—'}
             </div>
           </div>
 
@@ -318,10 +327,12 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className={`text-[11px] font-bold uppercase ${isOnline ? 'text-slate-700' : 'text-slate-600'}`}>
-                مالک کا لاگ ان پاس ورڈ (Login Password)
+                مالک کا لاگ ان پاس ورڈ تبدیل کریں (Change Password)
               </label>
-              <span className="text-[10px] text-slate-400 font-medium">
-                کم از کم 6 ہندسے
+              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                {currentShop?.passwordHash || currentShop?.password_configured
+                  ? '🔒 Encrypted • Optional'
+                  : 'کم از کم 6 ہندسے'}
               </span>
             </div>
             <div
@@ -337,6 +348,7 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 readOnly={!isOnline}
+                autoComplete="new-password"
                 onClick={() => {
                   if (!isOnline) {
                     setOfflinePasswordAlert(true);
@@ -346,10 +358,6 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
                   if (!isOnline) {
                     setOfflinePasswordAlert(true);
                     e.currentTarget.blur();
-                    return;
-                  }
-                  if (!hasEditedPasswordRef.current) {
-                    e.currentTarget.select();
                   }
                 }}
                 onChange={e => {
@@ -357,23 +365,10 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
                     setOfflinePasswordAlert(true);
                     return;
                   }
-                  const val = e.target.value;
-                  const initPass = initialPasswordRef.current;
-                  if (
-                    !hasEditedPasswordRef.current &&
-                    initPass &&
-                    val.length > initPass.length &&
-                    val.startsWith(initPass)
-                  ) {
-                    // User tapped at the end of old password and started typing new password -> start fresh with newly typed char!
-                    hasEditedPasswordRef.current = true;
-                    setPassword(val.slice(initPass.length));
-                    return;
-                  }
                   hasEditedPasswordRef.current = true;
-                  setPassword(val);
+                  setPassword(e.target.value);
                 }}
-                placeholder="نیا پاس ورڈ درج کریں"
+                placeholder="نیا پاس ورڈ درج کریں (خالی چھوڑیں اگر تبدیل نہ کرنا ہو)"
                 className={
                   isOnline
                     ? 'w-full pl-10 pr-20 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-900 focus:outline-none focus:border-blue-600 focus:bg-white text-sm transition-all font-mono'
@@ -416,7 +411,7 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
               </p>
             )}
             <p className="text-[10px] text-slate-500 mt-1">
-              * آپ اپنی مرضی کا نیا پاس ورڈ بھی رکھ سکتے ہیں۔ بیک اپ لاگ ان میں یہی پاس ورڈ استعمال ہوگا۔
+              * سیکیورٹی کے لیے موجودہ پاس ورڈ انکرپٹڈ (Encrypted) ہے۔ صرف نیا پاس ورڈ رکھنے کے لیے درج کریں، ورنہ خالی چھوڑ دیں۔
             </p>
           </div>
 

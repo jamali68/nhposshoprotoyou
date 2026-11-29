@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "18.2.11",
+  "version": "18.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -37,5 +37,11 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.13.6"
+  },
+  "resolutions": {
+    "@grpc/grpc-js": "^1.13.6"
   }
 }

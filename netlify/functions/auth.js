@@ -12,6 +12,7 @@
 import {
   getClientIp,
   buildSecurityHeaders,
+  verifyRequestPerimeter,
   isBlockedBotUserAgent,
   checkIpBurstLimit,
   verifyAntiBotShield,
@@ -22,6 +23,7 @@ import {
   clearRateLimit,
   hashPassword,
   verifyPassword,
+  isBannedDefaultPassword,
   verifyGoogleIdToken,
   createSessionToken,
   verifySessionToken,
@@ -32,45 +34,83 @@ import {
   MASTER_SUPER_ADMIN_EMAILS
 } from './core/authCore.js';
 
-function verifySuperAdminBearer(event, payload) {
-  const authHeader =
-    event.headers?.authorization ||
-    event.headers?.Authorization ||
-    '';
-  const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
-    ? authHeader.slice(7).trim()
-    : (payload?.sessionToken || '');
+const ALLOWED_SUPER_ADMIN_AUTH_METHODS = new Set(['super_admin_master_key', 'google_oauth']);
+const ALLOWED_SUPER_ADMIN_SCOPES = new Set(['super_admin_master', 'super_admin_google']);
+
+function extractBearerHeader(event) {
+  const headers = event?.headers || {};
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === 'authorization') {
+      const val = String(v || '').trim();
+      if (val.toLowerCase().startsWith('bearer ')) {
+        return val.slice(7).trim();
+      }
+    }
+  }
+  return '';
+}
+
+function verifySuperAdminBearer(event) {
+  // Strictly accept Authorization: Bearer header only (never trust body tokens)
+  const bearerToken = extractBearerHeader(event);
+  if (!bearerToken) {
+    return { valid: false };
+  }
 
   const tokenCheck = verifySessionToken(bearerToken);
+  if (!tokenCheck.valid || !tokenCheck.claims) {
+    return { valid: false };
+  }
+
+  const claims = tokenCheck.claims;
+  const email = String(claims.email || '').toLowerCase().trim();
   if (
-    !tokenCheck.valid ||
-    !tokenCheck.claims ||
-    tokenCheck.claims.role !== 'super_admin' ||
-    !MASTER_SUPER_ADMIN_EMAILS.includes(String(tokenCheck.claims.email || '').toLowerCase())
+    claims.role !== 'super_admin' ||
+    claims.isSuperAdmin !== true ||
+    !ALLOWED_SUPER_ADMIN_AUTH_METHODS.has(String(claims.authMethod || '')) ||
+    !ALLOWED_SUPER_ADMIN_SCOPES.has(String(claims.scope || '')) ||
+    !MASTER_SUPER_ADMIN_EMAILS.includes(email)
   ) {
     return { valid: false };
   }
-  return { valid: true, claims: tokenCheck.claims };
+  return { valid: true, claims };
 }
 
 export async function handler(event) {
   const HEADERS = buildSecurityHeaders(event, 'GET, POST, OPTIONS');
   const method = (event.httpMethod || 'POST').toUpperCase();
 
-  // 1. CORS Preflight
+  // 0. Perimeter Origin / Referer / Cross-Site / Content-Type Firewall
+  const perimeter = verifyRequestPerimeter(event);
+  if (!perimeter.allowed) {
+    return {
+      statusCode: perimeter.statusCode || 403,
+      headers: HEADERS,
+      body: JSON.stringify({ success: false, error: perimeter.error })
+    };
+  }
+
+  // 1. CORS Preflight (only reached if Origin is trusted)
   if (method === 'OPTIONS') {
     return { statusCode: 204, headers: HEADERS, body: '' };
   }
 
-  // 2. Health check (GET)
+  // 2. Health check (GET) — still enforces bot UA & IP burst check
   if (method === 'GET') {
+    if (isBlockedBotUserAgent(event)) {
+      return {
+        statusCode: 403,
+        headers: HEADERS,
+        body: JSON.stringify({ success: false, error: 'Automated client blocked by NH Security Shield.' })
+      };
+    }
     return {
       statusCode: 200,
       headers: HEADERS,
       body: JSON.stringify({
         status: 'ok',
         service: 'NH POS 15-Layer Security Shield & Auth Service',
-        version: 'v18.0.1',
+        version: 'v18.3.0',
         time: new Date().toISOString()
       })
     };
@@ -174,12 +214,17 @@ export async function handler(event) {
 
         clearRateLimit(rateKey);
         const isSuperAdmin = MASTER_SUPER_ADMIN_EMAILS.includes(verifyResult.email);
-        const sessionToken = createSessionToken({
-          email: verifyResult.email,
-          googleId: verifyResult.googleId,
-          role: isSuperAdmin ? 'super_admin' : 'admin',
-          authMethod: 'google_oauth'
-        });
+        const sessionToken = createSessionToken(
+          {
+            email: verifyResult.email,
+            googleId: verifyResult.googleId,
+            role: isSuperAdmin ? 'super_admin' : 'admin',
+            isSuperAdmin,
+            scope: isSuperAdmin ? 'super_admin_google' : 'shop_admin',
+            authMethod: 'google_oauth'
+          },
+          isSuperAdmin ? 12 * 60 * 60 * 1000 : 30 * 24 * 60 * 60 * 1000
+        );
 
         return {
           statusCode: 200,
@@ -229,6 +274,29 @@ export async function handler(event) {
           };
         }
 
+        if (password.trim() === '123456') {
+          return {
+            statusCode: 401,
+            headers: HEADERS,
+            body: JSON.stringify({
+              success: false,
+              mustChangePassword: true,
+              error: 'عارضی پاس ورڈ (123456) اب سیکیورٹی کی وجہ سے بند کر دیا گیا ہے۔ برائے مہربانی گوگل سے لاگ ان کر کے نیا مضبوط پاس ورڈ سیٹ کریں۔ (Default password 123456 is disabled for security. Sign in with Google to set a strong password.)'
+            })
+          };
+        }
+
+        if (!storedHash || typeof storedHash !== 'string' || !salt || typeof salt !== 'string') {
+          return {
+            statusCode: 401,
+            headers: HEADERS,
+            body: JSON.stringify({
+              success: false,
+              error: 'اس اکاؤنٹ کا محفوظ پاس ورڈ سیٹ نہیں ہے۔ برائے مہربانی گوگل (Continue with Google) سے لاگ ان کر کے نیا پاس ورڈ بنائیں۔ (No password configured. Sign in with Google to set one.)'
+            })
+          };
+        }
+
         const verification = verifyPassword(password, storedHash, salt);
         if (!verification.valid) {
           recordFailedAttempt(accountRateKey, 5);
@@ -246,22 +314,15 @@ export async function handler(event) {
 
         clearRateLimit(accountRateKey);
 
-        const isSuperAdmin = MASTER_SUPER_ADMIN_EMAILS.includes(cleanEmail);
-        const sessionToken = createSessionToken({
-          email: cleanEmail,
-          role: isSuperAdmin ? 'super_admin' : 'admin',
-          authMethod: 'password_auth'
-        });
-
+        // SECURITY GUARANTEE: verify-password receives client-supplied hash/salt and acts strictly
+        // as a stateless PBKDF2 verification utility. It MUST NEVER mint session tokens or grant roles.
         return {
           statusCode: 200,
           headers: HEADERS,
           body: JSON.stringify({
             success: true,
             mustChangePassword: Boolean(verification.mustChangePassword),
-            isLegacy: Boolean(verification.isLegacy),
-            isSuperAdmin,
-            sessionToken
+            isLegacy: Boolean(verification.isLegacy)
           })
         };
       }
@@ -286,6 +347,17 @@ export async function handler(event) {
             body: JSON.stringify({
               success: false,
               error: 'Password must be between 6 and 128 characters long'
+            })
+          };
+        }
+
+        if (isBannedDefaultPassword(password)) {
+          return {
+            statusCode: 400,
+            headers: HEADERS,
+            body: JSON.stringify({
+              success: false,
+              error: 'عام یا عارضی پاس ورڈ (جیسے 123456) ممنوع ہے۔ برائے مہربانی ایک مضبوط پاس ورڈ منتخب کریں۔ (Weak/default password like 123456 is not allowed.)'
             })
           };
         }
@@ -349,21 +421,35 @@ export async function handler(event) {
 
       // ACTION: Update Super Admin Secret Key on Server (Requires verified Super Admin Bearer token)
       case 'update-super-admin-secret': {
-        const authCheck = verifySuperAdminBearer(event, payload);
+        const updateRateKey = `sa_secret_update:${clientIp}`;
+        const rateCheck = checkRateLimit(updateRateKey, 5, 30 * 60 * 1000);
+        if (!rateCheck.allowed) {
+          return {
+            statusCode: 429,
+            headers: HEADERS,
+            body: JSON.stringify({ success: false, error: rateCheck.error })
+          };
+        }
+
+        const authCheck = verifySuperAdminBearer(event);
         if (!authCheck.valid) {
+          recordFailedAttempt(updateRateKey, 5);
           await applyFailureJitter();
           return {
             statusCode: 403,
             headers: HEADERS,
             body: JSON.stringify({
               success: false,
-              error: 'Unauthorized: Valid Super Admin session token required.'
+              error: 'Unauthorized: Valid Super Admin Bearer token required.'
             })
           };
         }
 
         const { newSecretKey } = payload;
         const res = updateSuperAdminSecret(newSecretKey);
+        if (res.valid) {
+          clearRateLimit(updateRateKey);
+        }
         return {
           statusCode: res.valid ? 200 : 400,
           headers: HEADERS,
@@ -371,11 +457,22 @@ export async function handler(event) {
         };
       }
 
-      // ACTION: Create Server-Signed OTP Challenge (Restricted to authenticated Super Admin diagnostics;
-      // normal user OTP challenges are minted exclusively inside send-otp.js)
+      // ACTION: Create Server-Signed OTP Challenge (Strictly restricted to Super Admin diagnostic sandbox email;
+      // real user OTP challenges are generated & emailed exclusively inside send-otp.js)
       case 'create-otp-challenge': {
-        const authCheck = verifySuperAdminBearer(event, payload);
+        const mintRateKey = `otp_mint:${clientIp}`;
+        const rateCheck = checkRateLimit(mintRateKey, 10, 15 * 60 * 1000);
+        if (!rateCheck.allowed) {
+          return {
+            statusCode: 429,
+            headers: HEADERS,
+            body: JSON.stringify({ success: false, error: rateCheck.error })
+          };
+        }
+
+        const authCheck = verifySuperAdminBearer(event);
         if (!authCheck.valid) {
+          recordFailedAttempt(mintRateKey, 10);
           await applyFailureJitter();
           return {
             statusCode: 403,
@@ -387,15 +484,20 @@ export async function handler(event) {
           };
         }
 
-        const { email, otp } = payload;
-        if (!email || !otp) {
+        const cleanDiagnosticEmail = String(payload.email || '').trim().toLowerCase();
+        const cleanOtp = String(payload.otp || '').trim();
+        if (cleanDiagnosticEmail !== 'verify@nhpos.com' || !/^\d{6}$/.test(cleanOtp)) {
           return {
             statusCode: 400,
             headers: HEADERS,
-            body: JSON.stringify({ success: false, error: 'email and otp are required' })
+            body: JSON.stringify({
+              success: false,
+              error: 'Diagnostic OTP minting is restricted strictly to the sandbox verification address with a 6-digit code.'
+            })
           };
         }
-        const challengeToken = createOtpChallenge(email, otp);
+
+        const challengeToken = createOtpChallenge(cleanDiagnosticEmail, cleanOtp, 2 * 60 * 1000);
         return {
           statusCode: 200,
           headers: HEADERS,
@@ -435,8 +537,18 @@ export async function handler(event) {
         };
       }
 
-      // ACTION: Verify an existing device session token
+      // ACTION: Verify an existing device session token (Rate-limited & jittered on invalid token)
       case 'verify-device-token': {
+        const tokenRateKey = `token_verify:${clientIp}`;
+        const rateCheck = checkRateLimit(tokenRateKey, 30, 15 * 60 * 1000);
+        if (!rateCheck.allowed) {
+          return {
+            statusCode: 429,
+            headers: HEADERS,
+            body: JSON.stringify({ success: false, valid: false, error: rateCheck.error })
+          };
+        }
+
         const { sessionToken } = payload;
         if (!sessionToken || typeof sessionToken !== 'string') {
           return {
@@ -447,6 +559,10 @@ export async function handler(event) {
         }
 
         const result = verifySessionToken(sessionToken);
+        if (!result.valid) {
+          recordFailedAttempt(tokenRateKey, 30);
+          await applyFailureJitter();
+        }
         return {
           statusCode: result.valid ? 200 : 401,
           headers: HEADERS,

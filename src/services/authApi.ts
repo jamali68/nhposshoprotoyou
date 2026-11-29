@@ -29,8 +29,6 @@ export interface PasswordVerifyResult {
   success: boolean;
   mustChangePassword?: boolean;
   isLegacy?: boolean;
-  isSuperAdmin?: boolean;
-  sessionToken?: string;
   error?: string;
 }
 
@@ -61,9 +59,25 @@ function constantTimeEqualStr(a: string, b: string): boolean {
   return diff === 0;
 }
 
+const BANNED_DEFAULT_PASSWORDS = new Set([
+  '123456',
+  '1234567',
+  '12345678',
+  '123456789',
+  '000000',
+  '111111',
+  '654321',
+  'password',
+  'admin123'
+]);
+
+export function isBannedDefaultPassword(password: string): boolean {
+  return BANNED_DEFAULT_PASSWORDS.has(String(password || '').trim().toLowerCase());
+}
+
 /**
- * Standard Web Crypto PBKDF2 Password Verification (Supports v2 120k, v1 12k & legacy)
- * Used seamlessly on static hosts (GitHub Pages) or when offline.
+ * Standard Web Crypto PBKDF2 Password Verification (Supports v2 120k and v1 12k)
+ * SECURITY: Strictly requires PBKDF2 hash + salt. Never accepts default '123456' or missing/plaintext hashes.
  */
 async function clientVerifyPassword(
   password: string,
@@ -75,45 +89,49 @@ async function clientVerifyPassword(
     return { success: false, error: 'برائے مہربانی پاس ورڈ درج کریں۔' };
   }
 
-  // 1. Legacy 123456 migration check
-  const isLegacy =
-    (storedHash === '123456' && cleanPass === '123456') ||
-    (!storedHash && cleanPass === '123456') ||
-    (storedHash === cleanPass && cleanPass === '123456');
-
-  if (isLegacy) {
-    return { success: true, mustChangePassword: true, isLegacy: true };
-  }
-
-  // 2. Direct plaintext match check (supports unhashed legacy records only when no salt exists)
-  if (!salt && storedHash && constantTimeEqualStr(cleanPass, storedHash)) {
-    return {
-      success: true,
-      mustChangePassword: cleanPass === '123456',
-      isLegacy: cleanPass === '123456'
-    };
-  }
-
-  if (!salt || !storedHash) {
+  if (cleanPass === '123456') {
     return {
       success: false,
-      error: 'غلط پاس ورڈ! برائے مہربانی درست پاس ورڈ درج کریں۔ (Incorrect password)'
+      mustChangePassword: true,
+      error: 'عارضی پاس ورڈ (123456) اب سیکیورٹی کی وجہ سے بند کر دیا گیا ہے۔ برائے مہربانی گوگل (Continue with Google) سے لاگ ان کر کے نیا مضبوط پاس ورڈ سیٹ کریں۔ (Default password 123456 is disabled for security. Sign in with Google to set a new strong password.)'
     };
   }
 
-  // 3. PBKDF2 Web Crypto Hash Verification (v2$120000$<hex> or legacy 12,000 iterations)
+  if (!salt || !storedHash || storedHash.trim() === '123456') {
+    return {
+      success: false,
+      error: 'اس اکاؤنٹ کا محفوظ پاس ورڈ سیٹ نہیں ہے۔ برائے مہربانی گوگل (Continue with Google) سے لاگ ان کر کے اپنا پاس ورڈ بنائیں۔ (No password configured. Please sign in with Google to set a password.)'
+    };
+  }
+
+  // PBKDF2 Web Crypto Hash Verification (v2$120000$<hex> or legacy 12,000 iterations)
   try {
     let iterations = 12000;
-    let targetHex = storedHash;
-    if (storedHash.startsWith('v2$')) {
-      const parts = storedHash.split('$');
-      if (parts.length === 3) {
-        const parsedIter = parseInt(parts[1], 10);
-        if (Number.isFinite(parsedIter) && parsedIter >= 10000 && parsedIter <= 600000) {
-          iterations = parsedIter;
-          targetHex = parts[2];
-        }
+    let targetHex = storedHash.trim();
+    if (targetHex.startsWith('v2$')) {
+      const parts = targetHex.split('$');
+      if (parts.length !== 3) {
+        return {
+          success: false,
+          error: 'غلط پاس ورڈ! برائے مہربانی درست پاس ورڈ درج کریں۔ (Incorrect password)'
+        };
       }
+      const parsedIter = parseInt(parts[1], 10);
+      if (!Number.isFinite(parsedIter) || parsedIter < 10000 || parsedIter > 600000) {
+        return {
+          success: false,
+          error: 'غلط پاس ورڈ! برائے مہربانی درست پاس ورڈ درج کریں۔ (Incorrect password)'
+        };
+      }
+      iterations = parsedIter;
+      targetHex = parts[2];
+    }
+
+    if (!/^[a-fA-F0-9]{64}$/.test(targetHex)) {
+      return {
+        success: false,
+        error: 'غلط پاس ورڈ! برائے مہربانی درست پاس ورڈ درج کریں۔ (Incorrect password)'
+      };
     }
 
     const enc = new TextEncoder();
@@ -143,7 +161,7 @@ async function clientVerifyPassword(
     if (constantTimeEqualStr(derivedHexUtf8.toLowerCase(), targetHex.toLowerCase())) {
       return {
         success: true,
-        mustChangePassword: cleanPass === '123456',
+        mustChangePassword: false,
         isLegacy: false
       };
     }
@@ -169,7 +187,7 @@ async function clientVerifyPassword(
       if (constantTimeEqualStr(derivedHexBytes.toLowerCase(), targetHex.toLowerCase())) {
         return {
           success: true,
-          mustChangePassword: cleanPass === '123456',
+          mustChangePassword: false,
           isLegacy: false
         };
       }
@@ -187,10 +205,17 @@ async function clientVerifyPassword(
 /**
  * Upgraded Web Crypto PBKDF2-SHA256 Password Hashing (120,000 OWASP iterations)
  */
-async function clientHashPassword(password: string): Promise<PasswordHashResult> {
+async function clientHashPassword(password: string, minLength = 6): Promise<PasswordHashResult> {
   const cleanPass = password.trim();
-  if (cleanPass.length < 6) {
-    return { success: false, error: 'پاس ورڈ کم از کم 6 ہندسوں کا ہونا ضروری ہے۔' };
+  const safeMin = Math.max(4, Math.min(16, Math.floor(minLength)));
+  if (cleanPass.length < safeMin) {
+    return { success: false, error: `پاس ورڈ کم از کم ${safeMin} ہندسوں کا ہونا ضروری ہے۔` };
+  }
+  if (safeMin >= 6 && isBannedDefaultPassword(cleanPass)) {
+    return {
+      success: false,
+      error: 'عام یا عارضی پاس ورڈ (جیسے 123456) ممنوع ہے۔ برائے مہربانی ایک نیا مضبوط پاس ورڈ بنائیں۔ (Weak/default password like 123456 is not allowed.)'
+    };
   }
 
   try {
@@ -300,42 +325,13 @@ async function postToAuthFunction(payload: any, authToken?: string): Promise<any
 
 export const authApi = {
   /**
-   * Validates a Google ID Token on the server, or via Google TokenInfo on static hosts
+   * Validates a Google ID Token on the server, or via Google's official OAuth2 TokenInfo endpoint on static hosts.
+   * SECURITY: Never trusts an unverified base64-decoded JWT payload without cryptographic verification.
    */
   async verifyGoogleIdToken(idToken: string): Promise<GoogleVerifyResult> {
-    const decodeFirebaseOrGoogleJwt = (tokenStr: string): GoogleVerifyResult | null => {
-      try {
-        const parts = tokenStr.trim().split('.');
-        if (parts.length !== 3) return null;
-        const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-        const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
-        const jsonPayload = decodeURIComponent(
-          atob(padded)
-            .split('')
-            .map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-            .join('')
-        );
-        const data = JSON.parse(jsonPayload);
-        const nowInSeconds = Math.floor(Date.now() / 1000);
-        if (data.exp && Number(data.exp) <= nowInSeconds) {
-          return { success: false, error: 'Google token has expired. Please sign in again.' };
-        }
-        const email = String(data.email || '').toLowerCase().trim();
-        const emailVerified = data.email_verified === 'true' || data.email_verified === true;
-        if (email && emailVerified) {
-          return {
-            success: true,
-            verifiedEmail: email,
-            googleId: data.user_id || data.sub || '',
-            name: data.name || '',
-            picture: data.picture || ''
-          };
-        }
-      } catch {
-        // ignore
-      }
-      return null;
-    };
+    if (!idToken || typeof idToken !== 'string' || idToken.trim().split('.').length !== 3) {
+      return { success: false, error: 'Invalid Google ID token format.' };
+    }
 
     try {
       const backendRes = await postToAuthFunction({
@@ -347,35 +343,55 @@ export const authApi = {
         return backendRes;
       }
 
-      const jwtVerified = decodeFirebaseOrGoogleJwt(idToken);
-      if (jwtVerified && jwtVerified.success) {
-        return jwtVerified;
+      // Static host fallback: verify cryptographically against Google's official OAuth2 TokenInfo endpoint
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      let googleRes: Response;
+      try {
+        googleRes = await fetch(
+          `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken.trim())}`,
+          { signal: controller.signal }
+        );
+      } finally {
+        clearTimeout(timer);
       }
 
-      const googleRes = await fetch(
-        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken.trim())}`
-      );
       if (!googleRes.ok) {
-        return jwtVerified || { success: false, error: 'Google ID token validation failed' };
+        return { success: false, error: 'Google ID token cryptographic validation failed.' };
       }
 
       const data = await googleRes.json();
+      const nowInSeconds = Math.floor(Date.now() / 1000);
+      if (data.exp && Number(data.exp) <= nowInSeconds) {
+        return { success: false, error: 'Google ID token has expired. Please sign in again.' };
+      }
+
+      const iss = String(data.iss || '');
+      if (
+        iss !== 'https://accounts.google.com' &&
+        iss !== 'accounts.google.com' &&
+        iss !== 'https://securetoken.google.com/taj-pos-sadiqabad'
+      ) {
+        return { success: false, error: 'Untrusted token issuer.' };
+      }
+
+      const email = String(data.email || '').toLowerCase().trim();
       const emailVerified = data.email_verified === 'true' || data.email_verified === true;
-      if (!emailVerified) {
-        return { success: false, error: 'Google email is not verified by Google' };
+      if (!email || !emailVerified) {
+        return { success: false, error: 'Google email is not verified by Google.' };
       }
 
       return {
         success: true,
-        verifiedEmail: (data.email || '').toLowerCase().trim(),
-        googleId: data.sub,
+        verifiedEmail: email,
+        googleId: data.sub || data.user_id || '',
         name: data.name || '',
         picture: data.picture || ''
       };
     } catch (err: any) {
       return {
         success: false,
-        error: err.message || 'Failed to verify Google token'
+        error: err?.message || 'Failed to verify Google token'
       };
     }
   },
@@ -422,25 +438,28 @@ export const authApi = {
    * Hashes a new password securely via native Web Crypto PBKDF2-SHA256 (120k OWASP iterations — 0 Netlify Function calls!)
    * Falls back to Netlify Function only on environments without Web Crypto API.
    */
-  async hashPassword(password: string): Promise<PasswordHashResult> {
+  async hashPassword(password: string, options?: { minLength?: number }): Promise<PasswordHashResult> {
+    const minLen = options?.minLength ?? 6;
     try {
-      const localRes = await clientHashPassword(password);
+      const localRes = await clientHashPassword(password, minLen);
       if (localRes.success && localRes.hash && localRes.salt) {
         return localRes;
       }
 
-      const backendRes = await postToAuthFunction({
-        action: 'hash-password',
-        password
-      });
+      if (minLen >= 6) {
+        const backendRes = await postToAuthFunction({
+          action: 'hash-password',
+          password
+        });
 
-      if (!backendRes.isStaticFallback && backendRes.success) {
-        return backendRes;
+        if (!backendRes.isStaticFallback && backendRes.success) {
+          return backendRes;
+        }
       }
 
       return localRes;
     } catch {
-      return await clientHashPassword(password);
+      return await clientHashPassword(password, minLen);
     }
   },
 
@@ -485,8 +504,7 @@ export const authApi = {
       const backendRes = await postToAuthFunction(
         {
           action: 'update-super-admin-secret',
-          newSecretKey,
-          sessionToken
+          newSecretKey
         },
         sessionToken
       );

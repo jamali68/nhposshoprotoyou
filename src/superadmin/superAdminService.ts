@@ -91,8 +91,7 @@ import {
 
 export const MASTER_EMAILS = [
   'helpgoodforyouofficial@gmail.com',
-  'aliimtiaz1126@gmail.com',
-  'imtiazali11242026@gmail.com'
+  'aliimtiaz1126@gmail.com'
 ];
 export const MASTER_SUPER_ADMIN_EMAILS = MASTER_EMAILS;
 export const MASTER_EMAIL = MASTER_EMAILS[0];
@@ -435,16 +434,77 @@ export const superAdminService = {
   },
 
   /**
-   * Check if current browser has valid Super Admin session
+   * Check if current browser has valid Super Admin session (verifies JWT claims & expiry to block DevTools forgery)
    */
   getSession(): SuperAdminSession | null {
     try {
       const saved = localStorage.getItem(SESSION_STORAGE_KEY);
       if (!saved) return null;
       const parsed: SuperAdminSession = JSON.parse(saved);
-      if (parsed && parsed.isAuthenticated && MASTER_EMAILS.includes(parsed.masterEmail.toLowerCase())) {
-        return parsed;
+      if (!parsed || !parsed.isAuthenticated || typeof parsed.masterEmail !== 'string') {
+        localStorage.removeItem(SESSION_STORAGE_KEY);
+        return null;
       }
+
+      const cleanEmail = parsed.masterEmail.trim().toLowerCase();
+      if (!MASTER_EMAILS.includes(cleanEmail)) {
+        localStorage.removeItem(SESSION_STORAGE_KEY);
+        return null;
+      }
+
+      // Check 24-hour maximum session age
+      if (parsed.loginTime) {
+        const loginMs = new Date(parsed.loginTime).getTime();
+        if (!Number.isFinite(loginMs) || Date.now() - loginMs > 24 * 60 * 60 * 1000) {
+          localStorage.removeItem(SESSION_STORAGE_KEY);
+          return null;
+        }
+      }
+
+      const token = (parsed.token || localStorage.getItem('taj_pos_session_token') || '').trim();
+      if (token) {
+        const parts = token.split('.');
+        if (parts.length !== 3) {
+          localStorage.removeItem(SESSION_STORAGE_KEY);
+          return null;
+        }
+        try {
+          const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+          const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+          const payload = JSON.parse(atob(padded));
+          const nowSec = Math.floor(Date.now() / 1000);
+          if (
+            !payload ||
+            payload.exp <= nowSec ||
+            String(payload.sub || '').toLowerCase() !== cleanEmail ||
+            (payload.role !== 'super_admin' && payload.isSuperAdmin !== true)
+          ) {
+            localStorage.removeItem(SESSION_STORAGE_KEY);
+            return null;
+          }
+          parsed.token = token;
+          return parsed;
+        } catch {
+          localStorage.removeItem(SESSION_STORAGE_KEY);
+          return null;
+        }
+      }
+
+      // When no backend JWT exists (static host), require an active sealed super_admin user session
+      const rawUser = localStorage.getItem('taj_pos_user');
+      if (rawUser) {
+        const userObj = JSON.parse(rawUser);
+        if (
+          userObj &&
+          userObj.role === 'super_admin' &&
+          String(userObj.email || '').trim().toLowerCase() === cleanEmail &&
+          userObj.isGoogleUser === true
+        ) {
+          return parsed;
+        }
+      }
+
+      localStorage.removeItem(SESSION_STORAGE_KEY);
       return null;
     } catch {
       return null;
@@ -1648,13 +1708,22 @@ export const superAdminService = {
       console.warn('Super Admin Firestore shops list note (falling back to directory index):', err);
     }
 
-    // 1B. Always supplement from platform_settings/shop_directory_index (works via single-doc GET even without Firebase Auth token!)
+    // 1B. Supplement from Super-Admin-only platform_settings/shop_directory_index using verified Firebase Auth token
     try {
+      let authToken: string | null = null;
+      try {
+        if (auth.currentUser) {
+          authToken = await withTimeout(auth.currentUser.getIdToken(), 2500, 'superAdminFetchAllToken');
+        }
+      } catch {
+        authToken = null;
+      }
+
       const restTarget = {
         projectId: firebaseConfig.projectId,
         databaseId: firebaseConfig.firestoreDatabaseId || '(default)',
         apiKey: firebaseConfig.apiKey,
-        authToken: null as string | null
+        authToken
       };
       let indexData: Record<string, any> | null = null;
       try {
@@ -1663,22 +1732,16 @@ export const superAdminService = {
           indexData = idxSnap.data() as Record<string, any>;
         }
       } catch {}
-      if (!indexData) {
+      if (!indexData && authToken) {
         const restIdx = await getFirestoreDocDirect(restTarget, 'platform_settings/shop_directory_index', 4500);
         if (restIdx.ok && restIdx.exists && restIdx.data) {
           indexData = restIdx.data;
         }
       }
 
-      const candidateIds = new Set<string>([
-        'shop_imtiazali1126_gmail_com',
-        'shop_aliimtiaz1126_gmail_com',
-        'shop_helpgoodforyouofficial_gmail_com',
-        'shop_imtiazali11242026_gmail_com',
-        'shop_1234_gmail_com',
-        'shop_12_gmail_com',
-        ...(Array.isArray(indexData?.shop_ids) ? indexData!.shop_ids : [])
-      ]);
+      const candidateIds = new Set<string>(
+        Array.isArray(indexData?.shop_ids) ? indexData!.shop_ids.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0) : []
+      );
 
       const missingIds = Array.from(candidateIds).filter(id => id && !shopsMap.has(id));
       if (missingIds.length > 0) {
@@ -1691,7 +1754,7 @@ export const superAdminService = {
                 sData = sSnap.data() as Record<string, any>;
               }
             } catch {}
-            if (!sData) {
+            if (!sData && authToken) {
               const restShop = await getFirestoreDocDirect(restTarget, `shops/${encodeURIComponent(sId)}`, 4500);
               if (restShop.ok && restShop.exists && restShop.data) {
                 sData = restShop.data;

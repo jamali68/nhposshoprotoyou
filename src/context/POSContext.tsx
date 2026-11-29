@@ -96,11 +96,14 @@ import {
   authorizeDeviceForEmail,
   isDeviceAuthorizedForEmail,
   getStoredAuthorizedEmail,
+  checkOfflineRateLimit,
   recordOfflineAuthAttempt,
   syncOfflineAuthLogs,
-  revokeDevice
+  revokeDevice,
+  persistSealedUserSession,
+  verifySealedUserSession
 } from '../utils/deviceSecurity';
-import { authApi } from '../services/authApi';
+import { authApi, isBannedDefaultPassword } from '../services/authApi';
 import { showAppAlert } from '../components/AppDialogHost';
 import { superAdminService, MASTER_SUPER_ADMIN_EMAILS } from '../superadmin/superAdminService';
 import { StaffPermissionActionId } from '../superadmin/types';
@@ -456,22 +459,21 @@ const sanitizeShopDocPayload = (obj: Record<string, any>): Record<string, any> =
 const POSContext = createContext<POSContextType | undefined>(undefined);
 
 export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  // 1. Initial State from LocalStorage (with strict Super Admin email verification)
+  // 1. Initial State from LocalStorage (with strict Super Admin email & cryptographic seal verification)
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
     const saved = localStorage.getItem('taj_pos_user');
-    if (!saved) return null;
+    if (!saved || saved === 'null') return null;
     try {
-      const parsed = verifyStoredUserRoleIntegrity(JSON.parse(saved) as User);
-      if (parsed && parsed.role === 'super_admin' && !superAdminService.isMasterAdminEmail(parsed.email)) {
+      const roleChecked = verifyStoredUserRoleIntegrity(JSON.parse(saved) as User);
+      const parsed = verifySealedUserSession(roleChecked);
+      if (!parsed) return null;
+      if (parsed.role === 'super_admin' && !superAdminService.isMasterAdminEmail(parsed.email)) {
         parsed.role = 'admin';
       }
-      if (parsed) {
-        // Strip any legacy plaintext password from cached user object
-        if ('password' in parsed) {
-          delete (parsed as any).password;
-        }
-        localStorage.setItem('taj_pos_user', JSON.stringify(parsed));
+      if ('password' in parsed) {
+        delete (parsed as any).password;
       }
+      persistSealedUserSession(parsed);
       return parsed;
     } catch {
       return null;
@@ -2058,11 +2060,22 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         cleanData: Record<string, any>
       ): Promise<DirectRestResult> => {
         const restPath = `shops/${encodeURIComponent(currentShopId)}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
+        // Enforce zero plaintext passwords on staff_accounts and full-doc overwrite to erase legacy plaintext fields
+        const isStaffAccountsCol = collectionName === 'staff_accounts';
+        const safeWriteData = isStaffAccountsCol
+          ? (() => {
+              const copy: Record<string, any> = { ...cleanData };
+              delete copy.password;
+              return copy;
+            })()
+          : cleanData;
 
         if (!preferDirectRest) {
           try {
             await withTimeout(
-              setDoc(doc(db, 'shops', currentShopId, collectionName, docId), cleanData, { merge: true }),
+              isStaffAccountsCol
+                ? setDoc(doc(db, 'shops', currentShopId, collectionName, docId), safeWriteData)
+                : setDoc(doc(db, 'shops', currentShopId, collectionName, docId), safeWriteData, { merge: true }),
               6500,
               `setDoc:${collectionName}/${docId}`
             );
@@ -2076,7 +2089,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               if (createdParent && !preferDirectRest) {
                 try {
                   await withTimeout(
-                    setDoc(doc(db, 'shops', currentShopId, collectionName, docId), cleanData, { merge: true }),
+                    isStaffAccountsCol
+                      ? setDoc(doc(db, 'shops', currentShopId, collectionName, docId), safeWriteData)
+                      : setDoc(doc(db, 'shops', currentShopId, collectionName, docId), safeWriteData, { merge: true }),
                     6500,
                     `setDocRetry:${collectionName}/${docId}`
                   );
@@ -2088,7 +2103,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
         }
 
-        let restRes = await patchFirestoreDocDirect(restTarget, restPath, cleanData, 8500);
+        let restRes = await patchFirestoreDocDirect(restTarget, restPath, safeWriteData, 8500);
         if (!restRes.ok && restRes.status === 403 && !parentShopBootstrapped) {
           const createdParent = await ensureParentShopDocExists();
           if (createdParent) {
@@ -2936,10 +2951,29 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [currentShopId, hydrateShopDataFromLocal]);
 
-  // Sync to localStorage
+  // Sync to localStorage with per-device cryptographic integrity seal
   useEffect(() => {
-    localStorage.setItem('taj_pos_user', JSON.stringify(currentUser));
+    persistSealedUserSession(currentUser);
   }, [currentUser]);
+
+  // Real-time anti-tamper guard: if any external script or DevTools modifies taj_pos_user directly without a valid seal, immediately reject the tampered role/session
+  useEffect(() => {
+    const handleStorageTamperCheck = (e: StorageEvent) => {
+      if (e.key === 'taj_pos_user' && e.newValue && e.newValue !== 'null') {
+        try {
+          const candidate = verifyStoredUserRoleIntegrity(JSON.parse(e.newValue) as User);
+          const verified = verifySealedUserSession(candidate);
+          if (!verified) {
+            setCurrentUser(null);
+          }
+        } catch {
+          setCurrentUser(null);
+        }
+      }
+    };
+    window.addEventListener('storage', handleStorageTamperCheck);
+    return () => window.removeEventListener('storage', handleStorageTamperCheck);
+  }, []);
 
   useEffect(() => {
     if (currentShop) {
@@ -3298,7 +3332,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       }
 
-      // 3. SPECIAL PROVISION FOR SUPER ADMIN (helpgoodforyouofficial@gmail.com, aliimtiaz1126@gmail.com, imtiazali11242026@gmail.com)
+      // 3. SPECIAL PROVISION FOR SUPER ADMIN (helpgoodforyouofficial@gmail.com, aliimtiaz1126@gmail.com)
       if (isSuperAdminUser) {
         if (!existingShop || !existingShop.shop_name || existingShop.shop_name.trim() === '' || existingShop.shop_name === 'My Shop' || existingShop.shop_name === 'New Shop') {
           existingShop = {
@@ -3309,9 +3343,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             owner_uid: matchedShopId || shopId,
             google_uid: googleUid || existingShop?.google_uid,
             google_verified: true,
-            password: existingShop?.password || serverRegistryData?.password || enteredPassword?.trim() || '123456',
             passwordHash: existingShop?.passwordHash || serverRegistryData?.password_hash,
             passwordSalt: existingShop?.passwordSalt || serverRegistryData?.password_salt,
+            password_configured: Boolean(existingShop?.passwordHash || serverRegistryData?.password_hash),
             phone: existingShop?.phone || '03001234567',
             address: existingShop?.address || 'Main Bazar, Sadiqabad',
             created_at: existingShop?.created_at || '2024-01-01T00:00:00.000Z'
@@ -3324,10 +3358,12 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             owner_email: existingShop.owner_email || cleanEmail,
             google_uid: googleUid || existingShop.google_uid,
             google_verified: true,
-            password: existingShop.password || serverRegistryData?.password,
             passwordHash: existingShop.passwordHash || serverRegistryData?.password_hash,
             passwordSalt: existingShop.passwordSalt || serverRegistryData?.password_salt
           };
+          if (existingShop.passwordHash && existingShop.passwordSalt) {
+            delete existingShop.password;
+          }
         }
       }
 
@@ -3385,32 +3421,66 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       let needsPasswordChange = false;
       if (!isGoogleVerified) {
         if (enteredPassword !== undefined && enteredPassword !== '') {
+          const cleanEnteredPass = enteredPassword.trim();
+          if (cleanEnteredPass === '123456') {
+            recordOfflineAuthAttempt(cleanEmail, false);
+            return {
+              success: false,
+              error: 'عارضی پاس ورڈ (123456) اب سیکیورٹی کی وجہ سے بند کر دیا گیا ہے۔ برائے مہربانی اوپر "Continue with Google" یا "پاس ورڈ بھول گئے" پر کلک کر کے نیا مضبوط پاس ورڈ سیٹ کریں۔ (Default password 123456 is disabled for security. Sign in with Google to set a new strong password.)'
+            };
+          }
+
           const checkShopPassword = async (shopTarget: ShopProfile | null) => {
             const storedHash =
               shopTarget?.passwordHash ||
               (shopTarget as any)?.password_hash ||
               serverRegistryData?.password_hash ||
-              serverRegistryData?.passwordHash ||
-              shopTarget?.password ||
-              serverRegistryData?.password ||
-              '123456';
+              serverRegistryData?.passwordHash;
             const salt =
               shopTarget?.passwordSalt ||
               (shopTarget as any)?.password_salt ||
               serverRegistryData?.password_salt ||
               serverRegistryData?.passwordSalt;
-            let res = await authApi.verifyOwnerPassword(cleanEmail, enteredPassword, storedHash, salt);
-            if (!res.success) {
-              const plainStored = shopTarget?.password || serverRegistryData?.password;
-              if (plainStored && plainStored.trim() === enteredPassword.trim()) {
-                res = {
-                  success: true,
-                  mustChangePassword: enteredPassword.trim() === '123456',
-                  isLegacy: enteredPassword.trim() === '123456'
-                };
+
+            if (storedHash && salt) {
+              return await authApi.verifyOwnerPassword(cleanEmail, cleanEnteredPass, storedHash, salt);
+            }
+
+            // Backward compatibility ONLY for older shops with a non-'123456' custom plaintext password
+            // (immediately auto-upgraded to 120k PBKDF2-SHA256 upon verification)
+            const plainStored = (shopTarget?.password || serverRegistryData?.password || '').trim();
+            if (plainStored && plainStored !== '123456' && plainStored.length >= 6) {
+              if (plainStored.length === cleanEnteredPass.length) {
+                let diff = 0;
+                for (let i = 0; i < plainStored.length; i++) {
+                  diff |= plainStored.charCodeAt(i) ^ cleanEnteredPass.charCodeAt(i);
+                }
+                if (diff === 0) {
+                  // Auto-upgrade legacy owner plaintext password to 120k PBKDF2-SHA256
+                  try {
+                    const upgraded = await authApi.hashPassword(cleanEnteredPass, { minLength: 4 });
+                    if (upgraded.success && upgraded.hash && upgraded.salt && shopTarget) {
+                      shopTarget.passwordHash = upgraded.hash;
+                      shopTarget.passwordSalt = upgraded.salt;
+                      delete shopTarget.password;
+                    }
+                  } catch {}
+                  return {
+                    success: true,
+                    mustChangePassword: isBannedDefaultPassword(cleanEnteredPass),
+                    isLegacy: true
+                  };
+                }
               }
             }
-            return res;
+
+            return {
+              success: false,
+              error:
+                !storedHash && !plainStored
+                  ? 'اس اکاؤنٹ کا محفوظ پاس ورڈ سیٹ نہیں ہے۔ برائے مہربانی اوپر "Continue with Google" سے لاگ ان کر کے اپنا نیا پاس ورڈ بنائیں۔ (No password configured. Please sign in with Google to set one.)'
+                  : 'غلط پاس ورڈ! برائے مہربانی درست پاس ورڈ درج کریں۔ (Incorrect password)'
+            };
           };
 
           let verifyResult = await checkShopPassword(existingShop);
@@ -3439,12 +3509,8 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
           recordOfflineAuthAttempt(cleanEmail, true);
 
-          if (verifyResult.mustChangePassword || enteredPassword.trim() === '123456' || existingShop?.isLegacyPassword) {
+          if (verifyResult.mustChangePassword || existingShop?.isLegacyPassword) {
             needsPasswordChange = true;
-          }
-
-          if (verifyResult.sessionToken) {
-            try { localStorage.setItem('taj_pos_session_token', verifyResult.sessionToken); } catch {}
           }
 
           // Password matched! Re-authorize device for this owner email (supports cache-cleared devices)
@@ -3550,14 +3616,15 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           existingShop.passwordSalt ||
           (existingShop as any).password_salt ||
           serverRegistryData?.password_salt;
-        // Only fall back to '123456' when no PBKDF2 hash AND no plaintext password exist
-        if (!existingShop.passwordHash) {
-          existingShop.password = existingShop.password || '123456';
+        // SECURITY: Never default to '123456' and never keep plaintext password alongside PBKDF2 hash
+        if (existingShop.passwordHash && existingShop.passwordSalt) {
+          delete existingShop.password;
+        } else if (existingShop.password === '123456') {
+          delete existingShop.password;
         }
         existingShop.password_configured = Boolean(
-          existingShop.passwordHash ||
-          serverRegistryData?.password_hash ||
-          (existingShop.password && existingShop.password !== '123456')
+          (existingShop.passwordHash && existingShop.passwordSalt) ||
+          (serverRegistryData?.password_hash && serverRegistryData?.password_salt)
         );
 
         const assignedRole: UserRole = isSuperAdminUser ? 'super_admin' : 'admin';
@@ -3588,12 +3655,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           } catch {}
         }
 
-        if (isSuperAdminUser) {
+        if (isSuperAdminUser && isGoogleVerified) {
           try {
+            const issuedToken = localStorage.getItem('taj_pos_session_token') || undefined;
             localStorage.setItem('taj_super_admin_session', JSON.stringify({
               isAuthenticated: true,
               masterEmail: cleanEmail,
-              loginTime: new Date().toISOString()
+              loginTime: new Date().toISOString(),
+              ...(issuedToken ? { token: issuedToken } : {})
             }));
           } catch {}
         }
@@ -3627,8 +3696,27 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           last_login_method: isGoogleVerified ? 'google_oauth' : 'password'
         };
 
-        const cleanShopPayload = sanitizeForFirestore(existingShop);
-        const cleanRegPayload = sanitizeForFirestore(registryRecord);
+        const rawShopPayload: Record<string, any> = { ...sanitizeForFirestore(existingShop) };
+        if (!isSuperAdminUser) {
+          delete rawShopPayload.is_active;
+          delete rawShopPayload.package_type;
+          delete rawShopPayload.max_staff_users;
+          delete rawShopPayload.auto_sync_interval_minutes;
+          delete rawShopPayload.daily_manual_bypass_limit;
+          delete rawShopPayload.role;
+          delete rawShopPayload.isSuperAdmin;
+          delete rawShopPayload.is_super_admin;
+          delete rawShopPayload.daily_bypass_state;
+        }
+        const cleanShopPayload = rawShopPayload;
+        const cleanRegPayload: Record<string, any> = { ...sanitizeForFirestore(registryRecord) };
+        if (!isSuperAdminUser) {
+          delete cleanRegPayload.package_type;
+          delete cleanRegPayload.is_active;
+          delete cleanRegPayload.max_staff_users;
+          delete cleanRegPayload.auto_sync_interval_minutes;
+          delete cleanRegPayload.daily_manual_bypass_limit;
+        }
         const cleanUserPayload = sanitizeForFirestore({
           uid: activeShopId,
           email: cleanEmail,
@@ -4100,84 +4188,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, []);
 
   const loginAsOwnerDirect = async (
-    email: string = 'helpgoodforyouofficial@gmail.com',
-    ownerName: string = 'Wasi Owner'
+    _email: string = '',
+    _ownerName: string = ''
   ): Promise<{ success: boolean; error?: string }> => {
-    try {
-      const cleanEmail = email.trim().toLowerCase() || 'helpgoodforyouofficial@gmail.com';
-      // Deterministic shop ID derived from email to preserve data across sessions
-      const safeId = 'owner_' + cleanEmail.replace(/[^a-zA-Z0-9]/g, '_');
-      const shopId = safeId;
-
-      // Check if shop exists in Firestore or local storage
-      let existingShop: ShopProfile | null = null;
-      try {
-        const shopSnap = await getDoc(doc(db, 'shops', shopId));
-        if (shopSnap.exists()) {
-          existingShop = shopSnap.data() as ShopProfile;
-        }
-      } catch (e) {
-        const localShop = localStorage.getItem(`taj_pos_shop_${shopId}`);
-        if (localShop) existingShop = JSON.parse(localShop);
-      }
-
-      if (existingShop) {
-        setCurrentShop(existingShop);
-        setIsNewShopSetupRequired(false);
-        const userObj: User = {
-          username: cleanEmail.split('@')[0] || 'Admin',
-          name: ownerName || existingShop.owner_name || 'Shop Owner',
-          email: cleanEmail,
-          role: 'admin',
-          isGoogleUser: true,
-          shopId: shopId,
-          shopName: existingShop.shop_name
-        };
-        setCurrentUser(userObj);
-        localStorage.setItem('taj_pos_user', JSON.stringify(userObj));
-        localStorage.setItem('taj_pos_shop', JSON.stringify(existingShop));
-        localStorage.setItem(`taj_pos_shop_${shopId}`, JSON.stringify(existingShop));
-      } else {
-        const initialShop: ShopProfile = {
-          id: shopId,
-          shop_name: 'Taj Retail Store',
-          owner_name: ownerName || 'Shop Owner',
-          owner_email: cleanEmail,
-          owner_uid: shopId,
-          phone: '',
-          address: '',
-          created_at: new Date().toISOString()
-        };
-        setCurrentShop(initialShop);
-        setIsNewShopSetupRequired(true);
-
-        const userObj: User = {
-          username: cleanEmail.split('@')[0] || 'Admin',
-          name: ownerName || 'Shop Owner',
-          email: cleanEmail,
-          role: 'admin',
-          isGoogleUser: true,
-          shopId: shopId,
-          shopName: initialShop.shop_name
-        };
-        setCurrentUser(userObj);
-        localStorage.setItem('taj_pos_user', JSON.stringify(userObj));
-      }
-
-      // Sync user profile to Firestore
-      setDoc(doc(db, 'users', shopId), {
-        uid: shopId,
-        email: cleanEmail,
-        displayName: ownerName || 'Shop Owner',
-        role: 'admin',
-        shopId: shopId,
-        lastLogin: new Date().toISOString()
-      }, { merge: true }).catch(() => {});
-
-      return { success: true };
-    } catch (err: any) {
-      return { success: false, error: err?.message || 'Login failed' };
-    }
+    // SECURITY: Direct owner login without Google OAuth or PBKDF2 password verification is permanently disabled.
+    return {
+      success: false,
+      error: 'Direct unverified login is disabled by NH POS Security Shield. Please sign in with Google or your verified password.'
+    };
   };
 
   const registerNewShop = async (data: {
@@ -4338,8 +4356,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 owner_uid: matchedShopId,
                 passwordHash: sData?.passwordHash || (sData as any)?.password_hash || regData.password_hash,
                 passwordSalt: sData?.passwordSalt || (sData as any)?.password_salt || regData.password_salt,
-                password: sData?.password || regData.password || (regData.password_hash ? undefined : '123456'),
-                password_configured: regData.password_configured ?? true,
+                password_configured: Boolean(
+                  sData?.passwordHash || (sData as any)?.password_hash || regData.password_hash
+                ),
                 created_at: sData?.created_at || regData.account_created_at || new Date().toISOString()
               } as ShopProfile;
             } else if (regData?.shop_id) {
@@ -4369,11 +4388,12 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (existingShop && existingShop.shop_name && existingShop.shop_name.trim() !== '') {
         const storedHash =
           existingShop.passwordHash ||
-          (existingShop as any).password_hash ||
-          existingShop.password ||
-          '123456';
+          (existingShop as any).password_hash;
         const salt = existingShop.passwordSalt || (existingShop as any).password_salt;
-        const verifyRes = await authApi.verifyOwnerPassword(cleanEmail, cleanPassword, storedHash, salt);
+        const verifyRes =
+          storedHash && salt && cleanPassword !== '123456'
+            ? await authApi.verifyOwnerPassword(cleanEmail, cleanPassword, storedHash, salt)
+            : { success: false };
 
         if (verifyRes.success) {
           // Correct password! Safely restore and log into their existing shop WITHOUT resetting data!
@@ -4395,18 +4415,23 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
 
       // STEP 2: GENUINELY NEW SHOP REGISTRATION
-      // Hash password using PBKDF2 Web Crypto
-      let passwordHash: string | undefined;
-      let passwordSalt: string | undefined;
-      try {
-        const hashRes = await authApi.hashPassword(cleanPassword);
-        if (hashRes.success && hashRes.hash && hashRes.salt) {
-          passwordHash = hashRes.hash;
-          passwordSalt = hashRes.salt;
-        }
-      } catch (err) {
-        console.warn('Password hashing notice:', err);
+      if (isBannedDefaultPassword(cleanPassword)) {
+        return {
+          success: false,
+          error: 'عام یا عارضی پاس ورڈ (جیسے 123456) ممنوع ہے۔ برائے مہربانی ایک نیا مضبوط پاس ورڈ بنائیں۔ (Weak/default password like 123456 is not allowed.)'
+        };
       }
+
+      // Hash password using 120k PBKDF2-SHA256 (fail-closed: never persist plaintext password)
+      const hashRes = await authApi.hashPassword(cleanPassword);
+      if (!hashRes.success || !hashRes.hash || !hashRes.salt) {
+        return {
+          success: false,
+          error: hashRes.error || 'پاس ورڈ انکرپٹ کرنے میں مسئلہ پیش آیا۔ برائے مہربانی دوبارہ کوشش کریں۔'
+        };
+      }
+      const passwordHash = hashRes.hash;
+      const passwordSalt = hashRes.salt;
 
       const isSuperAdminUser = MASTER_SUPER_ADMIN_EMAILS.includes(cleanEmail);
       const assignedRole: UserRole = isSuperAdminUser ? 'super_admin' : 'admin';
@@ -4420,8 +4445,6 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         owner_uid: shopId,
         google_verified: false,
         password_configured: true,
-        // Layer 8: Never persist plaintext password when PBKDF2 hash & salt are present
-        password: passwordHash && passwordSalt ? undefined : cleanPassword,
         passwordHash,
         passwordSalt,
         isLegacyPassword: false,
@@ -4549,20 +4572,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ]);
         }
 
-        // Also append shopId to platform_settings/shop_directory_index in background
-        void (async () => {
-          try {
-            const idxDoc = await fetchRegOrShopResilient('platform_settings', 'shop_directory_index');
-            const existingIds = Array.isArray(idxDoc?.shop_ids) ? idxDoc!.shop_ids : [];
-            if (!existingIds.includes(shopId)) {
-              const updatedIndex = {
-                shop_ids: Array.from(new Set([...existingIds, shopId])),
-                updated_at: nowIso
-              };
-              await patchFirestoreDocDirect(regRestTarget, 'platform_settings/shop_directory_index', updatedIndex, 5000);
-            }
-          } catch {}
-        })();
+        // Note: platform_settings/shop_directory_index is Super-Admin-only (Super Admin lists /shops directly).
       } catch (cloudErr) {
         console.warn('Register cloud sync note:', cloudErr);
       }
@@ -4586,18 +4596,20 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const cleanEmailKey = cleanEmail.replace(/[^a-zA-Z0-9]/g, '_');
     const isSuperAdminUser = MASTER_SUPER_ADMIN_EMAILS.includes(cleanEmail);
     const assignedRole: UserRole = isSuperAdminUser ? 'super_admin' : (currentUser.role || 'admin');
-    const finalPassword = password?.trim() || currentShop?.password || '123456';
-
+    const requestedPassword = (password || '').trim();
     let passwordHash: string | undefined = currentShop?.passwordHash;
     let passwordSalt: string | undefined = currentShop?.passwordSalt;
-    if (finalPassword && finalPassword !== '123456') {
-      try {
-        const hashRes = await authApi.hashPassword(finalPassword);
-        if (hashRes.success && hashRes.hash && hashRes.salt) {
-          passwordHash = hashRes.hash;
-          passwordSalt = hashRes.salt;
-        }
-      } catch {}
+
+    if (requestedPassword) {
+      if (requestedPassword.length < 6 || isBannedDefaultPassword(requestedPassword)) {
+        return false;
+      }
+      const hashRes = await authApi.hashPassword(requestedPassword);
+      if (!hashRes.success || !hashRes.hash || !hashRes.salt) {
+        return false;
+      }
+      passwordHash = hashRes.hash;
+      passwordSalt = hashRes.salt;
     }
 
     const effectiveGoogleUid = currentShop?.google_uid || null;
@@ -4611,11 +4623,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       google_uid: effectiveGoogleUid || undefined,
       google_verified: true,
       google_verified_at: currentShop?.google_verified_at || new Date().toISOString(),
-      password_configured: Boolean(passwordHash || (finalPassword && finalPassword !== '123456')),
-      password: finalPassword,
+      password_configured: Boolean(passwordHash && passwordSalt),
       passwordHash,
       passwordSalt,
-      isLegacyPassword: finalPassword === '123456',
+      isLegacyPassword: false,
       phone: phone || '',
       address: address || '',
       created_at: currentShop?.created_at || new Date().toISOString(),
@@ -4629,9 +4640,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       ...currentUser,
       shopName: shopName,
       name: newProfile.owner_name,
-      role: assignedRole,
-      password: finalPassword
+      role: assignedRole
     };
+    delete updatedUser.password;
     setCurrentUser(updatedUser);
     localStorage.setItem('taj_pos_user', JSON.stringify(updatedUser));
     localStorage.setItem('taj_pos_shop', JSON.stringify(newProfile));
@@ -4645,7 +4656,11 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     } catch {}
 
     try {
-      await setDoc(doc(db, 'shops', shopId), newProfile, { merge: true });
+      await setDoc(
+        doc(db, 'shops', shopId),
+        sanitizeForFirestore({ ...newProfile, password: null }),
+        { merge: true }
+      );
       if (cleanEmailKey) {
         await setDoc(doc(db, 'account_registry', cleanEmailKey), {
           owner_id: shopId,
@@ -4657,6 +4672,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           email: cleanEmail,
           google_verified: true,
           google_verified_at: newProfile.google_verified_at,
+          password: null,
           password_configured: newProfile.password_configured,
           password_hash: passwordHash || null,
           password_salt: passwordSalt || null,
@@ -4686,28 +4702,27 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!currentShopId || !currentShop) return;
     const isCurrentlyOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-    // Password can ONLY be changed when online; when offline, strictly preserve existing password
-    const finalPassword =
-      isCurrentlyOnline && profile.password !== undefined
-        ? profile.password.trim()
-        : (currentShop.password || '123456');
+    const requestedPassword =
+      isCurrentlyOnline && typeof profile.password === 'string' ? profile.password.trim() : '';
 
     let passwordHash: string | undefined = currentShop.passwordHash;
     let passwordSalt: string | undefined = currentShop.passwordSalt;
-    if (
-      isCurrentlyOnline &&
-      profile.password &&
-      profile.password.trim() !== '' &&
-      profile.password.trim() !== '123456' &&
-      profile.password.trim() !== currentShop.password
-    ) {
-      try {
-        const hashRes = await authApi.hashPassword(profile.password.trim());
-        if (hashRes.success && hashRes.hash && hashRes.salt) {
-          passwordHash = hashRes.hash;
-          passwordSalt = hashRes.salt;
-        }
-      } catch {}
+    let passwordChanged = false;
+
+    if (requestedPassword.length > 0) {
+      if (requestedPassword.length < 6) {
+        throw new Error('پاس ورڈ کم از کم 6 ہندسوں کا ہونا ضروری ہے۔ (Password must be at least 6 characters)');
+      }
+      if (isBannedDefaultPassword(requestedPassword)) {
+        throw new Error('عام یا عارضی پاس ورڈ (جیسے 123456) ممنوع ہے۔ برائے مہربانی ایک نیا مضبوط پاس ورڈ بنائیں۔ (Default/weak password like 123456 is not allowed)');
+      }
+      const hashRes = await authApi.hashPassword(requestedPassword);
+      if (!hashRes.success || !hashRes.hash || !hashRes.salt) {
+        throw new Error(hashRes.error || 'پاس ورڈ انکرپٹ کرنے میں مسئلہ پیش آیا۔ دوبارہ کوشش کریں۔');
+      }
+      passwordHash = hashRes.hash;
+      passwordSalt = hashRes.salt;
+      passwordChanged = true;
     }
 
     const prevOwnerName = (currentShop.owner_name || '').trim();
@@ -4718,27 +4733,28 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         ? (filterDate && filterDate <= todayIso ? filterDate : todayIso)
         : (currentShop.owner_name_updated_date || '2026-11-08');
 
+    const { password: _ignoredPlainPassword, ...safeProfileUpdates } = profile;
     const updated: ShopProfile = {
       ...currentShop,
-      ...profile,
+      ...safeProfileUpdates,
       owner_name: nextOwnerName || currentShop.owner_name,
       owner_name_updated_date: effectiveChangeDate,
-      password: finalPassword,
       passwordHash: passwordHash || currentShop.passwordHash,
       passwordSalt: passwordSalt || currentShop.passwordSalt,
-      password_configured: Boolean(passwordHash || (finalPassword && finalPassword !== '123456')),
-      isLegacyPassword: finalPassword === '123456',
+      password_configured: Boolean(passwordHash && passwordSalt),
+      isLegacyPassword: false,
       last_login: new Date().toISOString()
     };
+    delete updated.password;
     setCurrentShop(updated);
 
     if (currentUser) {
       const updatedUser: User = {
         ...currentUser,
         shopName: profile.shop_name || currentUser.shopName,
-        name: nextOwnerName || currentUser.name,
-        password: finalPassword
+        name: nextOwnerName || currentUser.name
       };
+      delete updatedUser.password;
       setCurrentUser(updatedUser);
       localStorage.setItem('taj_pos_user', JSON.stringify(updatedUser));
     }
@@ -4827,16 +4843,32 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       await Promise.race([
         (async () => {
-          await setDoc(doc(db, 'shops', currentShopId), sanitizeForFirestore(updated), { merge: true });
+          const shopUpdatePayload: Record<string, any> = {
+            ...sanitizeForFirestore(updated),
+            password: null
+          };
+          const isSuperAdminProfile = MASTER_SUPER_ADMIN_EMAILS.includes(cleanEmail);
+          if (!isSuperAdminProfile) {
+            delete shopUpdatePayload.is_active;
+            delete shopUpdatePayload.package_type;
+            delete shopUpdatePayload.max_staff_users;
+            delete shopUpdatePayload.auto_sync_interval_minutes;
+            delete shopUpdatePayload.daily_manual_bypass_limit;
+            delete shopUpdatePayload.role;
+            delete shopUpdatePayload.isSuperAdmin;
+            delete shopUpdatePayload.is_super_admin;
+            delete shopUpdatePayload.daily_bypass_state;
+          }
+          await setDoc(doc(db, 'shops', currentShopId), shopUpdatePayload, { merge: true });
           if (cleanEmailKey) {
             await setDoc(doc(db, 'account_registry', cleanEmailKey), sanitizeForFirestore({
               shop_name: updated.shop_name,
               owner_name: updated.owner_name,
-              password: finalPassword,
+              password: null,
               password_configured: updated.password_configured,
               password_hash: updated.passwordHash || null,
               password_salt: updated.passwordSalt || null,
-              last_password_updated_at: new Date().toISOString()
+              ...(passwordChanged ? { last_password_updated_at: new Date().toISOString() } : {})
             }), { merge: true });
           }
           await setDoc(doc(db, 'users', currentShopId), sanitizeForFirestore({
@@ -4858,36 +4890,33 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (cleanPass.length < 6) {
       return { success: false, error: 'پاس ورڈ کم از کم 6 ہندسوں یا حروف کا ہونا لازمی ہے۔' };
     }
-    if (cleanPass === '123456') {
-      return { success: false, error: 'عارضی پاس ورڈ 123456 کا دوبارہ استعمال ممنوع ہے۔ نیا پاس ورڈ بنائیں۔' };
+    if (isBannedDefaultPassword(cleanPass)) {
+      return { success: false, error: 'عام یا عارضی پاس ورڈ (جیسے 123456) کا استعمال ممنوع ہے۔ نیا مضبوط پاس ورڈ بنائیں۔' };
     }
     if (!currentShopId || !currentShop) {
       return { success: false, error: 'فعال دکان نہیں مل سکی۔' };
     }
 
     try {
-      let passwordHash: string | undefined;
-      let passwordSalt: string | undefined;
-
-      try {
-        const hashRes = await authApi.hashPassword(cleanPass);
-        if (hashRes.success && hashRes.hash && hashRes.salt) {
-          passwordHash = hashRes.hash;
-          passwordSalt = hashRes.salt;
-        }
-      } catch (hashErr) {
-        console.warn('Backend password hashing error:', hashErr);
+      const hashRes = await authApi.hashPassword(cleanPass);
+      if (!hashRes.success || !hashRes.hash || !hashRes.salt) {
+        return {
+          success: false,
+          error: hashRes.error || 'پاس ورڈ انکرپٹ کرنے میں مسئلہ پیش آیا۔ دوبارہ کوشش کریں۔'
+        };
       }
+      const passwordHash = hashRes.hash;
+      const passwordSalt = hashRes.salt;
 
       const updatedShop: ShopProfile = {
         ...currentShop,
-        password: cleanPass,
         passwordHash,
         passwordSalt,
         password_configured: true,
         isLegacyPassword: false,
         last_login: new Date().toISOString()
       };
+      delete updatedShop.password;
 
       setCurrentShop(updatedShop);
       setMustChangePassword(false);
@@ -4898,9 +4927,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
       if (currentUser) {
         const updatedUser: User = {
-          ...currentUser,
-          password: cleanPass
+          ...currentUser
         };
+        delete updatedUser.password;
         setCurrentUser(updatedUser);
         localStorage.setItem('taj_pos_user', JSON.stringify(updatedUser));
       }
@@ -4919,12 +4948,12 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           apiKey: firebaseConfig.apiKey,
           authToken: null as string | null
         };
-        const cleanShopPayload = sanitizeForFirestore(updatedShop);
+        const cleanShopPayload = sanitizeForFirestore({ ...updatedShop, password: null });
         const cleanRegPayload = sanitizeForFirestore({
-          password: passwordHash && passwordSalt ? undefined : cleanPass,
+          password: null,
           password_configured: true,
-          password_hash: passwordHash || cleanPass,
-          password_salt: passwordSalt || null,
+          password_hash: passwordHash,
+          password_salt: passwordSalt,
           last_password_updated_at: new Date().toISOString()
         });
         try {
@@ -4956,15 +4985,118 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const loginStaff = async (username: string, password: string): Promise<{ success: boolean; error?: string }> => {
     const raw = username.trim().toLowerCase().replace(/\s+/g, '');
+    const cleanPass = password.trim();
     if (!raw) {
       return { success: false, error: 'برائے مہربانی یوزر نیم درج کریں۔' };
+    }
+    if (!cleanPass) {
+      return { success: false, error: 'برائے مہربانی پاس ورڈ درج کریں۔' };
     }
 
     const cleanSuffix = raw.replace(/^nh[-_]?/i, '');
     const canonicalKey = `nh-${cleanSuffix}`;
 
+    // STEP 0: Brute-Force Rate Limit Guard on Staff Login
+    const staffRateCheck = checkOfflineRateLimit(canonicalKey);
+    if (!staffRateCheck.allowed) {
+      return {
+        success: false,
+        error: `بہت زیادہ غلط کوششیں! برائے مہربانی ${staffRateCheck.remainingLockoutSeconds} سیکنڈ بعد دوبارہ کوشش کریں۔`
+      };
+    }
+
+    // Helper: Persist hashed staff record locally without ever storing plaintext password
+    const persistHashedStaffLocally = (shopIdKey: string, staffObj: StaffAccount) => {
+      const cleanObj: StaffAccount = { ...staffObj };
+      delete cleanObj.password;
+      try {
+        const globalRaw = localStorage.getItem('taj_pos_staff_accounts');
+        const globalArr: StaffAccount[] = globalRaw ? JSON.parse(globalRaw) : [];
+        const nextGlobal = globalArr.filter(
+          s => s && s.username?.toLowerCase() !== cleanObj.username.toLowerCase()
+        );
+        nextGlobal.push(cleanObj);
+        localStorage.setItem('taj_pos_staff_accounts', JSON.stringify(nextGlobal));
+
+        const shopStaffRaw = localStorage.getItem(`taj_pos_${shopIdKey}_staff_accounts`);
+        const shopStaffArr: StaffAccount[] = shopStaffRaw ? JSON.parse(shopStaffRaw) : [];
+        const nextShopStaff = shopStaffArr.filter(
+          s => s && s.username?.toLowerCase() !== cleanObj.username.toLowerCase()
+        );
+        nextShopStaff.push(cleanObj);
+        localStorage.setItem(`taj_pos_${shopIdKey}_staff_accounts`, JSON.stringify(nextShopStaff));
+      } catch {}
+    };
+
+    // Helper: Silently migrate a legacy plaintext staff account to 120k PBKDF2-SHA256 and erase plaintext password
+    const migrateLegacyStaffToHashed = async (
+      shopIdKey: string,
+      record: {
+        id: string;
+        username: string;
+        role: UserRole;
+        name: string;
+        phone?: string;
+        is_active: boolean;
+        created_at?: string;
+        created_by?: string;
+      },
+      plainPassword: string
+    ): Promise<{ hash?: string; salt?: string }> => {
+      try {
+        const hashRes = await authApi.hashPassword(plainPassword, { minLength: 4 });
+        if (!hashRes.success || !hashRes.hash || !hashRes.salt) return {};
+
+        const finalUsername = formatNHUsername(record.username);
+        const dirKey = finalUsername.toLowerCase();
+        const nowIso = new Date().toISOString();
+
+        const hashedStaffObj: StaffAccount = {
+          id: record.id,
+          shop_id: shopIdKey,
+          username: finalUsername,
+          passwordHash: hashRes.hash,
+          passwordSalt: hashRes.salt,
+          role: record.role || 'cashier',
+          name: record.name || cleanSuffix,
+          phone: record.phone || undefined,
+          is_active: record.is_active !== false,
+          created_at: record.created_at || nowIso,
+          created_by: record.created_by || 'Admin'
+        };
+
+        persistHashedStaffLocally(shopIdKey, hashedStaffObj);
+
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          // Full-document setDoc (no merge) permanently removes any legacy plaintext `password` field!
+          const dirDoc = sanitizeForFirestore({
+            username: finalUsername,
+            password_hash: hashRes.hash,
+            password_salt: hashRes.salt,
+            shop_id: shopIdKey,
+            staff_id: hashedStaffObj.id,
+            role: hashedStaffObj.role,
+            name: hashedStaffObj.name,
+            phone: hashedStaffObj.phone || null,
+            is_active: hashedStaffObj.is_active,
+            created_at: hashedStaffObj.created_at,
+            created_by: hashedStaffObj.created_by,
+            updated_at: nowIso
+          });
+          const shopStaffDoc = sanitizeForFirestore(hashedStaffObj);
+          await Promise.allSettled([
+            setDoc(doc(db, 'staff_directory', dirKey), dirDoc),
+            setDoc(doc(db, 'shops', shopIdKey, 'staff_accounts', hashedStaffObj.id), shopStaffDoc)
+          ]);
+        }
+
+        return { hash: hashRes.hash, salt: hashRes.salt };
+      } catch {
+        return {};
+      }
+    };
+
     // STEP 1: FAST LOCAL LOOKUP (Instant 0ms execution!)
-    // Gather all local staff accounts from state and across all shop keys in localStorage
     const allLocalStaff: StaffAccount[] = [...staffAccounts];
     try {
       for (let i = 0; i < localStorage.length; i++) {
@@ -4999,16 +5131,33 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return { success: false, error: 'اس دکان کا اکاؤنٹ سپر ایڈمن کی جانب سے معطل (Suspended) ہے۔' };
       }
 
-      let isPassValid = localMatched.password === password.trim();
-      if (!isPassValid) {
-        const verifyRes = await authApi.verifyOwnerPassword(localMatched.username, password.trim(), localMatched.password);
+      const localHash =
+        localMatched.passwordHash ||
+        (localMatched as any).password_hash ||
+        localMatched.password;
+      const localSalt =
+        localMatched.passwordSalt ||
+        (localMatched as any).password_salt;
+
+      let isPassValid = false;
+      if (localHash) {
+        const verifyRes = await authApi.verifyOwnerPassword(
+          localMatched.username,
+          cleanPass,
+          localHash,
+          localSalt
+        );
         isPassValid = verifyRes.success;
       }
 
       if (isPassValid) {
-        recordOfflineAuthAttempt(localMatched.username, true);
+        recordOfflineAuthAttempt(canonicalKey, true);
 
-        // Match found locally with correct password!
+        // Silently upgrade any legacy unhashed local staff record to 120k PBKDF2-SHA256
+        if (!localMatched.passwordHash || !localMatched.passwordSalt || localMatched.password) {
+          void migrateLegacyStaffToHashed(targetShopId, localMatched, cleanPass);
+        }
+
         let shopName = 'Shop';
         try {
           const sData = localStorage.getItem(`taj_pos_shop_${targetShopId}`) || localStorage.getItem('taj_pos_shop');
@@ -5035,7 +5184,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         superAdminService.syncShopStaffPermissionsFromCloud(targetShopId).catch(() => {});
         return { success: true };
       } else if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        recordOfflineAuthAttempt(localMatched.username, false);
+        recordOfflineAuthAttempt(canonicalKey, false);
         return { success: false, error: 'غلط پاس ورڈ! برائے مہربانی درست پاس ورڈ درج کریں۔' };
       }
       // If online and local password did not match, fall through to Step 2 to check if Admin updated the password in Firestore!
@@ -5082,17 +5231,32 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           if (superAdminService.isShopSuspended(shopId)) {
             return { success: false, error: 'اس دکان کا اکاؤنٹ سپر ایڈمن کی جانب سے معطل (Suspended) ہے۔' };
           }
-          let isCloudPassValid = staffData.password === password.trim();
-          if (!isCloudPassValid) {
-            const vRes = await authApi.verifyOwnerPassword(staffData.username, password.trim(), staffData.password);
+
+          const cloudHash =
+            staffData.password_hash ||
+            staffData.passwordHash ||
+            staffData.password;
+          const cloudSalt =
+            staffData.password_salt ||
+            staffData.passwordSalt;
+
+          let isCloudPassValid = false;
+          if (cloudHash) {
+            const vRes = await authApi.verifyOwnerPassword(
+              staffData.username || canonicalKey,
+              cleanPass,
+              cloudHash,
+              cloudSalt
+            );
             isCloudPassValid = vRes.success;
           }
+
           if (!isCloudPassValid) {
-            recordOfflineAuthAttempt(staffData.username || canonicalKey, false);
+            recordOfflineAuthAttempt(canonicalKey, false);
             return { success: false, error: 'غلط پاس ورڈ! برائے مہربانی درست پاس ورڈ درج کریں۔' };
           }
 
-          recordOfflineAuthAttempt(staffData.username || canonicalKey, true);
+          recordOfflineAuthAttempt(canonicalKey, true);
 
           let shopName = 'Shop';
           try {
@@ -5125,11 +5289,38 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             }
           } catch {}
 
-          // Cache this staff account locally so future offline logins on this device work in 0ms!
+          // Ensure credentials are stored strictly as PBKDF2-SHA256 hash + salt (silently migrate legacy plaintext records)
+          let effectiveHash = staffData.password_hash || staffData.passwordHash;
+          let effectiveSalt = staffData.password_salt || staffData.passwordSalt;
+          const needsMigration = !effectiveHash || !effectiveSalt || Boolean(staffData.password);
+
+          if (needsMigration) {
+            const migrated = await migrateLegacyStaffToHashed(
+              shopId,
+              {
+                id: staffData.staff_id || `staff-${cleanSuffix}`,
+                username: staffData.username || canonicalKey.toUpperCase(),
+                role: staffData.role || 'cashier',
+                name: staffData.name || cleanSuffix,
+                phone: staffData.phone || undefined,
+                is_active: true,
+                created_at: staffData.created_at,
+                created_by: staffData.created_by
+              },
+              cleanPass
+            );
+            if (migrated.hash && migrated.salt) {
+              effectiveHash = migrated.hash;
+              effectiveSalt = migrated.salt;
+            }
+          }
+
+          // Cache hashed staff credentials locally so offline logins work in 0ms without storing plaintext password!
           const cachedStaffObj: StaffAccount = {
             id: staffData.staff_id || `staff-${cleanSuffix}`,
             username: staffData.username || canonicalKey.toUpperCase(),
-            password: staffData.password,
+            passwordHash: effectiveHash,
+            passwordSalt: effectiveSalt,
             role: staffData.role || 'cashier',
             name: staffData.name || cleanSuffix,
             phone: staffData.phone || '',
@@ -5138,19 +5329,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             created_at: staffData.created_at || new Date().toISOString(),
             created_by: staffData.created_by || 'Admin'
           };
-          try {
-            const globalRaw = localStorage.getItem('taj_pos_staff_accounts');
-            const globalArr: StaffAccount[] = globalRaw ? JSON.parse(globalRaw) : [];
-            const nextGlobal = globalArr.filter(s => s && s.username?.toLowerCase() !== cachedStaffObj.username.toLowerCase());
-            nextGlobal.push(cachedStaffObj);
-            localStorage.setItem('taj_pos_staff_accounts', JSON.stringify(nextGlobal));
-
-            const shopStaffRaw = localStorage.getItem(`taj_pos_${shopId}_staff_accounts`);
-            const shopStaffArr: StaffAccount[] = shopStaffRaw ? JSON.parse(shopStaffRaw) : [];
-            const nextShopStaff = shopStaffArr.filter(s => s && s.username?.toLowerCase() !== cachedStaffObj.username.toLowerCase());
-            nextShopStaff.push(cachedStaffObj);
-            localStorage.setItem(`taj_pos_${shopId}_staff_accounts`, JSON.stringify(nextShopStaff));
-          } catch {}
+          persistHashedStaffLocally(shopId, cachedStaffObj);
 
           const userObj: User = {
             username: staffData.username,
@@ -5172,9 +5351,11 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     if (localMatched) {
+      recordOfflineAuthAttempt(canonicalKey, false);
       return { success: false, error: 'غلط پاس ورڈ! برائے مہربانی درست پاس ورڈ درج کریں۔' };
     }
 
+    recordOfflineAuthAttempt(canonicalKey, false);
     return {
       success: false,
       error: 'اکاؤنٹ نہیں ملا یا یوزر نیم غلط ہے۔ برائے مہربانی درست یوزر نیم اور پاس ورڈ درج کریں۔'
@@ -5188,7 +5369,8 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setIsDemoMode(false);
     setIsSuperAdminDemoEditor(false);
     setMustChangePassword(false);
-    localStorage.removeItem('taj_pos_user');
+    persistSealedUserSession(null);
+    superAdminService.logoutSession();
     localStorage.removeItem('taj_pos_shop');
     localStorage.removeItem('taj_pos_is_demo');
     localStorage.removeItem('taj_pos_session_token');
@@ -5422,12 +5604,27 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     }
 
+    // Hash staff password with 120,000-iteration PBKDF2-SHA256 + random salt (NEVER store plaintext!)
+    const rawStaffPass = (accountData.password || '').trim();
+    const hashRes = await authApi.hashPassword(rawStaffPass, { minLength: minPassLen });
+    if (!hashRes.success || !hashRes.hash || !hashRes.salt) {
+      return {
+        success: false,
+        error: hashRes.error || 'پاس ورڈ کو انکرپٹ کرنے میں مسئلہ پیش آیا۔ دوبارہ کوشش کریں۔'
+      };
+    }
+
+    const nowIso = new Date().toISOString();
     const newStaff: StaffAccount = {
-      ...accountData,
-      username: finalUsername,
-      shop_id: currentShopId,
       id: `staff-${Date.now()}`,
-      created_at: new Date().toISOString(),
+      shop_id: currentShopId,
+      username: finalUsername,
+      passwordHash: hashRes.hash,
+      passwordSalt: hashRes.salt,
+      name: accountData.name.trim(),
+      role: accountData.role,
+      phone: accountData.phone?.trim() || undefined,
+      created_at: nowIso,
       created_by: currentUser?.email || currentUser?.username || 'Admin',
       is_active: true
     };
@@ -5447,10 +5644,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     setStaffAccounts(prev => [newStaff, ...prev]);
 
-    // Save in shop subcollection (queued for 30m / manual batch sync)
+    // Save in shop subcollection (strictly hashed, zero plaintext password!)
     saveDocToShop('staff_accounts', newStaff.id, newStaff);
 
-    // Also persist in global local staff storage for instant local login
+    // Also persist hashed staff credentials in global local staff storage for instant offline login
     try {
       const existingGlobal = JSON.parse(localStorage.getItem('taj_pos_staff_accounts') || '[]');
       if (Array.isArray(existingGlobal)) {
@@ -5460,20 +5657,21 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     } catch {}
 
-    // Save in global staff_directory for instant cross-device login (1 single write with 2s timeout)
+    // Save strictly hashed credentials in global staff_directory (ZERO plaintext password!)
     try {
-      const savePromise = setDoc(doc(db, 'staff_directory', cleanKey), {
+      const savePromise = setDoc(doc(db, 'staff_directory', cleanKey), sanitizeForFirestore({
         username: finalUsername,
-        password: accountData.password.trim(),
+        password_hash: hashRes.hash,
+        password_salt: hashRes.salt,
         shop_id: currentShopId,
         staff_id: newStaff.id,
         role: accountData.role,
         name: accountData.name.trim(),
         phone: accountData.phone?.trim() || null,
         is_active: true,
-        created_at: new Date().toISOString(),
+        created_at: nowIso,
         created_by: currentUser?.email || currentUser?.username || 'Admin'
-      });
+      }));
       await Promise.race([savePromise, new Promise((resolve) => setTimeout(resolve, 2000))]);
     } catch (err) {
       console.warn('staff_directory sync note:', err);
@@ -5501,10 +5699,11 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       };
     }
 
-    // 1. Password check if password is provided
+    // 1. Password check if a NEW password is provided (blank preserves existing salted hash)
     const platformPerms = superAdminService.getModuleControlConfig().featurePermissions;
     const minPassLen = platformPerms.requireStrongPasswords !== false ? 6 : 4;
-    if (updated.password && updated.password.trim().length < minPassLen) {
+    const incomingNewPass = (updated.password || '').trim();
+    if (incomingNewPass.length > 0 && incomingNewPass.length < minPassLen) {
       return {
         success: false,
         error: `پاس ورڈ کم از کم ${minPassLen} ہندسوں یا حروف کا ہونا لازمی ہے (Password must be at least ${minPassLen} characters)`
@@ -5515,6 +5714,35 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const finalUsername = formatNHUsername(updated.username || oldAccount?.username || '');
     const cleanKey = finalUsername.toLowerCase();
     const oldKey = oldAccount ? oldAccount.username.toLowerCase() : '';
+
+    // Resolve salted PBKDF2 hash/salt: hash new password if provided, else keep existing hash or auto-upgrade legacy plaintext
+    let nextPasswordHash = updated.passwordHash || oldAccount?.passwordHash;
+    let nextPasswordSalt = updated.passwordSalt || oldAccount?.passwordSalt;
+
+    if (incomingNewPass.length > 0) {
+      const hashRes = await authApi.hashPassword(incomingNewPass, { minLength: minPassLen });
+      if (!hashRes.success || !hashRes.hash || !hashRes.salt) {
+        return {
+          success: false,
+          error: hashRes.error || 'پاس ورڈ کو انکرپٹ کرنے میں مسئلہ پیش آیا۔ دوبارہ کوشش کریں۔'
+        };
+      }
+      nextPasswordHash = hashRes.hash;
+      nextPasswordSalt = hashRes.salt;
+    } else if ((!nextPasswordHash || !nextPasswordSalt) && oldAccount?.password) {
+      const migratedRes = await authApi.hashPassword(oldAccount.password.trim(), { minLength: 4 });
+      if (migratedRes.success && migratedRes.hash && migratedRes.salt) {
+        nextPasswordHash = migratedRes.hash;
+        nextPasswordSalt = migratedRes.salt;
+      }
+    }
+
+    if (!nextPasswordHash || !nextPasswordSalt) {
+      return {
+        success: false,
+        error: 'اس اکاؤنٹ کا پاس ورڈ سیٹ نہیں ہے۔ برائے مہربانی نیا پاس ورڈ درج کریں۔'
+      };
+    }
 
     // If username changed, check uniqueness (with Smart 5-Minute Cache to skip duplicate Firestore Read!)
     if (oldKey && oldKey !== cleanKey) {
@@ -5562,8 +5790,18 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     const merged: StaffAccount = {
-      ...updated,
-      username: finalUsername
+      id: updated.id,
+      shop_id: updated.shop_id || oldAccount?.shop_id || currentShopId,
+      username: finalUsername,
+      passwordHash: nextPasswordHash,
+      passwordSalt: nextPasswordSalt,
+      name: updated.name.trim(),
+      role: updated.role,
+      phone: updated.phone?.trim() || undefined,
+      name_updated_date: updated.name_updated_date || oldAccount?.name_updated_date,
+      created_at: updated.created_at || oldAccount?.created_at || new Date().toISOString(),
+      created_by: updated.created_by || oldAccount?.created_by || 'Admin',
+      is_active: updated.is_active
     };
 
     triggerMutationLoader('edit', 'اسٹاف اکاؤنٹ اپڈیٹ کیا جا رہا ہے...', 'Updating Staff Account...');
@@ -5591,24 +5829,116 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     } catch {}
 
+    // Full-doc setDoc (no merge) permanently removes any legacy plaintext `password` field in Firestore!
     try {
       await setDoc(doc(db, 'staff_directory', cleanKey), sanitizeForFirestore({
         username: finalUsername,
-        password: merged.password.trim(),
+        password_hash: nextPasswordHash,
+        password_salt: nextPasswordSalt,
         shop_id: merged.shop_id || currentShopId,
         staff_id: merged.id,
         role: merged.role,
-        name: merged.name.trim(),
-        phone: merged.phone?.trim() || null,
+        name: merged.name,
+        phone: merged.phone || null,
         is_active: merged.is_active,
+        created_at: merged.created_at,
+        created_by: merged.created_by,
         updated_at: new Date().toISOString()
-      }), { merge: true });
+      }));
     } catch (err) {
       console.warn('staff_directory update note:', err);
     }
 
     return { success: true };
   };
+
+  // Automatic Background Migration: Whenever a Store Admin is online and any legacy staff record
+  // still carries a plaintext `password`, silently upgrade it to 120k PBKDF2-SHA256 & wipe plaintext!
+  const migratedLegacyStaffIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const isStoreAdmin = Boolean(
+      currentUser?.isGoogleUser || currentUser?.role === 'admin' || currentUser?.role === 'super_admin'
+    );
+    if (!isStoreAdmin || !currentShopId || isDemoMode) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    const legacyRecords = staffAccounts.filter(
+      acc =>
+        acc &&
+        acc.id &&
+        acc.password &&
+        (!acc.passwordHash || !acc.passwordSalt || Boolean(acc.password)) &&
+        !migratedLegacyStaffIdsRef.current.has(acc.id)
+    );
+    if (legacyRecords.length === 0) return;
+
+    legacyRecords.forEach(acc => migratedLegacyStaffIdsRef.current.add(acc.id));
+
+    void (async () => {
+      const upgradedMap = new Map<string, StaffAccount>();
+      for (const acc of legacyRecords) {
+        try {
+          let hash = acc.passwordHash;
+          let salt = acc.passwordSalt;
+          if ((!hash || !salt) && acc.password) {
+            const hashRes = await authApi.hashPassword(acc.password.trim(), { minLength: 4 });
+            if (hashRes.success && hashRes.hash && hashRes.salt) {
+              hash = hashRes.hash;
+              salt = hashRes.salt;
+            }
+          }
+          if (!hash || !salt) continue;
+
+          const finalUsername = formatNHUsername(acc.username);
+          const cleanKey = finalUsername.toLowerCase();
+          const cleanAcc: StaffAccount = {
+            id: acc.id,
+            shop_id: acc.shop_id || currentShopId,
+            username: finalUsername,
+            passwordHash: hash,
+            passwordSalt: salt,
+            name: acc.name,
+            role: acc.role,
+            phone: acc.phone,
+            name_updated_date: acc.name_updated_date,
+            created_at: acc.created_at || new Date().toISOString(),
+            created_by: acc.created_by || 'Admin',
+            is_active: acc.is_active !== false
+          };
+          upgradedMap.set(acc.id, cleanAcc);
+
+          await Promise.allSettled([
+            setDoc(doc(db, 'staff_directory', cleanKey), sanitizeForFirestore({
+              username: finalUsername,
+              password_hash: hash,
+              password_salt: salt,
+              shop_id: cleanAcc.shop_id || currentShopId,
+              staff_id: cleanAcc.id,
+              role: cleanAcc.role,
+              name: cleanAcc.name,
+              phone: cleanAcc.phone || null,
+              is_active: cleanAcc.is_active,
+              created_at: cleanAcc.created_at,
+              created_by: cleanAcc.created_by,
+              updated_at: new Date().toISOString()
+            })),
+            setDoc(doc(db, 'shops', currentShopId, 'staff_accounts', cleanAcc.id), sanitizeForFirestore(cleanAcc))
+          ]);
+        } catch {}
+      }
+
+      if (upgradedMap.size > 0) {
+        setStaffAccounts(prev => prev.map(a => upgradedMap.get(a.id) || a));
+        try {
+          const existingGlobal = JSON.parse(localStorage.getItem('taj_pos_staff_accounts') || '[]');
+          if (Array.isArray(existingGlobal)) {
+            const nextGlobal = existingGlobal.map((e: any) => (e?.id && upgradedMap.get(e.id)) || e);
+            localStorage.setItem('taj_pos_staff_accounts', JSON.stringify(nextGlobal));
+          }
+        } catch {}
+      }
+    })();
+  }, [staffAccounts, currentShopId, currentUser, isDemoMode]);
 
   const deleteStaffAccount = (id: string) => {
     const isStoreAdmin = Boolean(currentUser?.isGoogleUser || currentUser?.role === 'admin' || currentUser?.role === 'super_admin');
@@ -5962,10 +6292,13 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const togglePrivacy = () => setIsPrivacyOn(prev => !prev);
   const toggleMaintenanceMode = () => {
+    const callerEmail = (currentUser?.email || auth.currentUser?.email || '').toLowerCase().trim();
+    const isMasterAdminCaller = MASTER_SUPER_ADMIN_EMAILS.includes(callerEmail);
+    if (!isMasterAdminCaller) return;
     setIsMaintenanceMode(prev => {
       const next = !prev;
       localStorage.setItem('taj_pos_maintenance_mode', String(next));
-      // Sync to cloud if available
+      // Sync to cloud (protected by Firestore Super Admin rules)
       try {
         setDoc(doc(db, 'system_settings', 'maintenance'), {
           isMaintenanceMode: next,
@@ -5978,6 +6311,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateMaintenanceNotice = (msg: string) => {
+    const callerEmail = (currentUser?.email || auth.currentUser?.email || '').toLowerCase().trim();
+    const isMasterAdminCaller = MASTER_SUPER_ADMIN_EMAILS.includes(callerEmail);
+    if (!isMasterAdminCaller) return;
     setMaintenanceNotice(msg);
     localStorage.setItem('taj_pos_maintenance_notice', msg);
     try {
@@ -6477,8 +6813,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const todayStats = getShopCashStats(date);
     const yDate = getYesterdayDateString(date);
     const yClosing = getShopCashStats(yDate).balance;
-    const calc = todayStats.opening - yClosing;
-    const baseSale = calc > 0 ? calc : 0;
+    const baseSale = todayStats.opening - yClosing;
     // Add yesterday's Sending & Receiving Commission into total calculated yesterday sale
     const dayBeforeCommission = getCommissionTotal(yDate);
     return baseSale + dayBeforeCommission;
@@ -6512,7 +6847,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const shopCommissionRate = 0.08; // 8%
 
     const calculatedLoadBachat = dayBeforeLoadSale * loadCommissionRate;
-    const calculatedShopSale = Math.max(0, calculatedYesterdaySale - dayBeforeLoadSale - dayBeforeCommission);
+    const calculatedShopSale = calculatedYesterdaySale - dayBeforeLoadSale - dayBeforeCommission;
     const calculatedShopBachat = calculatedShopSale * shopCommissionRate;
     // 100% profit for Sending & Receiving Commission
     const commissionBachat = dayBeforeCommission;

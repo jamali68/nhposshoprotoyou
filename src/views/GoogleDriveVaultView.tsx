@@ -439,6 +439,7 @@ export const GoogleDriveVaultView: React.FC = () => {
         uploadedByName: currentDisplayName,
         uploadedByRole: currentUserRole,
         uploaderDriveEmail: activeDriveEmail || 'connected-gmail',
+        storeOwnerEmail: currentShop?.owner_email || null,
         accessToken: activeToken
       });
 

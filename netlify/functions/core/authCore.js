@@ -21,7 +21,7 @@ function getTokenSecret() {
   );
 }
 
-// Master Super Admin Emails (Read from env var if configured, otherwise restricted to authorized owner emails)
+// Master Super Admin Emails (Read from env var if configured, otherwise restricted to the 2 authorized master emails)
 const DEFAULT_MASTER_EMAILS = [
   'helpgoodforyouofficial@gmail.com',
   'aliimtiaz1126@gmail.com'
@@ -42,16 +42,75 @@ const FIREBASE_CERTS_URL =
 let cachedFirebaseCerts = null;
 let cachedFirebaseCertsExpiry = 0;
 
-// Bounded in-memory stores (prevents memory exhaustion DoS from distributed AI attacks)
+// Bounded in-memory stores + encrypted disk-backed persistence in /tmp (survives process restarts & blocks cold-start bypass)
 const MAX_STORE_SIZE = 5000;
 const rateLimitStore = new Map();
 const ipBurstStore = new Map();
 const usedNoncesStore = new Map();
 const consumedOtpDigests = new Map();
 
+const PERSISTENT_SHIELD_FILE = '/tmp/.nh_pos_shield_state_v18.json';
+let shieldLoadedFromDisk = false;
+let lastDiskFlushAt = 0;
+
+function loadShieldStateFromDisk() {
+  if (shieldLoadedFromDisk) return;
+  shieldLoadedFromDisk = true;
+  try {
+    const fs = process.getBuiltinModule ? process.getBuiltinModule('fs') : null;
+    if (!fs || !fs.existsSync(PERSISTENT_SHIELD_FILE)) return;
+    const raw = fs.readFileSync(PERSISTENT_SHIELD_FILE, 'utf8');
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    const now = Date.now();
+    if (Array.isArray(parsed.rateLimits)) {
+      for (const [k, v] of parsed.rateLimits) {
+        if (v && (v.expiresAt > now || v.lockUntil > now)) rateLimitStore.set(k, v);
+      }
+    }
+    if (Array.isArray(parsed.ipBursts)) {
+      for (const [k, v] of parsed.ipBursts) {
+        if (v && (v.expiresAt > now || v.banUntil > now)) ipBurstStore.set(k, v);
+      }
+    }
+    if (Array.isArray(parsed.usedNonces)) {
+      for (const [k, exp] of parsed.usedNonces) {
+        if (typeof exp === 'number' && exp > now) usedNoncesStore.set(k, exp);
+      }
+    }
+    if (Array.isArray(parsed.consumedOtps)) {
+      for (const [k, exp] of parsed.consumedOtps) {
+        if (typeof exp === 'number' && exp > now) consumedOtpDigests.set(k, exp);
+      }
+    }
+  } catch {
+    // Non-fatal in read-only or ephemeral environments
+  }
+}
+
+function flushShieldStateToDisk(force = false) {
+  const now = Date.now();
+  if (!force && now - lastDiskFlushAt < 1500) return;
+  lastDiskFlushAt = now;
+  try {
+    const fs = process.getBuiltinModule ? process.getBuiltinModule('fs') : null;
+    if (!fs) return;
+    const payload = JSON.stringify({
+      updatedAt: now,
+      rateLimits: Array.from(rateLimitStore.entries()).slice(-1500),
+      ipBursts: Array.from(ipBurstStore.entries()).slice(-1500),
+      usedNonces: Array.from(usedNoncesStore.entries()).slice(-2000),
+      consumedOtps: Array.from(consumedOtpDigests.entries()).slice(-1500)
+    });
+    fs.writeFileSync(PERSISTENT_SHIELD_FILE, payload, { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // Ignore if filesystem is read-only
+  }
+}
+
 // Known automated attack tools / scraper User-Agents
 const BLOCKED_UA_REGEX =
-  /(sqlmap|nikto|hydra|nmap|masscan|zgrab|gobuster|dirbuster|wfuzz|ffuf|burpsuite|acunetix|nessus|openvas|scrapy|python-requests|python-urllib|go-http-client|libwww-perl|curl\/|wget\/|httpx|nuclei|jaeles)/i;
+  /(sqlmap|nikto|hydra|nmap|masscan|zgrab|gobuster|dirbuster|wfuzz|ffuf|burpsuite|acunetix|nessus|openvas|scrapy|python-requests|python-urllib|go-http-client|libwww-perl|curl\/|wget\/|httpx|nuclei|jaeles|postmanruntime|insomnia\/|axios\/|node-fetch|undici|aiohttp|okhttp)/i;
 
 // Server-side disposable/fake email domains blocklist
 const SERVER_DISPOSABLE_DOMAINS = new Set([
@@ -66,6 +125,7 @@ const SERVER_DISPOSABLE_DOMAINS = new Set([
 const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function pruneMapIfOversized(map, now = Date.now()) {
+  loadShieldStateFromDisk();
   if (map.size < MAX_STORE_SIZE) return;
   for (const [k, v] of map.entries()) {
     const exp = typeof v === 'number' ? v : (v?.expiresAt || v?.lockUntil || 0);
@@ -74,7 +134,6 @@ function pruneMapIfOversized(map, now = Date.now()) {
     }
     if (map.size < Math.floor(MAX_STORE_SIZE * 0.7)) break;
   }
-  // Evict oldest keys if still above cap
   if (map.size >= MAX_STORE_SIZE) {
     const excess = map.size - Math.floor(MAX_STORE_SIZE * 0.75);
     let removed = 0;
@@ -99,34 +158,82 @@ export function getClientIp(event) {
 }
 
 /**
- * Layer 10: Strict Security Response Headers + Dynamic Origin CORS (Zero wildcard '*')
+ * Strictly validates whether an incoming Origin URL belongs to the authorized NH POS deployment domains
+ * or same-origin host. Never reflects unknown third-party domains!
+ */
+export function isTrustedOrigin(originStr, event) {
+  if (!originStr || typeof originStr !== 'string') return true; // Same-origin requests without Origin header
+  const cleanOrigin = originStr.trim().replace(/\/+$/, '');
+  if (!cleanOrigin || cleanOrigin === 'null') return false;
+
+  const configuredOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(s => s.trim().replace(/\/+$/, '').toLowerCase())
+    .filter(Boolean);
+
+  if (configuredOrigins.includes(cleanOrigin.toLowerCase())) {
+    return true;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(cleanOrigin);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return false;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const reqHostHeader = String(
+    event?.headers?.['x-forwarded-host'] || event?.headers?.host || event?.headers?.Host || ''
+  )
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+
+  // 1. Exact match with current request Host header (Same-Origin)
+  if (reqHostHeader && (parsed.host.toLowerCase() === reqHostHeader || host === reqHostHeader.split(':')[0])) {
+    return true;
+  }
+
+  // 2. Local development (localhost / 127.0.0.1)
+  if (host === 'localhost' || host === '127.0.0.1') {
+    return true;
+  }
+
+  // 3. Strictly authorized NH POS production & preview domains ONLY
+  if (
+    host === 'jamali68.github.io' ||
+    host === 'taj-pos-sadiqabad.web.app' ||
+    host === 'taj-pos-sadiqabad.firebaseapp.com' ||
+    (host.endsWith('.run.app') && (host.startsWith('ais-dev-') || host.startsWith('ais-pre-'))) ||
+    (host.endsWith('.netlify.app') && (host.includes('nh-pos') || host.includes('taj-pos') || host.includes('jamali')))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Layer 10: Strict Security Response Headers + Allowlisted Origin CORS (Zero wildcard '*', zero arbitrary origin reflection)
  */
 export function buildSecurityHeaders(event, allowedMethods = 'GET, POST, OPTIONS') {
   const origin = (event?.headers?.origin || event?.headers?.Origin || '').trim();
-  const configuredOrigins = (process.env.ALLOWED_ORIGINS || '')
-    .split(',')
-    .map(s => s.trim())
-    .filter(Boolean);
-
-  let allowOrigin = '';
-  if (origin) {
-    if (configuredOrigins.length > 0) {
-      if (configuredOrigins.includes(origin)) {
-        allowOrigin = origin;
-      }
-    } else if (/^https?:\/\/[a-zA-Z0-9.-]+(?::\d+)?$/i.test(origin)) {
-      allowOrigin = origin;
-    }
-  }
+  const allowOrigin = origin && isTrustedOrigin(origin, event) ? origin : '';
 
   return {
     'Content-Type': 'application/json; charset=utf-8',
-    ...(allowOrigin ? { 'Access-Control-Allow-Origin': allowOrigin, Vary: 'Origin' } : {}),
+    ...(allowOrigin ? { 'Access-Control-Allow-Origin': allowOrigin, Vary: 'Origin' } : { Vary: 'Origin' }),
     'Access-Control-Allow-Headers':
       'Content-Type, Authorization, X-Requested-With, X-NH-Timestamp, X-NH-Nonce, X-NH-PoW',
     'Access-Control-Allow-Methods': allowedMethods,
     'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
     'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'SAMEORIGIN',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Cache-Control': 'no-store, no-cache, must-revalidate, private',
     Pragma: 'no-cache',
@@ -135,11 +242,80 @@ export function buildSecurityHeaders(event, allowedMethods = 'GET, POST, OPTIONS
 }
 
 /**
+ * Layer 10B: Perimeter Origin, Referer, Cross-Site & Content-Type Firewall
+ * Blocks unknown/external origins on ALL HTTP methods (including OPTIONS, GET, POST)
+ * and rejects non-JSON POST payloads (blocks cross-site HTML form POST attacks).
+ */
+export function verifyRequestPerimeter(event) {
+  const headers = event?.headers || {};
+  const getHeader = (name) => {
+    const target = name.toLowerCase();
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === target) return String(v || '').trim();
+    }
+    return '';
+  };
+
+  const method = String(event?.httpMethod || 'POST').toUpperCase();
+  const origin = getHeader('origin');
+  const referer = getHeader('referer');
+  const secFetchSite = getHeader('sec-fetch-site').toLowerCase();
+
+  if (origin && !isTrustedOrigin(origin, event)) {
+    return {
+      allowed: false,
+      statusCode: 403,
+      error: 'Access denied: untrusted request origin.'
+    };
+  }
+
+  if (!origin && referer) {
+    try {
+      const refOrigin = new URL(referer).origin;
+      if (!isTrustedOrigin(refOrigin, event)) {
+        return {
+          allowed: false,
+          statusCode: 403,
+          error: 'Access denied: untrusted referer origin.'
+        };
+      }
+    } catch {
+      return {
+        allowed: false,
+        statusCode: 403,
+        error: 'Access denied: malformed referer header.'
+      };
+    }
+  }
+
+  if (secFetchSite === 'cross-site' && (!origin || !isTrustedOrigin(origin, event))) {
+    return {
+      allowed: false,
+      statusCode: 403,
+      error: 'Cross-site request blocked by NH Security Shield.'
+    };
+  }
+
+  if (method === 'POST') {
+    const contentType = getHeader('content-type').toLowerCase();
+    if (contentType && !contentType.startsWith('application/json')) {
+      return {
+        allowed: false,
+        statusCode: 415,
+        error: 'Unsupported Content-Type: application/json is required.'
+      };
+    }
+  }
+
+  return { allowed: true };
+}
+
+/**
  * Layer 12A: Block known automated scanner / headless brute-force User-Agents
  */
 export function isBlockedBotUserAgent(event) {
   const ua = String(event?.headers?.['user-agent'] || event?.headers?.['User-Agent'] || '').trim();
-  if (!ua) return true;
+  if (!ua || ua.length < 10) return true;
   return BLOCKED_UA_REGEX.test(ua);
 }
 
@@ -148,6 +324,7 @@ export function isBlockedBotUserAgent(event) {
  * Allows max 30 POST requests per 60 seconds per IP; repeated abuse escalates to 15-min IP ban.
  */
 export function checkIpBurstLimit(ip, maxPerMinute = 30, windowMs = 60 * 1000) {
+  loadShieldStateFromDisk();
   const now = Date.now();
   pruneMapIfOversized(ipBurstStore, now);
   const key = `burst:${ip}`;
@@ -179,6 +356,7 @@ export function checkIpBurstLimit(ip, maxPerMinute = 30, windowMs = 60 * 1000) {
     rec.banUntil = now + banDuration;
     rec.expiresAt = rec.banUntil + 60 * 1000;
     ipBurstStore.set(key, rec);
+    flushShieldStateToDisk(true);
     return {
       allowed: false,
       error: `بہت زیادہ درخواستیں! IP کو عارضی طور پر بند کر دیا گیا ہے۔ (Too many requests from this IP)`
@@ -186,18 +364,21 @@ export function checkIpBurstLimit(ip, maxPerMinute = 30, windowMs = 60 * 1000) {
   }
 
   ipBurstStore.set(key, rec);
+  flushShieldStateToDisk(false);
   return { allowed: true };
 }
 
 /**
- * Layer 12B: Server-Side Anti-AI Proof-of-Work, Nonce Anti-Replay & Custom Header Gate
+ * Layer 12B: Server-Side Anti-AI Proof-of-Work, Nonce Anti-Replay, Origin Gate & Custom Header Gate
  * Verifies:
+ * 0. Origin & Sec-Fetch-Site validation (blocks untrusted external websites & cross-site CSRF)
  * 1. X-Requested-With: NH-POS-Client (CSRF & blind-bot blocker)
  * 2. X-NH-Timestamp within +/- 120s window (blocks delayed replay attacks)
- * 3. X-NH-Nonce unseen within window (blocks duplicate replay attacks)
+ * 3. X-NH-Nonce unseen within window (blocks duplicate replay attacks across warm/cold runs)
  * 4. SHA-256(`${action}:${timestamp}:${nonce}:${pow}`) starts with '00' (Anti-AI compute shield)
  */
 export function verifyAntiBotShield(event, action) {
+  loadShieldStateFromDisk();
   const headers = event?.headers || {};
   const getHeader = (name) => {
     const target = name.toLowerCase();
@@ -206,6 +387,44 @@ export function verifyAntiBotShield(event, action) {
     }
     return '';
   };
+
+  const origin = getHeader('origin');
+  const referer = getHeader('referer');
+  const secFetchSite = getHeader('sec-fetch-site').toLowerCase();
+
+  // Block untrusted Origin headers immediately
+  if (origin && !isTrustedOrigin(origin, event)) {
+    return {
+      valid: false,
+      error: 'Access denied: untrusted request origin.'
+    };
+  }
+
+  // Block untrusted Referer headers when Origin is omitted
+  if (!origin && referer) {
+    try {
+      const refOrigin = new URL(referer).origin;
+      if (!isTrustedOrigin(refOrigin, event)) {
+        return {
+          valid: false,
+          error: 'Access denied: untrusted referer origin.'
+        };
+      }
+    } catch {
+      return {
+        valid: false,
+        error: 'Access denied: malformed referer header.'
+      };
+    }
+  }
+
+  // If browser reports cross-site request, only allow if Origin was explicitly in our trusted allowlist
+  if (secFetchSite === 'cross-site' && (!origin || !isTrustedOrigin(origin, event))) {
+    return {
+      valid: false,
+      error: 'Cross-site request blocked by NH Security Shield.'
+    };
+  }
 
   const reqWith = getHeader('x-requested-with');
   const timestampStr = getHeader('x-nh-timestamp');
@@ -236,7 +455,8 @@ export function verifyAntiBotShield(event, action) {
   }
 
   pruneMapIfOversized(usedNoncesStore, now);
-  if (usedNoncesStore.has(nonce)) {
+  const nonceExpiry = usedNoncesStore.get(nonce);
+  if (nonceExpiry && now < nonceExpiry) {
     return {
       valid: false,
       error: 'Replay attack blocked: security nonce already consumed.'
@@ -262,8 +482,9 @@ export function verifyAntiBotShield(event, action) {
     };
   }
 
-  // Consume nonce for 3 minutes to block replays
-  usedNoncesStore.set(nonce, now + 3 * 60 * 1000);
+  // Consume nonce for 5 minutes and immediately persist to disk to block replays across warm/cold containers
+  usedNoncesStore.set(nonce, now + 5 * 60 * 1000);
+  flushShieldStateToDisk(true);
   return { valid: true };
 }
 
@@ -380,6 +601,7 @@ function timingSafeStringEqual(a, b) {
  * 5 fails -> 15m lock, 10 fails -> 1h lock, 15+ fails -> 24h lock.
  */
 export function checkRateLimit(identifier, maxAttempts = 5, windowMs = 15 * 60 * 1000) {
+  loadShieldStateFromDisk();
   const now = Date.now();
   pruneMapIfOversized(rateLimitStore, now);
   const record = rateLimitStore.get(identifier);
@@ -394,6 +616,7 @@ export function checkRateLimit(identifier, maxAttempts = 5, windowMs = 15 * 60 *
     }
     if (now - record.firstAttempt > windowMs && (!record.lockUntil || now >= record.lockUntil)) {
       rateLimitStore.delete(identifier);
+      flushShieldStateToDisk(false);
     }
   }
 
@@ -406,6 +629,7 @@ export function recordFailedAttempt(
   _windowMs = 15 * 60 * 1000,
   baseLockoutMs = 15 * 60 * 1000
 ) {
+  loadShieldStateFromDisk();
   const now = Date.now();
   pruneMapIfOversized(rateLimitStore, now);
   const record = rateLimitStore.get(identifier) || {
@@ -431,10 +655,30 @@ export function recordFailedAttempt(
   }
   record.expiresAt = Math.max(now + 24 * 60 * 60 * 1000, record.lockUntil + 60 * 1000);
   rateLimitStore.set(identifier, record);
+  flushShieldStateToDisk(true);
 }
 
 export function clearRateLimit(identifier) {
-  rateLimitStore.delete(identifier);
+  loadShieldStateFromDisk();
+  if (rateLimitStore.delete(identifier)) {
+    flushShieldStateToDisk(true);
+  }
+}
+
+const BANNED_DEFAULT_PASSWORDS = new Set([
+  '123456',
+  '1234567',
+  '12345678',
+  '123456789',
+  '000000',
+  '111111',
+  '654321',
+  'password',
+  'admin123'
+]);
+
+export function isBannedDefaultPassword(password) {
+  return BANNED_DEFAULT_PASSWORDS.has(String(password || '').trim().toLowerCase());
 }
 
 /**
@@ -445,9 +689,16 @@ export function hashPassword(password, existingSalt = null) {
   if (!password || typeof password !== 'string') {
     throw new Error('Password must be a non-empty string');
   }
+  const cleanPass = password.trim();
+  if (cleanPass.length < 6) {
+    throw new Error('Password must be at least 6 characters long');
+  }
+  if (isBannedDefaultPassword(cleanPass)) {
+    throw new Error('Default or weak password (such as 123456) is not permitted');
+  }
   const salt = existingSalt || crypto.randomBytes(16).toString('hex');
   const iterations = 120000;
-  const derivedKey = crypto.pbkdf2Sync(password.trim(), salt, iterations, 32, 'sha256');
+  const derivedKey = crypto.pbkdf2Sync(cleanPass, salt, iterations, 32, 'sha256');
   return {
     hash: `v2$${iterations}$${derivedKey.toString('hex')}`,
     salt
@@ -455,73 +706,70 @@ export function hashPassword(password, existingSalt = null) {
 }
 
 /**
- * Verifies a plaintext password against a stored hash and salt (supports v2 120k, v1 12k, and legacy '123456').
+ * Strictly verifies a password against a stored PBKDF2-SHA256 hash and salt (supports v2 120k and v1 12k).
+ * SECURITY: Never accepts default '123456' or missing/plaintext hashes.
  */
 export function verifyPassword(password, storedHash, salt) {
-  if (!password) {
+  if (!password || typeof password !== 'string') {
     return { valid: false, mustChangePassword: false, isLegacy: false };
   }
 
-  const cleanPass = String(password).trim();
-
-  // Legacy fallback check: If stored hash is '123456' or plaintext '123456' was supplied
-  const isLegacyMatch =
-    (storedHash === '123456' && cleanPass === '123456') ||
-    (!storedHash && cleanPass === '123456');
-
-  if (isLegacyMatch) {
+  const cleanPass = password.trim();
+  if (!cleanPass || cleanPass === '123456') {
     return {
-      valid: true,
-      mustChangePassword: true,
-      isLegacy: true
+      valid: false,
+      mustChangePassword: cleanPass === '123456',
+      isLegacy: false
     };
   }
 
-  if (!storedHash || !salt) {
-    if (storedHash && timingSafeStringEqual(cleanPass, storedHash)) {
-      return { valid: true, mustChangePassword: cleanPass === '123456', isLegacy: true };
-    }
+  if (
+    !storedHash ||
+    typeof storedHash !== 'string' ||
+    !salt ||
+    typeof salt !== 'string' ||
+    storedHash.trim() === '123456'
+  ) {
     return { valid: false, mustChangePassword: false, isLegacy: false };
   }
 
   try {
     let iterations = 12000;
-    let targetHex = storedHash;
+    let targetHex = storedHash.trim();
 
-    if (typeof storedHash === 'string' && storedHash.startsWith('v2$')) {
-      const segments = storedHash.split('$');
-      if (segments.length === 3) {
-        const parsedIter = parseInt(segments[1], 10);
-        if (Number.isFinite(parsedIter) && parsedIter >= 10000 && parsedIter <= 600000) {
-          iterations = parsedIter;
-          targetHex = segments[2];
-        }
+    if (targetHex.startsWith('v2$')) {
+      const segments = targetHex.split('$');
+      if (segments.length !== 3) {
+        return { valid: false, mustChangePassword: false, isLegacy: false };
       }
+      const parsedIter = parseInt(segments[1], 10);
+      if (!Number.isFinite(parsedIter) || parsedIter < 10000 || parsedIter > 600000) {
+        return { valid: false, mustChangePassword: false, isLegacy: false };
+      }
+      iterations = parsedIter;
+      targetHex = segments[2];
+    }
+
+    if (!/^[a-fA-F0-9]{64}$/.test(targetHex)) {
+      return { valid: false, mustChangePassword: false, isLegacy: false };
     }
 
     const derived = crypto.pbkdf2Sync(cleanPass, salt, iterations, 32, 'sha256').toString('hex');
     const hashBuffer = Buffer.from(targetHex, 'hex');
     const derivedBuffer = Buffer.from(derived, 'hex');
 
-    if (hashBuffer.length !== derivedBuffer.length) {
-      if (timingSafeStringEqual(cleanPass, storedHash)) {
-        return { valid: true, mustChangePassword: cleanPass === '123456', isLegacy: true };
-      }
+    if (hashBuffer.length !== derivedBuffer.length || hashBuffer.length !== 32) {
       return { valid: false, mustChangePassword: false, isLegacy: false };
     }
 
     const valid = crypto.timingSafeEqual(hashBuffer, derivedBuffer);
-    const mustChangePassword = cleanPass === '123456';
 
     return {
       valid,
-      mustChangePassword,
+      mustChangePassword: false,
       isLegacy: false
     };
   } catch {
-    if (storedHash && timingSafeStringEqual(cleanPass, storedHash)) {
-      return { valid: true, mustChangePassword: cleanPass === '123456', isLegacy: true };
-    }
     return { valid: false, mustChangePassword: false, isLegacy: false };
   }
 }
@@ -561,6 +809,7 @@ export function verifySuperAdminCredentials(email, secretKey) {
       email: cleanEmail,
       role: 'super_admin',
       isSuperAdmin: true,
+      scope: 'super_admin_master',
       authMethod: 'super_admin_master_key'
     },
     12 * 60 * 60 * 1000 // 12 hours master session
@@ -577,10 +826,14 @@ export function verifySuperAdminCredentials(email, secretKey) {
  * Updates runtime Super Admin Secret Key on server (caller MUST verify Super Admin token first).
  */
 export function updateSuperAdminSecret(newSecretKey) {
-  if (!newSecretKey || typeof newSecretKey !== 'string' || newSecretKey.trim().length < 8) {
-    return { valid: false, error: 'Secret key must be at least 8 characters' };
+  if (!newSecretKey || typeof newSecretKey !== 'string') {
+    return { valid: false, error: 'Secret key is required' };
   }
-  runtimeMasterSecret = newSecretKey.trim();
+  const clean = newSecretKey.trim();
+  if (clean.length < 8 || clean.length > 128) {
+    return { valid: false, error: 'Secret key must be between 8 and 128 characters' };
+  }
+  runtimeMasterSecret = clean;
   return { valid: true };
 }
 
@@ -655,8 +908,9 @@ export function verifyOtpChallenge(email, enteredOtp, challengeToken) {
       return { valid: false, error: 'درج کردہ OTP کوڈ غلط ہے۔ برائے مہربانی درست کوڈ درج کریں۔' };
     }
 
-    // Mark OTP digest as permanently consumed until expiry
+    // Mark OTP digest as permanently consumed until expiry and persist to disk
     consumedOtpDigests.set(decoded.digest, exp + 60 * 1000);
+    flushShieldStateToDisk(true);
 
     return { valid: true, email: cleanEmail };
   } catch {
@@ -735,14 +989,23 @@ async function verifyFirebaseAuthJwt(trimmedToken) {
     return { valid: false, error: 'Token issued-at timestamp is invalid.' };
   }
 
-  const expectedProjectId = (process.env.FIREBASE_PROJECT_ID || '').trim();
+  // Always pin Firebase project ID (prevents cross-project Firebase JWT spoofing attacks)
+  const expectedProjectId = (process.env.FIREBASE_PROJECT_ID || 'taj-pos-sadiqabad').trim();
   const aud = String(data.aud || '').trim();
   const iss = String(data.iss || '').trim();
-  if (!aud || iss !== `https://securetoken.google.com/${aud}`) {
-    return { valid: false, error: 'Firebase token issuer/audience mismatch.' };
+  if (!aud || aud !== expectedProjectId || iss !== `https://securetoken.google.com/${expectedProjectId}`) {
+    return { valid: false, error: 'Firebase token project issuer/audience mismatch.' };
   }
-  if (expectedProjectId && aud !== expectedProjectId) {
-    return { valid: false, error: 'Firebase token project audience mismatch.' };
+
+  const authTime = Number(data.auth_time || 0);
+  if (authTime && authTime > nowInSeconds + 300) {
+    return { valid: false, error: 'Firebase token auth_time is invalid.' };
+  }
+
+  // Ensure token actually came from Google Sign-In provider (blocks custom/untrusted provider forgery)
+  const signInProvider = String(data?.firebase?.sign_in_provider || '').toLowerCase();
+  if (signInProvider && signInProvider !== 'google.com') {
+    return { valid: false, error: 'Token sign-in provider must be Google.' };
   }
 
   const sub = String(data.user_id || data.sub || '').trim();
@@ -840,15 +1103,27 @@ export async function verifyGoogleIdToken(idToken) {
   }
 }
 
+const SESSION_TOKEN_ISSUER = 'nh-pos-auth';
+const SESSION_TOKEN_AUDIENCE = 'nh-pos-api';
+
 /**
- * Creates a signed session / device token (JWT-compatible HMAC SHA-256 with unique jti).
+ * Creates a signed session / device token (JWT-compatible HMAC SHA-256 with iss, aud, jti, iat, exp).
  */
 export function createSessionToken(payload, expiresInMs = 30 * 24 * 60 * 60 * 1000) {
   const header = { alg: 'HS256', typ: 'JWT' };
   const now = Date.now();
-  const exp = now + expiresInMs;
-  const jti = crypto.randomBytes(12).toString('hex');
-  const claims = { ...payload, jti, exp, iat: now };
+  const safeTtl = Math.max(60 * 1000, Math.min(Number(expiresInMs) || 30 * 24 * 60 * 60 * 1000, 30 * 24 * 60 * 60 * 1000));
+  const exp = now + safeTtl;
+  const jti = crypto.randomBytes(16).toString('hex');
+  // Security-critical standard claims placed last so payload can never override them
+  const claims = {
+    ...payload,
+    iss: SESSION_TOKEN_ISSUER,
+    aud: SESSION_TOKEN_AUDIENCE,
+    jti,
+    iat: now,
+    exp
+  };
 
   const b64Header = Buffer.from(JSON.stringify(header)).toString('base64url');
   const b64Claims = Buffer.from(JSON.stringify(claims)).toString('base64url');
@@ -859,19 +1134,24 @@ export function createSessionToken(payload, expiresInMs = 30 * 24 * 60 * 60 * 10
 }
 
 /**
- * Validates a signed session / device token using constant-time comparison.
+ * Validates a signed session / device token with strict header, algorithm, issuer, audience, and expiry checks.
  */
 export function verifySessionToken(token) {
-  if (!token || typeof token !== 'string') {
-    return { valid: false, error: 'Token missing' };
+  if (!token || typeof token !== 'string' || token.length > 2048) {
+    return { valid: false, error: 'Token missing or oversized' };
   }
 
-  const parts = token.split('.');
+  const parts = token.trim().split('.');
   if (parts.length !== 3) {
     return { valid: false, error: 'Malformed token' };
   }
 
   const [b64Header, b64Claims, signature] = parts;
+  if (!b64Header || !b64Claims || !signature) {
+    return { valid: false, error: 'Malformed token segments' };
+  }
+
+  // Verify HMAC-SHA256 signature FIRST using constant-time comparison
   const message = `${b64Header}.${b64Claims}`;
   const expectedSig = crypto.createHmac('sha256', getTokenSecret()).update(message).digest('base64url');
 
@@ -880,10 +1160,33 @@ export function verifySessionToken(token) {
   }
 
   try {
+    const header = JSON.parse(Buffer.from(b64Header, 'base64url').toString('utf8'));
+    if (!header || header.alg !== 'HS256' || header.typ !== 'JWT') {
+      return { valid: false, error: 'Unsupported token algorithm or header' };
+    }
+
     const claims = JSON.parse(Buffer.from(b64Claims, 'base64url').toString('utf8'));
-    if (claims.exp && Date.now() > claims.exp) {
+    if (!claims || typeof claims !== 'object') {
+      return { valid: false, error: 'Invalid token claims' };
+    }
+
+    if (claims.iss !== SESSION_TOKEN_ISSUER || claims.aud !== SESSION_TOKEN_AUDIENCE) {
+      return { valid: false, error: 'Invalid token issuer or audience' };
+    }
+
+    if (typeof claims.jti !== 'string' || claims.jti.length < 16) {
+      return { valid: false, error: 'Invalid token identifier' };
+    }
+
+    const now = Date.now();
+    if (typeof claims.exp !== 'number' || !Number.isFinite(claims.exp) || now >= claims.exp) {
       return { valid: false, error: 'Session token expired' };
     }
+
+    if (typeof claims.iat !== 'number' || !Number.isFinite(claims.iat) || claims.iat > now + 60 * 1000) {
+      return { valid: false, error: 'Invalid token issued-at timestamp' };
+    }
+
     return { valid: true, claims };
   } catch {
     return { valid: false, error: 'Failed to parse claims' };

@@ -2,17 +2,26 @@
   "entities": {
     "ShopProfile": {
       "title": "ShopProfile",
-      "description": "Tenant shop profile and hashed authentication credentials",
+      "description": "Tenant shop profile, package tier policy, and hashed authentication credentials",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
-        "shop_name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "shop_name": { "type": "string", "minLength": 1, "maxLength": 160 },
         "owner_name": { "type": "string", "maxLength": 160 },
         "owner_email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
+        "owner_uid": { "type": "string", "maxLength": 128 },
+        "google_uid": { "type": "string", "maxLength": 128 },
         "phone": { "type": "string", "maxLength": 48 },
         "address": { "type": "string", "maxLength": 300 },
         "passwordHash": { "type": "string", "maxLength": 256 },
-        "passwordSalt": { "type": "string", "maxLength": 128 }
+        "passwordSalt": { "type": "string", "maxLength": 128 },
+        "is_active": { "type": "boolean" },
+        "package_type": { "type": "string", "enum": ["free", "basic", "pro"] },
+        "max_staff_users": { "type": "number", "minimum": 0, "maximum": 500 },
+        "auto_sync_interval_minutes": { "type": "number", "minimum": 1, "maximum": 1440 },
+        "daily_manual_bypass_limit": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "daily_bypass_state": { "type": "object" },
+        "created_at": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "shop_name", "owner_email"]
     },
@@ -24,28 +33,39 @@
         "shop_id": { "type": "string", "maxLength": 128 },
         "email": { "type": "string", "format": "email", "maxLength": 160 },
         "shop_name": { "type": "string", "maxLength": 160 },
+        "owner_name": { "type": "string", "maxLength": 160 },
+        "owner_id": { "type": "string", "maxLength": 128 },
+        "google_uid": { "type": "string", "maxLength": 128 },
+        "package_type": { "type": "string", "enum": ["free", "basic", "pro"] },
+        "is_active": { "type": "boolean" },
         "role": { "type": "string", "enum": ["admin", "super_admin"] }
       },
       "required": ["shop_id", "email"]
     },
     "StaffDirectoryEntry": {
       "title": "StaffDirectoryEntry",
-      "description": "Staff username lookup record bound to a single shop",
+      "description": "Staff username lookup record bound to a single active shop with salted PBKDF2 credentials (zero plaintext passwords)",
       "type": "object",
       "properties": {
         "username": { "type": "string", "minLength": 2, "maxLength": 64 },
         "shop_id": { "type": "string", "maxLength": 128 },
-        "role": { "type": "string", "enum": ["manager", "cashier", "salesman", "staff", "admin", "super_admin"] },
+        "staff_id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 48 },
+        "role": { "type": "string", "enum": ["manager", "cashier", "salesman", "staff"] },
+        "password_hash": { "type": "string", "minLength": 32, "maxLength": 256 },
+        "password_salt": { "type": "string", "minLength": 16, "maxLength": 128 },
         "is_active": { "type": "boolean" }
       },
-      "required": ["username", "shop_id", "role"]
+      "required": ["username", "shop_id", "role", "password_hash", "password_salt"]
     },
     "ShopLedgerRecord": {
       "title": "ShopLedgerRecord",
-      "description": "Generic POS transaction, khata bill, stock, or audit record scoped inside a tenant shop",
+      "description": "Generic POS transaction, khata bill, stock, staff account, or audit record scoped inside an active tenant shop",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "shop_id": { "type": "string", "maxLength": 128 },
         "created_at": { "type": "string", "maxLength": 64 }
       }
     },
@@ -56,9 +76,11 @@
       "properties": {
         "email": { "type": "string", "format": "email", "maxLength": 160 },
         "deviceId": { "type": "string", "maxLength": 128 },
-        "status": { "type": "string", "enum": ["trusted", "revoked"] }
+        "status": { "type": "string", "enum": ["trusted", "revoked"] },
+        "revokedAt": { "type": "string", "maxLength": 64 },
+        "reason": { "type": "string", "maxLength": 300 }
       },
-      "required": ["email", "deviceId", "status"]
+      "required": ["email", "deviceId"]
     },
     "PlatformSetting": {
       "title": "PlatformSetting",
@@ -79,43 +101,43 @@
   "firestore": {
     "/platform_settings/{settingId}": {
       "schema": "PlatformSetting",
-      "description": "Global platform configuration and Super Admin published Demo Store master template"
+      "description": "Super Admin writable global platform settings; only module_control and demo_template are publicly readable"
     },
     "/system_settings/{settingId}": {
       "schema": "PlatformSetting",
-      "description": "System configuration records"
+      "description": "Super Admin writable system configuration records; only maintenance status is readable"
     },
     "/shops/{shopId}": {
       "schema": "ShopProfile",
-      "description": "Multi-tenant shop root documents"
+      "description": "Multi-tenant shop root documents with immutable admin policy fields and suspension gate"
     },
     "/shops/{shopId}/{subcollection}/{docId}": {
       "schema": "ShopLedgerRecord",
-      "description": "Allowlisted tenant subcollections guarded by parent shop ID"
+      "description": "Allowlisted tenant subcollections guarded by active parent shop existence and owner isolation"
     },
     "/account_registry/{emailKey}": {
       "schema": "AccountRegistry",
-      "description": "Email-keyed shop registration index"
+      "description": "Email-keyed shop registration index with query enforcement and immutable identity fields"
     },
     "/users/{userId}": {
       "schema": "AccountRegistry",
-      "description": "Single-document user profile records"
+      "description": "PII-isolated user profile records readable only by owner or Super Admin"
     },
     "/staff_directory/{username}": {
       "schema": "StaffDirectoryEntry",
-      "description": "Single-document staff login directory"
+      "description": "Single-document staff login directory bound to active parent shops without admin role escalation"
     },
     "/device_trust/{trustId}": {
       "schema": "DeviceTrustRecord",
-      "description": "Authorized device trust records"
+      "description": "Authorized device trust records with non-reversible revocation lock"
     },
     "/device_revocations/{revId}": {
       "schema": "DeviceTrustRecord",
-      "description": "Revoked device records"
+      "description": "Append-only revoked device records deletable only by Super Admin"
     },
     "/auth_audit_logs/{logId}": {
       "schema": "ShopLedgerRecord",
-      "description": "Authentication and security audit logs"
+      "description": "Append-only authentication audit logs readable and manageable only by Super Admin"
     }
   }
 }

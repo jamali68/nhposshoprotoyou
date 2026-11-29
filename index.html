@@ -29,85 +29,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;700&family=Noto+Sans+Urdu:wght@400;600;700&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
     <meta name="twitter:card" content="summary_large_image" />
 
-    <script>
-      // Service Worker registration & Smart Non-Disruptive Updates are managed cleanly by src/utils/pwaUpdater.ts
-      document.title = 'NH POS Shop';
-
-      // Immediately capture beforeinstallprompt before any framework loads
-      window.deferredInstallPrompt = null;
-
-      function isPwaStandalone() {
-        return Boolean(
-          window.matchMedia('(display-mode: standalone)').matches ||
-          window.matchMedia('(display-mode: window-controls-overlay)').matches ||
-          window.matchMedia('(display-mode: minimal-ui)').matches ||
-          window.navigator.standalone === true ||
-          (document.referrer && document.referrer.includes('android-app://'))
-        );
-      }
-
-      // Desktop / PC / Laptop / Chromebook Auto-Open Startup Guard (Default: ON)
-      (function() {
-        try {
-          var ua = (navigator.userAgent || '').toLowerCase();
-          var isMobilePhone = /android|iphone|ipad|ipod|iemobile|opera mini|mobile/.test(ua) && !/cros/.test(ua);
-          if (!isMobilePhone) {
-            var storedAutoOpen = localStorage.getItem('taj_pos_pc_auto_open');
-            if (storedAutoOpen === null) {
-              localStorage.setItem('taj_pos_pc_auto_open', 'true');
-            } else if (storedAutoOpen === 'false') {
-              var qs = (window.location.search || '').toLowerCase();
-              var isOsAutoLoginLaunch =
-                qs.indexOf('os_login') !== -1 ||
-                qs.indexOf('autostart') !== -1 ||
-                qs.indexOf('startup') !== -1 ||
-                (document.referrer && document.referrer.toLowerCase().indexOf('os-login') !== -1);
-              if (isOsAutoLoginLaunch && isPwaStandalone()) {
-                window.close();
-              }
-            }
-          }
-        } catch (e) {}
-      })();
-
-      window.addEventListener('beforeinstallprompt', function(e) {
-        e.preventDefault();
-        window.deferredInstallPrompt = e;
-        window.dispatchEvent(new CustomEvent('taj_pwa_prompt_ready', { detail: e }));
-      });
-
-      window.addEventListener('appinstalled', function() {
-        window.deferredInstallPrompt = null;
-        try {
-          localStorage.setItem('taj_pos_installed', 'true');
-          if (localStorage.getItem('taj_pos_pc_auto_open') === null) {
-            localStorage.setItem('taj_pos_pc_auto_open', 'true');
-          }
-        } catch (e) {}
-        window.dispatchEvent(new CustomEvent('taj_pwa_app_installed'));
-      });
-
-      // Global direct install runner called by in-app buttons
-      window.triggerPwaInstall = async function() {
-        if (window.deferredInstallPrompt) {
-          try {
-            await window.deferredInstallPrompt.prompt();
-            var choice = await window.deferredInstallPrompt.userChoice;
-            if (choice && choice.outcome === 'accepted') {
-              try {
-                localStorage.setItem('taj_pos_installed', 'true');
-              } catch (e) {}
-              window.deferredInstallPrompt = null;
-              window.dispatchEvent(new CustomEvent('taj_pwa_app_installed'));
-              return true;
-            }
-          } catch (err) {
-            console.warn('Install prompt error:', err);
-          }
-        }
-        return false;
-      };
-    </script>
+    <script src="/pwa-bootstrap.js"></script>
   </head>
   <body>
     <div id="root">
@@ -127,10 +49,10 @@
             Loading taking longer than usual?
           </p>
           <div style="display: flex; gap: 8px; justify-content: center;">
-            <button onclick="window.location.reload()" style="background: #1e5631; color: white; border: none; border-radius: 8px; padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer;">
+            <button id="pwa-splash-reload-btn" type="button" style="background: #1e5631; color: white; border: none; border-radius: 8px; padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer;">
               Reload / دوبارہ لوڈ
             </button>
-            <button onclick="(async function(){try{if('serviceWorker' in navigator){var r=await navigator.serviceWorker.getRegistrations();for(var i=0;i<r.length;i++){await r[i].unregister();}}if('caches' in window){var k=await caches.keys();for(var j=0;j<k.length;j++){await caches.delete(k[j]);}}}catch(e){}window.location.reload();})()" style="background: #e2e8f0; color: #334155; border: none; border-radius: 8px; padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer;">
+            <button id="pwa-splash-reset-btn" type="button" style="background: #e2e8f0; color: #334155; border: none; border-radius: 8px; padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer;">
               Reset Cache
             </button>
           </div>
@@ -147,24 +69,5 @@
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
-    <script>
-      (function() {
-        // Fail-safe watchdog: If splash screen is still visible after 4 seconds, reveal reload/reset buttons
-        setTimeout(function() {
-          var fallback = document.getElementById('pwa-splash-fallback');
-          if (fallback && document.getElementById('pwa-splash')) {
-            fallback.style.display = 'block';
-          }
-        }, 4000);
-
-        // In case of an unhandled script failure, display fallback immediately
-        window.addEventListener('error', function() {
-          var fallback = document.getElementById('pwa-splash-fallback');
-          if (fallback && document.getElementById('pwa-splash')) {
-            fallback.style.display = 'block';
-          }
-        });
-      })();
-    </script>
   </body>
 </html>

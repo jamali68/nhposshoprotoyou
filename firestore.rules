@@ -3,8 +3,55 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // =========================================================================
-    // LAYER 15: NH POS SHOP v18.0.0 — ZERO-TRUST FIRESTORE SECURITY FORTRESS
+    // 0. DEFAULT-DENY CATCH-ALL: Block all unmatched paths & rogue collections
     // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // NH POS SHOP — HARDENED ZERO-TRUST FIRESTORE SECURITY RULES (v18.2.12)
+    // =========================================================================
+    // Security Guarantees:
+    //  1. Global platform_settings & system_settings are 100% Super-Admin-write-only.
+    //  2. platform_settings/shop_directory_index is Super-Admin-read-and-write-only.
+    //  3. Static query enforcement on /shops and /account_registry prevents bulk scraping.
+    //  4. Master Suspension Gate freezes ALL writes/deletes on suspended shops & subcollections.
+    //  5. Billing/package/quota/role fields on /shops and /account_registry are strictly
+    //     immutable for non-Super-Admins (blocks self-upgrade & quota tampering).
+    //  6. Same-day daily_bypass_state.usedCount is strictly monotonic for non-Super-Admins
+    //     (blocks manual sync counter reset attacks).
+    //  7. Zero privilege escalation: staff_directory & staff_accounts forbid admin/super_admin.
+    //  8. PII isolation on /users: unauthenticated reads are completely denied.
+    //  9. Signed-in Google users are strictly isolated to their own shop/account records.
+    // 10. Revoked devices in /device_trust cannot un-revoke themselves.
+    // =========================================================================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedGoogleUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return isVerifiedGoogleUser()
+        && (
+          request.auth.token.email == 'helpgoodforyouofficial@gmail.com' ||
+          request.auth.token.email == 'aliimtiaz1126@gmail.com'
+        );
+    }
 
     function isValidId(id) {
       return id is string
@@ -13,50 +60,199 @@ service cloud.firestore {
         && id.matches('^[a-zA-Z0-9._@-]+$');
     }
 
-    function isSuperAdmin() {
-      return request.auth != null
-        && request.auth.token.email_verified == true
-        && (
-          request.auth.token.email == 'helpgoodforyouofficial@gmail.com' ||
-          request.auth.token.email == 'aliimtiaz1126@gmail.com' ||
-          request.auth.token.email == 'imtiazali11242026@gmail.com'
-        );
+    function isValidEmail(val) {
+      return val is string
+        && val.size() >= 5
+        && val.size() <= 160
+        && val.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
     }
 
-    function isValidPayload() {
-      return request.resource.data is map
-        && request.resource.data.keys().size() > 0
-        && request.resource.data.keys().size() <= 200;
+    function isOptionalBoundedString(data, key, maxLen) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is string && data[key].size() <= maxLen);
     }
 
-    function isValidShopData(data) {
-      return isValidPayload()
-        && (!('shop_name' in data) || data.shop_name == null || (data.shop_name is string && data.shop_name.size() <= 160))
-        && (!('owner_email' in data) || data.owner_email == null || (data.owner_email is string && data.owner_email.size() <= 160))
-        && (!('owner_name' in data) || data.owner_name == null || (data.owner_name is string && data.owner_name.size() <= 160))
-        && (!('phone' in data) || data.phone == null || !(data.phone is string) || data.phone.size() <= 48)
-        && (!('address' in data) || data.address == null || !(data.address is string) || data.address.size() <= 300);
+    function isValidPayload(maxKeys) {
+      return incoming() is map
+        && incoming().keys().size() > 0
+        && incoming().keys().size() <= maxKeys;
     }
 
-    function isShopOwnerImmutable() {
-      return isSuperAdmin() || (
-        (!('owner_email' in resource.data) || resource.data.owner_email == null || resource.data.owner_email == '' || !('owner_email' in request.resource.data) || request.resource.data.owner_email == resource.data.owner_email)
-        && (!('id' in resource.data) || resource.data.id == null || resource.data.id == '' || !('id' in request.resource.data) || request.resource.data.id == resource.data.id)
+    function hasNoEscalatedRole(data) {
+      return (!('role' in data) || data.role == null || data.role != 'super_admin')
+        && (!('isSuperAdmin' in data) || data.isSuperAdmin == false || data.isSuperAdmin == null)
+        && (!('is_super_admin' in data) || data.is_super_admin == false || data.is_super_admin == null);
+    }
+
+    function isShopGoogleOwner(shopData) {
+      return isVerifiedGoogleUser() && (
+        (('owner_email' in shopData) && shopData.owner_email is string && shopData.owner_email.lower() == request.auth.token.email.lower())
+        || (('google_uid' in shopData) && shopData.google_uid is string && shopData.google_uid == request.auth.uid)
       );
     }
 
-    function isRegistryImmutable() {
+    function isRegistryGoogleOwner(regData) {
+      return isVerifiedGoogleUser() && (
+        (('email' in regData) && regData.email is string && regData.email.lower() == request.auth.token.email.lower())
+        || (('google_uid' in regData) && regData.google_uid is string && regData.google_uid == request.auth.uid)
+      );
+    }
+
+    function shopDoc(shopId) {
+      return get(/databases/$(database)/documents/shops/$(shopId));
+    }
+
+    function shopExistsAndActive(shopId) {
+      return exists(/databases/$(database)/documents/shops/$(shopId))
+        && (
+          !('is_active' in shopDoc(shopId).data)
+          || shopDoc(shopId).data.is_active != false
+        );
+    }
+
+    // Signed-in Google callers are strictly locked to their own shop.
+    // Legacy Email+Password owners and NH-* staff operate with request.auth == null until server custom-token migration.
+    function canAccessShopByData(shopData) {
+      return isSuperAdmin()
+        || !isSignedIn()
+        || isShopGoogleOwner(shopData);
+    }
+
+    function canAccessShopById(shopId) {
+      return isSuperAdmin()
+        || !isSignedIn()
+        || (exists(/databases/$(database)/documents/shops/$(shopId)) && isShopGoogleOwner(shopDoc(shopId).data));
+    }
+
+    // =========================================================================
+    // SCHEMA VALIDATORS (Synchronized with firebase-blueprint.json)
+    // =========================================================================
+
+    function isValidShopBaseData(data) {
+      return isValidPayload(120)
+        && isOptionalBoundedString(data, 'shop_name', 160)
+        && isOptionalBoundedString(data, 'owner_email', 160)
+        && isOptionalBoundedString(data, 'owner_name', 160)
+        && isOptionalBoundedString(data, 'owner_uid', 128)
+        && isOptionalBoundedString(data, 'google_uid', 128)
+        && isOptionalBoundedString(data, 'phone', 48)
+        && isOptionalBoundedString(data, 'address', 300)
+        && isOptionalBoundedString(data, 'passwordHash', 256)
+        && isOptionalBoundedString(data, 'passwordSalt', 128)
+        && (!('is_active' in data) || data.is_active == null || data.is_active is bool)
+        && (!('package_type' in data) || data.package_type == null || data.package_type in ['free', 'basic', 'pro'])
+        && (!('max_staff_users' in data) || data.max_staff_users == null || (data.max_staff_users is number && data.max_staff_users >= 0 && data.max_staff_users <= 500))
+        && (!('auto_sync_interval_minutes' in data) || data.auto_sync_interval_minutes == null || (data.auto_sync_interval_minutes is number && data.auto_sync_interval_minutes >= 1 && data.auto_sync_interval_minutes <= 1440))
+        && (!('daily_manual_bypass_limit' in data) || data.daily_manual_bypass_limit == null || (data.daily_manual_bypass_limit is number && data.daily_manual_bypass_limit >= 0 && data.daily_manual_bypass_limit <= 1000));
+    }
+
+    function isValidShopCreate(shopId, data) {
+      return isValidShopBaseData(data)
+        && ('id' in data && data.id == shopId)
+        && ('shop_name' in data && data.shop_name is string && data.shop_name.size() >= 1 && data.shop_name.size() <= 160)
+        && ('owner_email' in data && isValidEmail(data.owner_email))
+        && (
+          isSuperAdmin()
+          || (
+            hasNoEscalatedRole(data)
+            && (!('is_active' in data) || data.is_active == true)
+            && (!('package_type' in data) || data.package_type == 'free')
+            && (!('max_staff_users' in data) || data.max_staff_users == null || (data.max_staff_users is number && data.max_staff_users >= 0 && data.max_staff_users <= 5))
+            && (!('daily_manual_bypass_limit' in data) || data.daily_manual_bypass_limit == null || (data.daily_manual_bypass_limit is number && data.daily_manual_bypass_limit >= 0 && data.daily_manual_bypass_limit <= 50))
+            && (!('auto_sync_interval_minutes' in data) || data.auto_sync_interval_minutes == null || (data.auto_sync_interval_minutes is number && data.auto_sync_interval_minutes >= 15 && data.auto_sync_interval_minutes <= 1440))
+            && (!isSignedIn() || (isVerifiedGoogleUser() && data.owner_email.lower() == request.auth.token.email.lower()))
+          )
+        );
+    }
+
+    // Prevents non-Super-Admin from resetting daily manual bypass usedCount backwards on the same date
+    function isValidBypassStateUpdate(prevData, nextData) {
+      return !('daily_bypass_state' in nextData.diff(prevData).affectedKeys())
+        || (
+          nextData.daily_bypass_state is map
+          && nextData.daily_bypass_state.keys().size() <= 12
+          && ('date' in nextData.daily_bypass_state && nextData.daily_bypass_state.date is string && nextData.daily_bypass_state.date.size() == 10)
+          && ('usedCount' in nextData.daily_bypass_state && nextData.daily_bypass_state.usedCount is number && nextData.daily_bypass_state.usedCount >= 0 && nextData.daily_bypass_state.usedCount <= 1000)
+          && (!('dailyLimit' in nextData.daily_bypass_state) || (
+            nextData.daily_bypass_state.dailyLimit is number
+            && nextData.daily_bypass_state.dailyLimit >= 0
+            && nextData.daily_bypass_state.dailyLimit <= (
+              ('daily_manual_bypass_limit' in prevData && prevData.daily_manual_bypass_limit is number)
+                ? prevData.daily_manual_bypass_limit
+                : 1000
+            )
+          ))
+          && (
+            !('daily_bypass_state' in prevData)
+            || !(prevData.daily_bypass_state is map)
+            || !('date' in prevData.daily_bypass_state)
+            || prevData.daily_bypass_state.date != nextData.daily_bypass_state.date
+            || !('usedCount' in prevData.daily_bypass_state)
+            || !(prevData.daily_bypass_state.usedCount is number)
+            || nextData.daily_bypass_state.usedCount >= prevData.daily_bypass_state.usedCount
+          )
+        );
+    }
+
+    function isShopUpdateProtected(prevData, nextData) {
       return isSuperAdmin() || (
-        (!('shop_id' in resource.data) || resource.data.shop_id == null || resource.data.shop_id == '' || !('shop_id' in request.resource.data) || request.resource.data.shop_id == resource.data.shop_id)
-        && (!('email' in resource.data) || resource.data.email == null || resource.data.email == '' || !('email' in request.resource.data) || request.resource.data.email == resource.data.email)
+        hasNoEscalatedRole(nextData)
+        && (!('is_active' in prevData) || prevData.is_active != false)
+        && !nextData.diff(prevData).affectedKeys().hasAny([
+          'id',
+          'owner_email',
+          'owner_uid',
+          'created_at',
+          'is_active',
+          'package_type',
+          'max_staff_users',
+          'auto_sync_interval_minutes',
+          'daily_manual_bypass_limit',
+          'role',
+          'isSuperAdmin',
+          'is_super_admin'
+        ])
+        && (
+          !('google_uid' in prevData)
+          || prevData.google_uid == null
+          || prevData.google_uid == ''
+          || !('google_uid' in nextData)
+          || nextData.google_uid == prevData.google_uid
+        )
+        && isValidBypassStateUpdate(prevData, nextData)
       );
     }
 
     function isValidStaffDirectoryData(data) {
-      return isValidPayload()
+      return isValidPayload(25)
         && ('shop_id' in data && data.shop_id is string && isValidId(data.shop_id))
-        && (!('username' in data) || (data.username is string && data.username.size() >= 2 && data.username.size() <= 64))
-        && (!('role' in data) || data.role in ['manager', 'cashier', 'salesman', 'staff', 'admin', 'super_admin']);
+        && ('username' in data && data.username is string && data.username.size() >= 2 && data.username.size() <= 64)
+        && ('role' in data && data.role in ['manager', 'cashier', 'salesman', 'staff'])
+        && !('password' in data)
+        && ('password_hash' in data && data.password_hash is string && data.password_hash.size() >= 32 && data.password_hash.size() <= 256)
+        && ('password_salt' in data && data.password_salt is string && data.password_salt.size() >= 16 && data.password_salt.size() <= 128)
+        && isOptionalBoundedString(data, 'name', 120)
+        && isOptionalBoundedString(data, 'phone', 48)
+        && isOptionalBoundedString(data, 'staff_id', 128)
+        && isOptionalBoundedString(data, 'created_by', 160)
+        && (!('is_active' in data) || data.is_active is bool)
+        && hasNoEscalatedRole(data);
+    }
+
+    function isValidAccountRegistryData(data) {
+      return isValidPayload(45)
+        && ('shop_id' in data && data.shop_id is string && isValidId(data.shop_id))
+        && ('email' in data && isValidEmail(data.email))
+        && isOptionalBoundedString(data, 'shop_name', 160)
+        && isOptionalBoundedString(data, 'owner_name', 160)
+        && isOptionalBoundedString(data, 'owner_id', 128)
+        && isOptionalBoundedString(data, 'phone', 48)
+        && isOptionalBoundedString(data, 'address', 300)
+        && isOptionalBoundedString(data, 'google_uid', 128)
+        && isOptionalBoundedString(data, 'verified_gmail', 160)
+        && isOptionalBoundedString(data, 'password_hash', 256)
+        && isOptionalBoundedString(data, 'password_salt', 128);
     }
 
     function isAllowedShopSubcollection(sub) {
@@ -75,97 +271,337 @@ service cloud.firestore {
       ];
     }
 
-    // 1. Platform & System Settings: Readable by shops; Writable by Super Admin & platform sync
+    function isValidSubcollectionDoc(sub, shopId, data) {
+      return isValidPayload(120)
+        && (isSuperAdmin() || hasNoEscalatedRole(data))
+        && (!('shop_id' in data) || data.shop_id == null || data.shop_id == shopId)
+        && isOptionalBoundedString(data, 'id', 128)
+        && isOptionalBoundedString(data, 'description', 1000)
+        && isOptionalBoundedString(data, 'note', 1000)
+        && isOptionalBoundedString(data, 'name', 200)
+        && (
+          sub != 'staff_accounts'
+          || (
+            !('password' in data)
+            && (!('role' in data) || data.role in ['manager', 'cashier', 'salesman', 'staff'])
+            && isOptionalBoundedString(data, 'username', 64)
+            && isOptionalBoundedString(data, 'phone', 48)
+            && isOptionalBoundedString(data, 'passwordHash', 256)
+            && isOptionalBoundedString(data, 'passwordSalt', 128)
+            && isOptionalBoundedString(data, 'password_hash', 256)
+            && isOptionalBoundedString(data, 'password_salt', 128)
+          )
+        );
+    }
+
+    function isValidDeviceTrustData(data) {
+      return isValidPayload(18)
+        && isOptionalBoundedString(data, 'email', 160)
+        && isOptionalBoundedString(data, 'deviceId', 128)
+        && isOptionalBoundedString(data, 'deviceName', 100)
+        && isOptionalBoundedString(data, 'revocationReason', 300)
+        && (!('status' in data) || data.status in ['trusted', 'revoked'])
+        && (!('authMethod' in data) || data.authMethod in ['google_oauth', 'google_1tap', 'device_paired', 'password_auth']);
+    }
+
+    function isValidDeviceRevocationData(data) {
+      return isValidPayload(12)
+        && ('email' in data && isValidEmail(data.email))
+        && ('deviceId' in data && data.deviceId is string && data.deviceId.size() >= 4 && data.deviceId.size() <= 128)
+        && isOptionalBoundedString(data, 'revokedAt', 64)
+        && isOptionalBoundedString(data, 'reason', 300);
+    }
+
+    function isValidAuditLogData(data) {
+      return isValidPayload(15)
+        && isOptionalBoundedString(data, 'id', 128)
+        && isOptionalBoundedString(data, 'email', 160)
+        && isOptionalBoundedString(data, 'deviceId', 128)
+        && isOptionalBoundedString(data, 'action', 80)
+        && (!('timestamp' in data) || data.timestamp is number)
+        && (!('success' in data) || data.success is bool);
+    }
+
+    // =========================================================================
+    // 1. PLATFORM & SYSTEM SETTINGS (Strictly Super-Admin-Writable Only!)
+    // =========================================================================
     match /platform_settings/{settingId} {
-      allow get: if isValidId(settingId);
+      // Only module_control and demo_template are readable by shops; shop_directory_index is Super Admin ONLY!
+      allow get: if isSuperAdmin() || settingId in ['module_control', 'demo_template'];
       allow list: if isSuperAdmin();
-      allow create, update: if isValidId(settingId) && isValidPayload();
+      allow create, update: if isSuperAdmin() && isValidId(settingId) && isValidPayload(100);
       allow delete: if isSuperAdmin() && isValidId(settingId);
     }
 
     match /system_settings/{settingId} {
-      allow get: if isValidId(settingId);
+      allow get: if isSuperAdmin() || settingId == 'maintenance';
       allow list: if isSuperAdmin();
-      allow create, update: if isValidId(settingId) && isValidPayload();
+      allow create, update: if isSuperAdmin() && isValidId(settingId) && isValidPayload(40);
       allow delete: if isSuperAdmin() && isValidId(settingId);
     }
 
-    // 2. Staff Directory: Single-doc lookup ONLY
+    // =========================================================================
+    // 2. STAFF DIRECTORY (Active Parent Shop Gate + Zero Admin Escalation)
+    // =========================================================================
     match /staff_directory/{username} {
       allow get: if isValidId(username);
       allow list: if isSuperAdmin();
-      allow create: if isValidId(username) && isValidStaffDirectoryData(request.resource.data);
+      allow create: if isValidId(username)
+        && isValidStaffDirectoryData(incoming())
+        && (isSuperAdmin() || (shopExistsAndActive(incoming().shop_id) && canAccessShopById(incoming().shop_id)));
       allow update: if isValidId(username)
-        && isValidStaffDirectoryData(request.resource.data)
-        && (isSuperAdmin() || request.resource.data.shop_id == resource.data.shop_id);
-      allow delete: if isValidId(username);
+        && isValidStaffDirectoryData(incoming())
+        && (
+          isSuperAdmin()
+          || (
+            incoming().shop_id == existing().shop_id
+            && shopExistsAndActive(existing().shop_id)
+            && canAccessShopById(existing().shop_id)
+          )
+        );
+      allow delete: if isValidId(username)
+        && (
+          isSuperAdmin()
+          || (
+            'shop_id' in existing()
+            && existing().shop_id is string
+            && shopExistsAndActive(existing().shop_id)
+            && canAccessShopById(existing().shop_id)
+          )
+        );
     }
 
-    // 3. Account Registry: Blocks unauthenticated bulk scraping, ownership hijacking & non-admin deletion
+    // =========================================================================
+    // 3. ACCOUNT REGISTRY (Query Enforcer + Immutable Identity & Tier Fields)
+    // =========================================================================
     match /account_registry/{emailKey} {
-      allow get: if isValidId(emailKey);
-      allow list: if isSuperAdmin() || (request.auth != null && request.query.limit <= 25);
-      allow create: if isValidId(emailKey) && isValidPayload();
-      allow update: if isValidId(emailKey) && isValidPayload() && isRegistryImmutable();
+      allow get: if isValidId(emailKey)
+        && (isSuperAdmin() || !isSignedIn() || resource == null || isRegistryGoogleOwner(existing()));
+      allow list: if isSuperAdmin()
+        || (
+          isVerifiedGoogleUser()
+          && (
+            existing().email == request.auth.token.email
+            || existing().google_uid == request.auth.uid
+          )
+        );
+      allow create: if isValidId(emailKey)
+        && isValidAccountRegistryData(incoming())
+        && (
+          isSuperAdmin()
+          || (
+            hasNoEscalatedRole(incoming())
+            && (!('role' in incoming()) || incoming().role == 'admin')
+            && (!('package_type' in incoming()) || incoming().package_type == 'free')
+            && (!('is_active' in incoming()) || incoming().is_active == true)
+            && (!isSignedIn() || (isVerifiedGoogleUser() && incoming().email.lower() == request.auth.token.email.lower()))
+          )
+        );
+      allow update: if isValidId(emailKey)
+        && isValidAccountRegistryData(incoming())
+        && (
+          isSuperAdmin()
+          || (
+            hasNoEscalatedRole(incoming())
+            && (!('is_active' in existing()) || existing().is_active != false)
+            && (!isSignedIn() || isRegistryGoogleOwner(existing()))
+            && !incoming().diff(existing()).affectedKeys().hasAny([
+              'shop_id',
+              'email',
+              'role',
+              'package_type',
+              'is_active',
+              'isSuperAdmin',
+              'is_super_admin',
+              'auto_sync_interval_minutes',
+              'daily_manual_bypass_limit',
+              'max_staff_users'
+            ])
+            && (
+              !('owner_id' in existing())
+              || existing().owner_id == null
+              || existing().owner_id == ''
+              || !('owner_id' in incoming())
+              || incoming().owner_id == existing().owner_id
+            )
+            && (
+              !('google_uid' in existing())
+              || existing().google_uid == null
+              || existing().google_uid == ''
+              || !('google_uid' in incoming())
+              || incoming().google_uid == existing().google_uid
+            )
+          )
+        );
       allow delete: if isSuperAdmin() && isValidId(emailKey);
     }
 
-    // 4. User Profiles: Single-doc lookup only
+    // =========================================================================
+    // 4. USER PROFILES (Strict PII Isolation — Zero Unauthenticated Reads!)
+    // =========================================================================
     match /users/{userId} {
-      allow get: if isValidId(userId);
+      allow get: if isValidId(userId)
+        && (
+          isSuperAdmin()
+          || (
+            isVerifiedGoogleUser()
+            && (
+              resource == null
+              || request.auth.uid == userId
+              || (('email' in existing()) && existing().email is string && existing().email.lower() == request.auth.token.email.lower())
+            )
+          )
+        );
       allow list: if isSuperAdmin();
-      allow create, update: if isValidId(userId) && isValidPayload();
+      allow create: if isValidId(userId)
+        && isValidPayload(20)
+        && isOptionalBoundedString(incoming(), 'email', 160)
+        && isOptionalBoundedString(incoming(), 'displayName', 160)
+        && isOptionalBoundedString(incoming(), 'shopId', 128)
+        && isOptionalBoundedString(incoming(), 'shopName', 160)
+        && (
+          isSuperAdmin()
+          || (
+            hasNoEscalatedRole(incoming())
+            && (!('role' in incoming()) || incoming().role in ['admin', 'manager', 'cashier', 'salesman', 'staff'])
+            && (!isSignedIn() || (isVerifiedGoogleUser() && 'email' in incoming() && incoming().email is string && incoming().email.lower() == request.auth.token.email.lower()))
+          )
+        );
+      allow update: if isValidId(userId)
+        && isValidPayload(20)
+        && isOptionalBoundedString(incoming(), 'email', 160)
+        && isOptionalBoundedString(incoming(), 'displayName', 160)
+        && isOptionalBoundedString(incoming(), 'shopId', 128)
+        && isOptionalBoundedString(incoming(), 'shopName', 160)
+        && (
+          isSuperAdmin()
+          || (
+            hasNoEscalatedRole(incoming())
+            && !incoming().diff(existing()).affectedKeys().hasAny([
+              'role',
+              'isSuperAdmin',
+              'is_super_admin',
+              'email',
+              'shopId',
+              'uid'
+            ])
+            && (!isSignedIn() || (isVerifiedGoogleUser() && (
+              request.auth.uid == userId
+              || (('email' in existing()) && existing().email is string && existing().email.lower() == request.auth.token.email.lower())
+            )))
+          )
+        );
       allow delete: if isSuperAdmin() && isValidId(userId);
     }
 
-    // 5. Device Trust & Revocations: Single-doc check & bind only (Zero bulk listing)
+    // =========================================================================
+    // 5. DEVICE TRUST, REVOCATIONS & GLOBAL AUDIT LOGS
+    // =========================================================================
     match /device_trust/{trustId} {
-      allow get: if isValidId(trustId);
+      allow get: if isValidId(trustId)
+        && (
+          isSuperAdmin()
+          || !isSignedIn()
+          || resource == null
+          || (isVerifiedGoogleUser() && 'email' in existing() && existing().email is string && existing().email.lower() == request.auth.token.email.lower())
+        );
       allow list: if isSuperAdmin();
-      allow create, update: if isValidId(trustId) && isValidPayload() && request.resource.data.keys().size() <= 30;
+      allow create: if isValidId(trustId)
+        && isValidDeviceTrustData(incoming())
+        && (
+          isSuperAdmin()
+          || !isSignedIn()
+          || (isVerifiedGoogleUser() && 'email' in incoming() && incoming().email is string && incoming().email.lower() == request.auth.token.email.lower())
+        );
+      allow update: if isValidId(trustId)
+        && isValidDeviceTrustData(incoming())
+        && (
+          isSuperAdmin()
+          || (
+            // Revoked devices can NEVER un-revoke themselves!
+            (!('status' in existing()) || existing().status != 'revoked' || incoming().status == 'revoked')
+            && (!('email' in existing()) || !('email' in incoming()) || incoming().email == existing().email)
+            && (!('deviceId' in existing()) || !('deviceId' in incoming()) || incoming().deviceId == existing().deviceId)
+            && (!isSignedIn() || (isVerifiedGoogleUser() && 'email' in existing() && existing().email is string && existing().email.lower() == request.auth.token.email.lower()))
+          )
+        );
       allow delete: if isSuperAdmin() && isValidId(trustId);
     }
 
     match /device_revocations/{revId} {
-      allow get: if isValidId(revId);
+      allow get: if isValidId(revId)
+        && (
+          isSuperAdmin()
+          || !isSignedIn()
+          || resource == null
+          || (isVerifiedGoogleUser() && 'email' in existing() && existing().email is string && existing().email.lower() == request.auth.token.email.lower())
+        );
       allow list: if isSuperAdmin();
-      allow create, update: if isValidId(revId) && isValidPayload() && request.resource.data.keys().size() <= 25;
+      allow create: if isValidId(revId)
+        && isValidDeviceRevocationData(incoming())
+        && (
+          isSuperAdmin()
+          || !isSignedIn()
+          || (isVerifiedGoogleUser() && incoming().email.lower() == request.auth.token.email.lower())
+        );
+      allow update: if isValidId(revId)
+        && isValidDeviceRevocationData(incoming())
+        && (
+          isSuperAdmin()
+          || (
+            incoming().email == existing().email
+            && incoming().deviceId == existing().deviceId
+            && (!isSignedIn() || (isVerifiedGoogleUser() && existing().email.lower() == request.auth.token.email.lower()))
+          )
+        );
       allow delete: if isSuperAdmin() && isValidId(revId);
     }
 
     match /auth_audit_logs/{logId} {
       allow get, list: if isSuperAdmin();
-      allow create: if isValidId(logId) && isValidPayload() && request.resource.data.keys().size() <= 25;
+      allow create: if isValidId(logId) && isValidAuditLogData(incoming());
       allow update, delete: if isSuperAdmin();
     }
 
-    // 6. Multi-Tenant Shops & Strictly Allowlisted Subcollections
+    // =========================================================================
+    // 6. MULTI-TENANT SHOPS & STRICTLY ALLOWLISTED SUBCOLLECTIONS
+    // =========================================================================
     match /shops/{shopId} {
-      allow get: if isValidId(shopId);
-      allow list: if isSuperAdmin() || (request.auth != null && request.query.limit <= 50);
-      allow create: if isValidId(shopId) && isValidShopData(request.resource.data);
-      allow update: if isValidId(shopId) && isValidShopData(request.resource.data) && isShopOwnerImmutable();
+      allow get: if isValidId(shopId)
+        && (isSuperAdmin() || !isSignedIn() || resource == null || isShopGoogleOwner(existing()));
+      allow list: if isSuperAdmin()
+        || (
+          isVerifiedGoogleUser()
+          && (
+            existing().owner_email == request.auth.token.email
+            || existing().google_uid == request.auth.uid
+          )
+        );
+      allow create: if isValidId(shopId) && isValidShopCreate(shopId, incoming());
+      allow update: if isValidId(shopId)
+        && isValidShopBaseData(incoming())
+        && canAccessShopByData(existing())
+        && isShopUpdateProtected(existing(), incoming());
       allow delete: if isSuperAdmin() && isValidId(shopId);
 
       match /{subcollection}/{docId} {
         allow get: if isValidId(shopId)
           && isValidId(docId)
-          && isAllowedShopSubcollection(subcollection);
+          && isAllowedShopSubcollection(subcollection)
+          && canAccessShopById(shopId);
         allow list: if isValidId(shopId)
-          && isAllowedShopSubcollection(subcollection);
+          && isAllowedShopSubcollection(subcollection)
+          && canAccessShopById(shopId);
         allow create, update: if isValidId(shopId)
           && isValidId(docId)
-          && isValidPayload()
-          && isAllowedShopSubcollection(subcollection);
+          && isAllowedShopSubcollection(subcollection)
+          && isValidSubcollectionDoc(subcollection, shopId, incoming())
+          && (isSuperAdmin() || (shopExistsAndActive(shopId) && canAccessShopById(shopId)));
         allow delete: if isValidId(shopId)
           && isValidId(docId)
-          && isAllowedShopSubcollection(subcollection);
+          && isAllowedShopSubcollection(subcollection)
+          && (isSuperAdmin() || (shopExistsAndActive(shopId) && canAccessShopById(shopId)));
       }
-    }
-
-    // 7. Default-Deny Catch-All: Completely block all unmatched paths & rogue collections
-    match /{document=**} {
-      allow read, write: if false;
     }
   }
 }

@@ -418,6 +418,7 @@ export async function uploadReceiptToGoogleDrive(params: {
   uploadedByName: string;
   uploadedByRole: string;
   uploaderDriveEmail: string;
+  storeOwnerEmail?: string | null;
   accessToken?: string | null;
 }): Promise<DriveReceiptRecord> {
   const token = params.accessToken || cachedAccessToken;
@@ -492,19 +493,32 @@ export async function uploadReceiptToGoogleDrive(params: {
   const driveFile = await uploadRes.json();
   const driveFileId = String(driveFile.id || '');
 
-  // 5. Make the uploaded receipt viewable via link so Store Admin can also open the original Drive link
-  if (driveFileId) {
-    fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}/permissions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        role: 'reader',
-        type: 'anyone'
-      })
-    }).catch(() => {});
+  // 5. SECURITY: Never expose receipt files to public 'anyone'. Keep files strictly private to the uploader's
+  // Google Drive, and optionally grant direct reader access ONLY to the Store Owner's verified Gmail if different.
+  const ownerEmail = (params.storeOwnerEmail || '').trim().toLowerCase();
+  const uploaderEmail = (params.uploaderDriveEmail || '').trim().toLowerCase();
+  if (
+    driveFileId &&
+    ownerEmail &&
+    ownerEmail.includes('@') &&
+    ownerEmail !== uploaderEmail &&
+    ownerEmail !== 'demo@tajpos.com'
+  ) {
+    fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}/permissions?sendNotificationEmail=false`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          role: 'reader',
+          type: 'user',
+          emailAddress: ownerEmail
+        })
+      }
+    ).catch(() => {});
   }
 
   const receiptId = `drv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;

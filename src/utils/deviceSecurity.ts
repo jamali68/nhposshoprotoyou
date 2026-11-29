@@ -20,11 +20,44 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 
 const DEVICE_ID_KEY = '_nh_pos_device_hid_sec';
+const DEVICE_KEY_STORAGE = '_nh_pos_device_kmat_v18';
 const TRUST_TOKEN_PREFIX = '_nh_sec_dt_';
-const SECRET_SALT = 'NH_POS_DEVICE_TRUST_SALT_v16_SEC_2026';
+const USER_SEAL_KEY = '_nh_sec_user_seal_v18';
 const OFFLINE_FAIL_PREFIX = '_nh_fail_cnt_';
 const OFFLINE_LOGS_KEY = '_nh_offline_auth_logs';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+// In-memory mirror of rate-limit state so deleting localStorage keys in DevTools during an active session cannot bypass lockouts
+const inMemoryRateLimitMirror = new Map<string, { attempts: number; firstAttempt: number; lockedUntil: number }>();
+
+function constantTimeHexEqual(a: string, b: string): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Retrieve or generate a per-installation 256-bit random cryptographic secret (never a static source-code literal).
+ */
+function getOrCreateDeviceSecretHex(): string {
+  try {
+    let secret = localStorage.getItem(DEVICE_KEY_STORAGE);
+    if (!secret || !/^[a-f0-9]{64}$/i.test(secret)) {
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      secret = Array.from(bytes)
+        .map(b => b.toString(16).padStart(2, '0'))
+        .join('');
+      localStorage.setItem(DEVICE_KEY_STORAGE, secret);
+    }
+    return secret;
+  } catch {
+    return '0'.repeat(64);
+  }
+}
 
 /**
  * Retrieve or generate persistent unique hardware / browser device ID
@@ -63,11 +96,11 @@ export function getDeviceName(): string {
 }
 
 /**
- * Obfuscate sensitive trust tokens with XOR encryption & Base64 scrambling
+ * Encode/Decode device trust payload using per-device dynamic key material
  */
 function scrambleSecret(text: string): string {
   try {
-    const key = SECRET_SALT;
+    const key = getOrCreateDeviceSecretHex();
     let result = '';
     for (let i = 0; i < text.length; i++) {
       result += String.fromCharCode(text.charCodeAt(i) ^ key.charCodeAt(i % key.length));
@@ -81,7 +114,7 @@ function scrambleSecret(text: string): string {
 function unscrambleSecret(cipher: string): string {
   try {
     const text = atob(cipher);
-    const key = SECRET_SALT;
+    const key = getOrCreateDeviceSecretHex();
     let result = '';
     for (let i = 0; i < text.length; i++) {
       result += String.fromCharCode(text.charCodeAt(i) ^ key.charCodeAt(i % key.length));
@@ -93,17 +126,105 @@ function unscrambleSecret(cipher: string): string {
 }
 
 /**
- * Generate SHA-256 cryptographic signature
+ * Generate Web Crypto HMAC-SHA256 cryptographic signature using per-installation 256-bit key
+ * Binds email, deviceId, authorizedAt, expiresAt, status, and authMethod so NO field can be tampered with.
  */
-async function computeDeviceSignature(email: string, deviceId: string, timestamp: number): Promise<string> {
+async function computeDeviceSignature(
+  email: string,
+  deviceId: string,
+  authorizedAt: number,
+  expiresAt: number,
+  status: 'trusted' | 'revoked',
+  authMethod: string
+): Promise<string> {
+  const secretHex = getOrCreateDeviceSecretHex();
+  const payload = `${email.toLowerCase()}|${deviceId}|${authorizedAt}|${expiresAt}|${status}|${authMethod}`;
   try {
-    const payload = `${email.toLowerCase()}:${deviceId}:${timestamp}:${SECRET_SALT}`;
     const enc = new TextEncoder();
-    const hashBuffer = await crypto.subtle.digest('SHA-256', enc.encode(payload));
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+    const keyBytes = new Uint8Array(
+      (secretHex.match(/.{1,2}/g) || []).map(byte => parseInt(byte, 16))
+    );
+    const cryptoKey = await crypto.subtle.importKey(
+      'raw',
+      keyBytes,
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const sigBuffer = await crypto.subtle.sign('HMAC', cryptoKey, enc.encode(payload));
+    return Array.from(new Uint8Array(sigBuffer))
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
   } catch {
-    return btoa(`${email}_${deviceId}_${timestamp}_${SECRET_SALT}`);
+    const enc = new TextEncoder();
+    const hashBuffer = await crypto.subtle.digest('SHA-256', enc.encode(`${payload}|${secretHex}`));
+    return Array.from(new Uint8Array(hashBuffer))
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+}
+
+/**
+ * Synchronously computes a deterministic integrity seal over the active user session
+ * bound to the per-device 256-bit secret and deviceId, preventing external script injection of taj_pos_user.
+ */
+export function computeUserSessionSeal(user: {
+  username?: string;
+  email?: string;
+  role?: string;
+  shopId?: string;
+} | null): string {
+  if (!user || typeof user !== 'object') return '';
+  const secret = getOrCreateDeviceSecretHex();
+  const devId = getOrCreateDeviceId();
+  const raw = `${(user.username || '').toLowerCase()}|${(user.email || '').toLowerCase()}|${user.role || ''}|${user.shopId || ''}|${devId}|${secret}`;
+  // FNV-1a 64-bit dual-lane digest mixed with per-device 256-bit random key
+  let h1 = 0x811c9dc5;
+  let h2 = 0xcbf29ce4;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c ^ secret.charCodeAt(i % secret.length);
+    h2 = Math.imul(h2, 0x01000193);
+  }
+  return `v18_${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export function persistSealedUserSession(user: any): void {
+  try {
+    if (!user) {
+      localStorage.removeItem('taj_pos_user');
+      localStorage.removeItem(USER_SEAL_KEY);
+      return;
+    }
+    const clean = { ...user };
+    delete clean.password;
+    localStorage.setItem('taj_pos_user', JSON.stringify(clean));
+    localStorage.setItem(USER_SEAL_KEY, computeUserSessionSeal(clean));
+  } catch {}
+}
+
+export function verifySealedUserSession<T extends { username?: string; email?: string; role?: string; shopId?: string }>(
+  user: T | null
+): T | null {
+  if (!user || typeof user !== 'object') return null;
+  try {
+    const existingSeal = localStorage.getItem(USER_SEAL_KEY);
+    const expectedSeal = computeUserSessionSeal(user);
+    if (!existingSeal) {
+      // First-run migration for already logged-in legitimate user: seal after role integrity check
+      localStorage.setItem(USER_SEAL_KEY, expectedSeal);
+      return user;
+    }
+    if (!constantTimeHexEqual(existingSeal, expectedSeal)) {
+      localStorage.removeItem('taj_pos_user');
+      localStorage.removeItem(USER_SEAL_KEY);
+      return null;
+    }
+    return user;
+  } catch {
+    return user;
   }
 }
 
@@ -144,7 +265,14 @@ export async function authorizeDeviceForEmail(
     const deviceId = getOrCreateDeviceId();
     const timestamp = Date.now();
     const expiresAt = timestamp + SESSION_TTL_MS;
-    const signature = await computeDeviceSignature(cleanEmail, deviceId, timestamp);
+    const signature = await computeDeviceSignature(
+      cleanEmail,
+      deviceId,
+      timestamp,
+      expiresAt,
+      'trusted',
+      authMethod
+    );
     const deviceName = getDeviceName();
 
     const record: DeviceTrustRecord = {
@@ -162,7 +290,7 @@ export async function authorizeDeviceForEmail(
     const cleanEmailKey = cleanEmail.replace(/[^a-zA-Z0-9]/g, '_');
     const localKey = `${TRUST_TOKEN_PREFIX}${cleanEmailKey}`;
 
-    // Store in offline obfuscated format
+    // Store in offline obfuscated format with HMAC-SHA256 integrity signature
     const scrambled = scrambleSecret(JSON.stringify(record));
     localStorage.setItem(localKey, scrambled);
 
@@ -219,43 +347,7 @@ export async function isDeviceAuthorizedForEmail(email: string): Promise<{
     const localKey = `${TRUST_TOKEN_PREFIX}${cleanEmailKey}`;
     const deviceId = getOrCreateDeviceId();
 
-    // 1. Check local secret trust token
-    const storedScrambled = localStorage.getItem(localKey);
-    if (storedScrambled) {
-      const jsonStr = unscrambleSecret(storedScrambled);
-      if (jsonStr) {
-        try {
-          const record = JSON.parse(jsonStr) as DeviceTrustRecord;
-
-          // Check revocation
-          if (record.status === 'revoked') {
-            return {
-              isAuthorized: false,
-              isRevoked: true,
-              reason: 'یہ ڈیوائس منسوخ (Revoked) کر دی گئی ہے۔ رسائی بند کر دی گئی ہے۔'
-            };
-          }
-
-          // Check expiration
-          if (record.expiresAt && Date.now() > record.expiresAt) {
-            return {
-              isAuthorized: false,
-              reason: 'ڈیوائس سیشن کی میعاد (30 دن) ختم ہو چکی ہے۔ براہِ کرم گوگل سے دوبارہ لاگ ان کریں۔'
-            };
-          }
-
-          if (record.email === cleanEmail && record.deviceId === deviceId) {
-            // Validate signature integrity
-            const expectedSig = await computeDeviceSignature(cleanEmail, deviceId, record.authorizedAt);
-            if (record.signature === expectedSig) {
-              return { isAuthorized: true };
-            }
-          }
-        } catch {}
-      }
-    }
-
-    // 2. Cloud Revocation Check (when online)
+    // 1. Cloud Revocation Check FIRST when online (cannot be bypassed by local token)
     if (navigator.onLine) {
       try {
         const revRef = doc(db, 'device_revocations', `${cleanEmailKey}_${deviceId}`);
@@ -265,7 +357,6 @@ export async function isDeviceAuthorizedForEmail(email: string): Promise<{
         ]);
 
         if (revSnap && revSnap.exists()) {
-          // Cloud says revoked! Immediately revoke local store
           await revokeDevice(cleanEmail, deviceId, 'Cloud sync confirmed revocation');
           return {
             isAuthorized: false,
@@ -276,26 +367,53 @@ export async function isDeviceAuthorizedForEmail(email: string): Promise<{
       } catch {}
     }
 
-    // 3. Backward Compatibility for Existing Primary Owner Device
-    const isSuperAdminEmail =
-      cleanEmail === 'aliimtiaz1126@gmail.com' ||
-      cleanEmail === 'helpgoodforyouofficial@gmail.com';
-
-    if (isSuperAdminEmail) {
-      const storedShop = localStorage.getItem('taj_pos_shop');
-      const superAdminSession = localStorage.getItem('taj_super_admin_session');
-      if (storedShop || superAdminSession) {
+    // 2. Check local HMAC-signed trust token
+    const storedScrambled = localStorage.getItem(localKey);
+    if (storedScrambled) {
+      const jsonStr = unscrambleSecret(storedScrambled);
+      if (jsonStr) {
         try {
-          const parsed = storedShop ? JSON.parse(storedShop) : null;
-          if (parsed?.owner_email?.toLowerCase() === cleanEmail || superAdminSession) {
-            await authorizeDeviceForEmail(cleanEmail, 'device_paired');
-            return { isAuthorized: true };
+          const record = JSON.parse(jsonStr) as DeviceTrustRecord;
+
+          if (record.status === 'revoked') {
+            return {
+              isAuthorized: false,
+              isRevoked: true,
+              reason: 'یہ ڈیوائس منسوخ (Revoked) کر دی گئی ہے۔ رسائی بند کر دی گئی ہے۔'
+            };
           }
-        } catch {}
+
+          if (!record.expiresAt || Date.now() > record.expiresAt) {
+            localStorage.removeItem(localKey);
+            return {
+              isAuthorized: false,
+              reason: 'ڈیوائس سیشن کی میعاد (30 دن) ختم ہو چکی ہے۔ براہِ کرم گوگل سے دوبارہ لاگ ان کریں۔'
+            };
+          }
+
+          if (record.email === cleanEmail && record.deviceId === deviceId) {
+            const expectedSig = await computeDeviceSignature(
+              cleanEmail,
+              deviceId,
+              record.authorizedAt,
+              record.expiresAt,
+              record.status,
+              record.authMethod
+            );
+            if (constantTimeHexEqual(record.signature, expectedSig)) {
+              return { isAuthorized: true };
+            } else {
+              // Tampered signature detected — purge forged token immediately
+              localStorage.removeItem(localKey);
+            }
+          }
+        } catch {
+          localStorage.removeItem(localKey);
+        }
       }
     }
 
-    // 4. Fallback check: If online, check remote Firestore device_trust
+    // 3. Fallback check: If online, check remote Firestore device_trust (must be unexpired & not revoked)
     if (navigator.onLine) {
       try {
         const trustDocRef = doc(db, 'device_trust', `${cleanEmailKey}_${deviceId}`);
@@ -306,7 +424,13 @@ export async function isDeviceAuthorizedForEmail(email: string): Promise<{
 
         if (snap && snap.exists()) {
           const data = snap.data();
-          if (data?.deviceId === deviceId && data?.status !== 'revoked') {
+          const remoteExp = data?.expiresAt ? new Date(data.expiresAt).getTime() : 0;
+          if (
+            data?.deviceId === deviceId &&
+            data?.email?.toLowerCase() === cleanEmail &&
+            data?.status === 'trusted' &&
+            (!remoteExp || Date.now() < remoteExp)
+          ) {
             await authorizeDeviceForEmail(cleanEmail, 'device_paired');
             return { isAuthorized: true };
           }
@@ -318,7 +442,7 @@ export async function isDeviceAuthorizedForEmail(email: string): Promise<{
 
     return {
       isAuthorized: false,
-      reason: 'This email is not configured with this device. Please sign in with Google first to authorize this device.'
+      reason: 'This email is not configured with this device. Please sign in with Google or enter your password to authorize this device.'
     };
   } catch (err) {
     console.warn('Error checking device authorization:', err);
@@ -343,7 +467,7 @@ export async function revokeDevice(
     const deviceId = targetDeviceId || getOrCreateDeviceId();
     const localKey = `${TRUST_TOKEN_PREFIX}${cleanEmailKey}`;
 
-    // Mark locally as revoked
+    // Mark locally as revoked with updated HMAC signature
     const stored = localStorage.getItem(localKey);
     if (stored) {
       const jsonStr = unscrambleSecret(stored);
@@ -352,6 +476,14 @@ export async function revokeDevice(
           const rec = JSON.parse(jsonStr) as DeviceTrustRecord;
           rec.status = 'revoked';
           rec.revocationReason = reason;
+          rec.signature = await computeDeviceSignature(
+            cleanEmail,
+            rec.deviceId || deviceId,
+            rec.authorizedAt,
+            rec.expiresAt,
+            'revoked',
+            rec.authMethod
+          );
           localStorage.setItem(localKey, scrambleSecret(JSON.stringify(rec)));
         } catch {}
       }
@@ -382,19 +514,34 @@ export async function revokeDevice(
 }
 
 /**
- * Offline rate limiting check
+ * Offline rate limiting check (enforces both in-memory mirror and localStorage so DevTools clearing cannot bypass lockouts)
  */
 export function checkOfflineRateLimit(email: string): { allowed: boolean; remainingLockoutSeconds?: number } {
   try {
     const key = `${OFFLINE_FAIL_PREFIX}${email.toLowerCase().replace(/[^a-zA-Z0-9]/g, '_')}`;
-    const stored = localStorage.getItem(key);
-    if (!stored) return { allowed: true };
-    const data = JSON.parse(stored);
     const now = Date.now();
+    const memData = inMemoryRateLimitMirror.get(key);
+    let data = memData || null;
+
+    const stored = localStorage.getItem(key);
+    if (stored) {
+      try {
+        const parsed = JSON.parse(stored);
+        if (!data || (parsed.lockedUntil || 0) > (data.lockedUntil || 0) || (parsed.attempts || 0) > (data.attempts || 0)) {
+          data = parsed;
+        }
+      } catch {}
+    }
+
+    if (!data) return { allowed: true };
+
     if (data.lockedUntil && now < data.lockedUntil) {
+      inMemoryRateLimitMirror.set(key, data);
+      localStorage.setItem(key, JSON.stringify(data));
       return { allowed: false, remainingLockoutSeconds: Math.ceil((data.lockedUntil - now) / 1000) };
     }
     if (now - data.firstAttempt > 15 * 60 * 1000) {
+      inMemoryRateLimitMirror.delete(key);
       localStorage.removeItem(key);
     }
   } catch {}
@@ -413,20 +560,27 @@ export function recordOfflineAuthAttempt(email: string, success: boolean): void 
     appendOfflineAuthLog(cleanEmail, success);
 
     if (success) {
+      inMemoryRateLimitMirror.delete(key);
       localStorage.removeItem(key);
       return;
     }
 
-    let data = { attempts: 0, firstAttempt: now, lockedUntil: 0 };
+    let data = inMemoryRateLimitMirror.get(key) || { attempts: 0, firstAttempt: now, lockedUntil: 0 };
     const stored = localStorage.getItem(key);
     if (stored) {
-      try { data = JSON.parse(stored); } catch {}
+      try {
+        const parsed = JSON.parse(stored);
+        if ((parsed.attempts || 0) > data.attempts || (parsed.lockedUntil || 0) > data.lockedUntil) {
+          data = parsed;
+        }
+      } catch {}
     }
 
     data.attempts += 1;
     if (data.attempts >= 5) {
       data.lockedUntil = now + (15 * 60 * 1000); // 15-minute lock
     }
+    inMemoryRateLimitMirror.set(key, data);
     localStorage.setItem(key, JSON.stringify(data));
   } catch {}
 }
