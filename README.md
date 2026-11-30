@@ -1,4 +1,4 @@
-# NH POS Shop — Cloud POS, Daily Cash Book, Easy Load & Khata System (`v18.3.0`)
+# NH POS Shop — Cloud POS, Daily Cash Book, Easy Load & Khata System (`v18.3.1`)
 
 ## 🛡️ Mandatory Version-Update & Security Gate Protocol
 > **IMPORTANT FOR ALL FUTURE UPDATES:**  
@@ -7,9 +7,9 @@
 
 ---
 
-## 🚀 Current Production Release: `v18.3.0` (Market Launch & 15-Layer Security Hardened)
+## 🚀 Current Production Release: `v18.3.1` (Market Launch & 15-Layer Security Hardened)
 
-### Summary of Hardened Security & Core Fixes Completed in `v18.3.0`
+### Summary of Hardened Security & Core Fixes Completed in `v18.3.0` → `v18.3.1`
 1. **Zero-Trust Firestore Security Rules (`firestore.rules`):**
    - Default-deny catch-all, Super-Admin-only global settings (`platform_settings`, `shop_directory_index`, `system_settings`), tenant query isolation (`limit <= 5`), suspended-shop write freeze, immutable package/quota/role fields, monotonic daily manual sync counters, PII protection on `/users`, and permanent device revocation enforcement on `/device_trust`.
 2. **Serverless Auth Token Forgery Prevention (`netlify/functions/auth.js`):**

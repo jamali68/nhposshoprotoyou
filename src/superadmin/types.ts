@@ -23,6 +23,7 @@ export type ControllableModuleId =
   | 'staff_management'
   | 'deleted_history'
   | 'google_drive_vault'
+  | 'reminders'
   | 'sql_import'
   | 'backup_restore';
 

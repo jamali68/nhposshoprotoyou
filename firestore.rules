@@ -267,7 +267,8 @@ service cloud.firestore {
         'staff_accounts',
         'edit_history',
         'deleted_history',
-        'auth_audit_logs'
+        'auth_audit_logs',
+        'reminders'
       ];
     }
 
@@ -292,6 +293,20 @@ service cloud.firestore {
             && isOptionalBoundedString(data, 'password_salt', 128)
             && isOptionalBoundedString(data, 'passwordCipher', 512)
             && isOptionalBoundedString(data, 'password_cipher', 512)
+          )
+        )
+        && (
+          sub != 'reminders'
+          || (
+            isOptionalBoundedString(data, 'message', 1000)
+            && isOptionalBoundedString(data, 'response_remarks', 1000)
+            && isOptionalBoundedString(data, 'linked_summary', 400)
+            && isOptionalBoundedString(data, 'created_by_name', 120)
+            && isOptionalBoundedString(data, 'target_user_name', 120)
+            && (!('status' in data) || data.status in ['pending', 'completed', 'incomplete'])
+            && (!('send_mode' in data) || data.send_mode in ['instant', 'scheduled'])
+            && (!('target_type' in data) || data.target_type in ['all', 'user'])
+            && (!('response_acked_by' in data) || (data.response_acked_by is list && data.response_acked_by.size() <= 50))
           )
         );
     }

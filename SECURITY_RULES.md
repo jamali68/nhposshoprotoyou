@@ -1,4 +1,4 @@
-# NH POS Shop — Security Constitution & Mandatory Version-Update Rules (`v18.3.0`)
+# NH POS Shop — Security Constitution & Mandatory Version-Update Rules (`v18.3.1`)
 
 > **MANDATORY PRE-RELEASE / VERSION-UPDATE GATE:**  
 > Whenever the owner requests a **Version Update** (or before launching/publishing any future code change), you **MUST** read this file first and verify that none of the 9 Hardened Security Rules or the Accounting Accuracy Rule below have been weakened, bypassed, or regressed.
@@ -18,9 +18,9 @@
 - **File:** `/netlify/functions/auth.js` (`case 'verify-password'`)
 - **Invariant:** Because `verify-password` evaluates a `storedHash` and `salt` passed in the request payload, it must remain a **pure boolean PBKDF2 verification utility** (`{ success: true, mustChangePassword, isLegacy }`). It must **NEVER** mint a `sessionToken` or grant `super_admin`/`admin` privileges. Session tokens are minted ONLY by `verify-google-token` (cryptographic RS256 Google/Firebase JWT) or `verify-super-admin` (server-side `SUPER_ADMIN_SECRET_KEY`).
 
-### Rule #3 — Staff Password Hashing (120,000-Iteration PBKDF2-SHA256 Everywhere)
-- **Files:** `/src/context/POSContext.tsx`, `/src/views/StaffManagementView.tsx`, `/firestore.rules`
-- **Invariant:** Staff accounts (`nh-*`) in `staff_directory/{username}`, `shops/{shopId}/staff_accounts/{staffId}`, and `localStorage` (`taj_pos_staff_*`) must store **only** `password_hash` (`v2$120000$<hex>`) and `password_salt`. Plaintext `password` fields are forbidden by `firestore.rules` (`!('password' in incoming())`) and stripped before persistence.
+### Rule #3 — Staff Password Hashing (120,000-Iteration PBKDF2-SHA256 & Shop-Admin-Only AES-256-GCM Vault)
+- **Files:** `/src/context/POSContext.tsx`, `/src/views/StaffManagementView.tsx`, `/src/utils/staffPasswordVault.ts`, `/firestore.rules`
+- **Invariant:** Staff accounts (`nh-*`) in `staff_directory/{username}` must store **only** `password_hash` (`v2$120000$<hex>`) and `password_salt` (zero plaintext or reversible fields). In owner-restricted `shops/{shopId}/staff_accounts/{staffId}` and local storage, plaintext `password` is strictly forbidden (`!('password' in incoming())`); only `passwordHash`, `passwordSalt`, and the Shop-Admin-only AES-256-GCM encrypted `passwordCipher` (`v1:<iv>:<cipher>`) are stored so the authenticated Store Admin can reveal staff passwords via the Eye toggle.
 
 ### Rule #4 — Permanent Ban on Legacy `'123456'` Default Password & Plaintext Fallback
 - **Files:** `/netlify/functions/core/authCore.js`, `/netlify/functions/auth.js`, `/src/services/authApi.ts`, `/src/components/AdminProfileModal.tsx`, `/src/context/POSContext.tsx`
@@ -51,9 +51,10 @@
 ### Rule #8 — Strict 2-Email Super Admin Allowlist & Zero UI Email Hints
 - **Files:** `/netlify/functions/core/authCore.js`, `/src/superadmin/superAdminService.ts`, `/src/utils/securityShield.ts`, `/src/superadmin/SuperAdminAuthModal.tsx`, `/src/components/AdminProfileModal.tsx`, `/src/context/POSContext.tsx`, `/firestore.rules`
 - **Invariant:**
-  - Strictly **ONLY 2** master emails are authorized as Super Admin: `helpgoodforyouofficial@gmail.com` and `aliimtiaz1126@gmail.com`. (`imtiazali11242026@gmail.com` or any other email must never be added to Super Admin lists).
+  - **ONLY 2** master emails are EVER authorized as Super Admin: **`aliimtiaz1126@gmail.com`** and **`helpgoodforyouofficial@gmail.com`** — **bas ye do hi hain, aur koi bhi email (including `imtiazali11242026@gmail.com`) Super Admin nahi ho sakti**.
   - `SuperAdminAuthModal.tsx` must initialize email state as empty (`''`), set `autoComplete="off"`, and never render clickable email hint chips or pre-filled master emails.
   - `loginAsOwnerDirect` in `POSContext.tsx` must remain permanently disabled.
+  - **README.md Policy:** Do NOT modify `README.md` on routine feature updates — update `README.md` ONLY when the owner explicitly requests it.
 
 ### Rule #9 — Hardened Content-Security-Policy (CSP), Reverse-Tabnabbing & Dependency Audit
 - **Files:** `/netlify.toml`, `/index.html`, `/public/pwa-bootstrap.js`, `/src/components/ReportModal.tsx`, `/package.json`

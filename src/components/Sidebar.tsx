@@ -241,6 +241,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     { id: 'pos', label: 'New Sale (POS Counter)', icon: ShoppingCart },
     { id: 'monthly_summary', label: 'Monthly Cash & Trends', icon: TrendingUp },
     { id: 'google_drive_vault', label: 'Google Drive Receipt Vault', icon: Cloud },
+    { id: 'reminders', label: 'Reminders (ریمائنڈر)', icon: Bell },
     { id: 'staff_management', label: 'Staff & Users', icon: UserCheck },
     { id: 'permissions', label: 'Permissions (Lock/Unlock)', icon: Lock },
     { id: 'deleted_history', label: 'Deleted Logs (Trash)', icon: Trash2 }

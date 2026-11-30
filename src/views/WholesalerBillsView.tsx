@@ -16,7 +16,8 @@ import {
   X,
   Printer,
   Image as ImageIcon,
-  MessageCircle
+  MessageCircle,
+  Bell
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { WholesalerBill } from '../types/pos';
@@ -44,7 +45,8 @@ export const WholesalerBillsView: React.FC = () => {
     deleteWholesaler,
     getTotalWholesalerPayable,
     dailyTransactions,
-    setActiveView
+    setActiveView,
+    openReminderModal
   } = usePOS();
 
   const userWithShop = { ...currentUser, shopId: currentShop?.id || currentUser?.shopId };
@@ -541,6 +543,22 @@ export const WholesalerBillsView: React.FC = () => {
                         className="text-purple-600 font-bold hover:underline flex items-center gap-0.5"
                       >
                         <History className="w-3 h-3" /> History
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openReminderModal({
+                            type: 'not_ordered',
+                            message: `Wholesaler: ${w.customer_name} (Baqi Rs. ${w.remaining_balance.toLocaleString()})`,
+                            linked_source: 'wholesaler',
+                            linked_tx_id: w.id,
+                            linked_summary: `Wholesaler: ${w.customer_name} — Balance Rs. ${w.remaining_balance.toLocaleString()}`,
+                            linked_amount: w.remaining_balance
+                          })
+                        }
+                        className="text-amber-700 font-bold hover:underline flex items-center gap-0.5"
+                      >
+                        <Bell className="w-3 h-3 text-amber-600" /> Reminder
                       </button>
                       <button
                         type="button"

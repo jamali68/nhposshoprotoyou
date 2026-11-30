@@ -54,7 +54,8 @@ export const BackCashView: React.FC = () => {
     getCommissionStats,
     setActiveView,
     goBack,
-    registerBackHandler
+    registerBackHandler,
+    openReminderModal
   } = usePOS();
 
   const commissionStats = getCommissionStats(filterDate);
@@ -1330,6 +1331,24 @@ export const BackCashView: React.FC = () => {
                       >
                         <History className="w-4 h-4 text-blue-500 shrink-0" />
                         <span className="text-[11px]">History</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openReminderModal({
+                            type: 'others',
+                            message: `${t.note || 'Back Cash Entry'} (Rs. ${t.amount.toLocaleString()})`,
+                            linked_source: 'back_cash',
+                            linked_tx_id: t.id,
+                            linked_summary: `Back Cash: ${t.note || 'Entry'} — Rs. ${t.amount.toLocaleString()} (${t.transaction_date})`,
+                            linked_amount: t.amount
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200/90 text-amber-800 font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <Bell className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span className="text-[11px]">Reminder</span>
                       </button>
                     </div>
                   </div>

@@ -79,8 +79,19 @@ import {
   SystemSettings,
   CartItem,
   BackCashClosingBreakdown,
-  BackCashClosingLedgerEntry
+  BackCashClosingLedgerEntry,
+  ShopReminder,
+  ReminderType,
+  ReminderDraftSeed
 } from '../types/pos';
+import {
+  getCurrentReminderUserKey,
+  loadLocalReminders,
+  saveLocalReminders,
+  saveReminderToCloud,
+  deleteReminderFromCloud,
+  subscribeToShopReminders
+} from '../services/reminderService';
 import {
   getTodayDateString,
   getYesterdayDateString,
@@ -133,6 +144,7 @@ export type ActiveView =
   | 'staff_management'
   | 'permissions'
   | 'google_drive_vault'
+  | 'reminders'
   | 'super_admin';
 
 export interface BachatSummary {
@@ -339,6 +351,35 @@ interface POSContextType {
   permanentDeleteEntry: (id: string) => void;
   markAllEditsAsRead: () => void;
 
+  // Reminders & Team Push Alert Actions
+  reminders: ShopReminder[];
+  reminderModalOpen: boolean;
+  reminderModalSeed: ReminderDraftSeed | null;
+  openReminderModal: (seed?: ReminderDraftSeed) => void;
+  closeReminderModal: () => void;
+  addReminder: (input: {
+    type: ReminderType;
+    message: string;
+    send_mode: 'instant' | 'scheduled';
+    scheduled_date: string;
+    scheduled_time_12h: string;
+    scheduled_at_ms: number;
+    target_type: 'all' | 'user';
+    target_user_key: string;
+    target_user_name: string;
+    linked_source?: 'daily_cash' | 'back_cash' | 'customer' | 'wholesaler' | 'manual';
+    linked_tx_id?: string;
+    linked_summary?: string;
+    linked_amount?: number;
+  }) => Promise<ShopReminder | null>;
+  respondToReminder: (
+    reminderId: string,
+    status: 'completed' | 'incomplete',
+    remarks?: string
+  ) => Promise<void>;
+  acknowledgeReminderResponse: (reminderId: string) => Promise<void>;
+  deleteReminder: (reminderId: string) => Promise<void>;
+
   // Calculators
   getShopCashStats: (date: string) => { opening: number; cashIn: number; cashOut: number; balance: number };
   getBackCashTotal: (date: string) => number;
@@ -518,6 +559,207 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return saved ? JSON.parse(saved) : [];
   });
 
+  // Interactive Demo Mode State (declared early so all cloud sync & reminder hooks can reference it safely)
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
+    return localStorage.getItem('taj_pos_is_demo') === 'true' || currentUser?.isDemo === true;
+  });
+
+  // Team & Transaction Reminders State (Real-Time Firestore + LocalStorage Offline Sync)
+  const [reminders, setReminders] = useState<ShopReminder[]>(() =>
+    currentShopId ? loadLocalReminders(currentShopId) : []
+  );
+  const remindersRef = useRef<ShopReminder[]>(reminders);
+  remindersRef.current = reminders;
+
+  const [reminderModalOpen, setReminderModalOpen] = useState<boolean>(false);
+  const [reminderModalSeed, setReminderModalSeed] = useState<ReminderDraftSeed | null>(null);
+
+  useEffect(() => {
+    if (!currentShopId) {
+      setReminders([]);
+      return;
+    }
+    const localList = loadLocalReminders(currentShopId);
+    setReminders(localList);
+
+    if (isDemoMode) return;
+
+    const unsub = subscribeToShopReminders(currentShopId, cloudList => {
+      setReminders(cloudList);
+      saveLocalReminders(currentShopId, cloudList);
+    });
+    return () => unsub();
+  }, [currentShopId, isDemoMode]);
+
+  const openReminderModal = useCallback(
+    (seed?: ReminderDraftSeed) => {
+      const isVerifiedSuper = Boolean(
+        currentUser?.role === 'super_admin' &&
+          superAdminService.isMasterAdminEmail(currentUser?.email)
+      );
+      if (!isVerifiedSuper && currentUser) {
+        const lockCheck = superAdminService.isModuleUnlockedForUser('reminders', {
+          ...currentUser,
+          shopId: currentShopId || currentUser.shopId
+        });
+        if (!lockCheck.unlocked) {
+          const msg =
+            lockCheck.lockedBy === 'super_admin'
+              ? '🔒 Reminders & Push Alerts آپشن سپر ایڈمن / پیکج پرمیشن کی طرف سے لاک (Locked) ہے۔'
+              : '🔒 Reminders & Push Alerts آپشن شاپ ایڈمن کی طرف سے آپ کے اکاؤنٹ کیلئے لاک (Locked) ہے۔';
+          showAppAlert(msg);
+          return;
+        }
+      }
+      setReminderModalSeed(seed || null);
+      setReminderModalOpen(true);
+    },
+    [currentUser, currentShopId]
+  );
+
+  const closeReminderModal = useCallback(() => {
+    setReminderModalOpen(false);
+    setReminderModalSeed(null);
+  }, []);
+
+  const addReminder = useCallback(
+    async (input: {
+      type: ReminderType;
+      message: string;
+      send_mode: 'instant' | 'scheduled';
+      scheduled_date: string;
+      scheduled_time_12h: string;
+      scheduled_at_ms: number;
+      target_type: 'all' | 'user';
+      target_user_key: string;
+      target_user_name: string;
+      linked_source?: 'daily_cash' | 'back_cash' | 'customer' | 'wholesaler' | 'manual';
+      linked_tx_id?: string;
+      linked_summary?: string;
+      linked_amount?: number;
+    }): Promise<ShopReminder | null> => {
+      if (!currentShopId || !currentUser) return null;
+      const myKey = getCurrentReminderUserKey(currentUser);
+      const myName = currentUser.name || currentUser.username || 'User';
+      const myRole = currentUser.role || (currentUser.isGoogleUser ? 'admin' : 'staff');
+      const nowIso = new Date().toISOString();
+      const newRem: ShopReminder = {
+        id: `rem-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        shop_id: currentShopId,
+        type: input.type,
+        message: input.message.trim(),
+        send_mode: input.send_mode,
+        scheduled_date: input.scheduled_date,
+        scheduled_time_12h: input.scheduled_time_12h,
+        scheduled_at_ms: input.send_mode === 'instant' ? Date.now() : input.scheduled_at_ms,
+        created_by_key: myKey,
+        created_by_name: myName,
+        created_by_role: myRole,
+        created_at: nowIso,
+        target_type: input.target_type,
+        target_user_key: input.target_type === 'all' ? 'all' : input.target_user_key.toLowerCase(),
+        target_user_name: input.target_user_name,
+        linked_source: input.linked_source || 'manual',
+        linked_tx_id: input.linked_tx_id,
+        linked_summary: input.linked_summary,
+        linked_amount: input.linked_amount,
+        status: 'pending',
+        response_acked_by: []
+      };
+
+      setReminders(prev => {
+        const next = [newRem, ...prev];
+        saveLocalReminders(currentShopId, next);
+        return next;
+      });
+
+      if (!isDemoMode) {
+        await saveReminderToCloud(currentShopId, newRem);
+      }
+      return newRem;
+    },
+    [currentShopId, currentUser, isDemoMode]
+  );
+
+  const respondToReminder = useCallback(
+    async (reminderId: string, status: 'completed' | 'incomplete', remarks?: string) => {
+      if (!currentShopId || !currentUser) return;
+      const existing = remindersRef.current.find(r => r.id === reminderId);
+      if (!existing) return;
+
+      const myKey = getCurrentReminderUserKey(currentUser);
+      const myName = currentUser.name || currentUser.username || 'User';
+      const myRole = currentUser.role || (currentUser.isGoogleUser ? 'admin' : 'staff');
+      const nowIso = new Date().toISOString();
+      const nowMs = Date.now();
+      const updatedDoc: ShopReminder = {
+        ...existing,
+        status,
+        responded_by_key: myKey,
+        responded_by_name: myName,
+        responded_by_role: myRole,
+        responded_at: nowIso,
+        responded_at_ms: nowMs,
+        response_remarks: (remarks || '').trim() || undefined,
+        response_acked_by: [myKey]
+      };
+
+      setReminders(prev => {
+        const next = prev.map(r => (r.id === reminderId ? updatedDoc : r));
+        saveLocalReminders(currentShopId, next);
+        return next;
+      });
+
+      if (!isDemoMode) {
+        await saveReminderToCloud(currentShopId, updatedDoc);
+      }
+    },
+    [currentShopId, currentUser, isDemoMode]
+  );
+
+  const acknowledgeReminderResponse = useCallback(
+    async (reminderId: string) => {
+      if (!currentShopId || !currentUser) return;
+      const existing = remindersRef.current.find(r => r.id === reminderId);
+      if (!existing) return;
+
+      const myKey = getCurrentReminderUserKey(currentUser);
+      const prevAcked = Array.isArray(existing.response_acked_by) ? existing.response_acked_by : [];
+      if (prevAcked.includes(myKey)) return;
+
+      const updatedDoc: ShopReminder = {
+        ...existing,
+        response_acked_by: [...prevAcked, myKey]
+      };
+
+      setReminders(prev => {
+        const next = prev.map(r => (r.id === reminderId ? updatedDoc : r));
+        saveLocalReminders(currentShopId, next);
+        return next;
+      });
+
+      if (!isDemoMode) {
+        await saveReminderToCloud(currentShopId, updatedDoc);
+      }
+    },
+    [currentShopId, currentUser, isDemoMode]
+  );
+
+  const deleteReminder = useCallback(
+    async (reminderId: string) => {
+      if (!currentShopId) return;
+      setReminders(prev => {
+        const next = prev.filter(r => r.id !== reminderId);
+        saveLocalReminders(currentShopId, next);
+        return next;
+      });
+      if (!isDemoMode) {
+        await deleteReminderFromCloud(currentShopId, reminderId);
+      }
+    },
+    [currentShopId, isDemoMode]
+  );
+
   const [activeView, setActiveViewState] = useState<ActiveView>(() => {
     const restored = consumePendingViewAfterPwaUpdate();
     return (restored as ActiveView) || 'dashboard';
@@ -606,9 +848,6 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [showWhatsNewModal, setShowWhatsNewModal] = useState<boolean>(false);
 
   // Interactive Demo Mode, Super Admin Demo Editor & 30-Minute Auto-Restore
-  const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
-    return localStorage.getItem('taj_pos_is_demo') === 'true' || currentUser?.isDemo === true;
-  });
   const [isSuperAdminDemoEditor, setIsSuperAdminDemoEditor] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem('taj_pos_demo_editor_mode') === 'true';
@@ -5336,6 +5575,16 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           };
           persistHashedStaffLocally(shopId, cachedStaffObj);
 
+          // Immediately backfill passwordCipher to Firestore shops/{shopId}/staff_accounts so Admin can view it on any device
+          if (loginAdminCipher && (typeof navigator === 'undefined' || navigator.onLine)) {
+            const cleanCloudStaff = sanitizeForFirestore({ ...cachedStaffObj });
+            delete cleanCloudStaff.password;
+            setDoc(
+              doc(db, 'shops', shopId, 'staff_accounts', cachedStaffObj.id),
+              cleanCloudStaff
+            ).catch(() => {});
+          }
+
           const userObj: User = {
             username: staffData.username,
             name: staffData.name,
@@ -5665,21 +5914,27 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     } catch {}
 
     // Save strictly hashed credentials in global staff_directory (ZERO plaintext password!)
+    // AND immediately sync staff_accounts (with AES-256-GCM passwordCipher) to Firestore so Admin can view on any device
     try {
-      const savePromise = setDoc(doc(db, 'staff_directory', cleanKey), sanitizeForFirestore({
-        username: finalUsername,
-        password_hash: hashRes.hash,
-        password_salt: hashRes.salt,
-        shop_id: currentShopId,
-        staff_id: newStaff.id,
-        role: accountData.role,
-        name: accountData.name.trim(),
-        phone: accountData.phone?.trim() || null,
-        is_active: true,
-        created_at: nowIso,
-        created_by: currentUser?.email || currentUser?.username || 'Admin'
-      }));
-      await Promise.race([savePromise, new Promise((resolve) => setTimeout(resolve, 2000))]);
+      const cleanShopStaffDoc = sanitizeForFirestore({ ...newStaff });
+      delete cleanShopStaffDoc.password;
+      const savePromise = Promise.allSettled([
+        setDoc(doc(db, 'staff_directory', cleanKey), sanitizeForFirestore({
+          username: finalUsername,
+          password_hash: hashRes.hash,
+          password_salt: hashRes.salt,
+          shop_id: currentShopId,
+          staff_id: newStaff.id,
+          role: accountData.role,
+          name: accountData.name.trim(),
+          phone: accountData.phone?.trim() || null,
+          is_active: true,
+          created_at: nowIso,
+          created_by: currentUser?.email || currentUser?.username || 'Admin'
+        })),
+        setDoc(doc(db, 'shops', currentShopId, 'staff_accounts', newStaff.id), cleanShopStaffDoc)
+      ]);
+      await Promise.race([savePromise, new Promise((resolve) => setTimeout(resolve, 2500))]);
     } catch (err) {
       console.warn('staff_directory sync note:', err);
     }
@@ -5846,22 +6101,35 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     } catch {}
 
-    // Full-doc setDoc (no merge) permanently removes any legacy plaintext `password` field in Firestore!
+    // Full-doc setDoc (no merge) permanently removes any legacy plaintext `password` field in Firestore
+    // AND immediately persists AES-256-GCM passwordCipher to shops/{shopId}/staff_accounts!
     try {
-      await setDoc(doc(db, 'staff_directory', cleanKey), sanitizeForFirestore({
-        username: finalUsername,
-        password_hash: nextPasswordHash,
-        password_salt: nextPasswordSalt,
-        shop_id: merged.shop_id || currentShopId,
-        staff_id: merged.id,
-        role: merged.role,
-        name: merged.name,
-        phone: merged.phone || null,
-        is_active: merged.is_active,
-        created_at: merged.created_at,
-        created_by: merged.created_by,
-        updated_at: new Date().toISOString()
-      }));
+      const cleanShopStaffDoc = sanitizeForFirestore({ ...merged });
+      delete cleanShopStaffDoc.password;
+      await Promise.allSettled([
+        setDoc(doc(db, 'staff_directory', cleanKey), sanitizeForFirestore({
+          username: finalUsername,
+          password_hash: nextPasswordHash,
+          password_salt: nextPasswordSalt,
+          shop_id: merged.shop_id || currentShopId,
+          staff_id: merged.id,
+          role: merged.role,
+          name: merged.name,
+          phone: merged.phone || null,
+          is_active: merged.is_active,
+          created_at: merged.created_at,
+          created_by: merged.created_by,
+          updated_at: new Date().toISOString()
+        })),
+        ...(merged.shop_id || currentShopId
+          ? [
+              setDoc(
+                doc(db, 'shops', String(merged.shop_id || currentShopId), 'staff_accounts', merged.id),
+                cleanShopStaffDoc
+              )
+            ]
+          : [])
+      ]);
     } catch (err) {
       console.warn('staff_directory update note:', err);
     }
@@ -8379,6 +8647,15 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         restoreDeletedEntry,
         permanentDeleteEntry,
         markAllEditsAsRead,
+        reminders,
+        reminderModalOpen,
+        reminderModalSeed,
+        openReminderModal,
+        closeReminderModal,
+        addReminder,
+        respondToReminder,
+        acknowledgeReminderResponse,
+        deleteReminder,
         getShopCashStats,
         getBackCashTotal,
         getBackCashClosingDetails,

@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Menu, Zap, Download, RefreshCw, CheckCircle2, AlertCircle, Cloud, Clock, Lock } from 'lucide-react';
+import { Menu, Zap, Download, RefreshCw, CheckCircle2, AlertCircle, Cloud, Clock, Lock, Bell } from 'lucide-react';
 import { POSProvider, usePOS } from './context/POSContext';
 import { formatTime12h, formatRelativeTime } from './utils/syncTime';
 import { Sidebar } from './components/Sidebar';
@@ -19,6 +19,12 @@ import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { PWAInstallGuideModal } from './components/PWAInstallGuideModal';
 import { AppDialogHost } from './components/AppDialogHost';
 import { PushNotificationHost } from './components/PushNotificationHost';
+import { ReminderHostModal } from './components/ReminderHostModal';
+import {
+  getCurrentReminderUserKey,
+  isReminderDueForUser,
+  isReminderFeedbackUnreadForUser
+} from './services/reminderService';
 
 import { LoginView } from './views/LoginView';
 import { DashboardView } from './views/DashboardView';
@@ -35,6 +41,7 @@ import { EditHistoryLogsView } from './views/EditHistoryLogsView';
 import { StaffManagementView } from './views/StaffManagementView';
 import { MonthlySummaryView } from './views/MonthlySummaryView';
 import { GoogleDriveVaultView } from './views/GoogleDriveVaultView';
+import { RemindersView } from './views/RemindersView';
 import { SuperAdminView } from './superadmin/SuperAdminView';
 import { SuperAdminAuthModal } from './superadmin/SuperAdminAuthModal';
 import { superAdminService, MASTER_EMAIL, ALL_CONTROLLABLE_MODULES } from './superadmin/superAdminService';
@@ -76,9 +83,12 @@ const MainAppContent: React.FC = () => {
     setShowAdminProfileModal,
     isAppInstalled,
     installApp,
-    mutationLoader
+    mutationLoader,
+    reminders
   } = usePOS();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [showReminderBellModal, setShowReminderBellModal] = useState(false);
+  const [bellNowMs, setBellNowMs] = useState<number>(() => Date.now());
   const [isPublishingDemo, setIsPublishingDemo] = useState(false);
   const [isVerifyingDemoAuth, setIsVerifyingDemoAuth] = useState(false);
   const [demoPublishFeedback, setDemoPublishFeedback] = useState<{
@@ -97,6 +107,20 @@ const MainAppContent: React.FC = () => {
   const exitToastTimerRef = useRef<any>(null);
   const statusPopupRef = useRef<HTMLDivElement | null>(null);
   const [, setTick] = useState<number>(0);
+
+  useEffect(() => {
+    const t = setInterval(() => setBellNowMs(Date.now()), 5000);
+    return () => clearInterval(t);
+  }, []);
+
+  const myReminderKey = getCurrentReminderUserKey(currentUser);
+  const activeBellCount = myReminderKey
+    ? reminders.filter(
+        r =>
+          isReminderDueForUser(r, myReminderKey, bellNowMs) ||
+          isReminderFeedbackUnreadForUser(r, myReminderKey)
+      ).length
+    : 0;
 
   // Module Control & Shop Status Listener (Super Admin entry is strictly restricted to the Sidebar when logged in as one of the 2 Master emails)
   useEffect(() => {
@@ -347,6 +371,8 @@ const MainAppContent: React.FC = () => {
         return <MonthlySummaryView />;
       case 'google_drive_vault':
         return <GoogleDriveVaultView />;
+      case 'reminders':
+        return <RemindersView />;
       case 'super_admin':
         return isAuthorizedSuperAdmin ? <SuperAdminView /> : <DashboardView />;
       default:
@@ -586,7 +612,28 @@ const MainAppContent: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Bell 🔔 Icon on the left side of the Online/Offline circle whenever Reminders is unlocked and there is an active reminder or reply for this user / All */}
+            {activeBellCount > 0 &&
+              (isAuthorizedSuperAdmin ||
+                superAdminService.isModuleUnlockedForUser('reminders', {
+                  ...currentUser,
+                  shopId: currentShop?.id || currentUser.shopId
+                }).unlocked) && (
+              <button
+                type="button"
+                onClick={() => setShowReminderBellModal(true)}
+                title={`Active Reminders (${activeBellCount}) — Click to view & respond`}
+                aria-label="Open Reminders Popup"
+                className="relative p-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-700 transition-all shadow-xs active:scale-95 cursor-pointer"
+              >
+                <Bell className="w-4 h-4 sm:w-4.5 sm:h-4.5 animate-bounce text-amber-600" />
+                <span className="absolute -top-1.5 -right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-black flex items-center justify-center shadow-xs font-mono">
+                  {activeBellCount}
+                </span>
+              </button>
+            )}
+
             <div ref={statusPopupRef} className="relative flex flex-col items-center">
             {/* Online / Offline Status Dot with Outer Ring & Red Line Below ONLY if Unsynced Pending Entries */}
             <button
@@ -825,6 +872,11 @@ const MainAppContent: React.FC = () => {
       />
       <WhatsNewModal />
       <PushNotificationHost />
+      <ReminderHostModal
+        isBellModalOpen={showReminderBellModal}
+        onCloseBellModal={() => setShowReminderBellModal(false)}
+        onOpenBellModal={() => setShowReminderBellModal(true)}
+      />
       <MaintenanceModal />
       <IndependenceOverlay />
       <PWAInstallBanner />

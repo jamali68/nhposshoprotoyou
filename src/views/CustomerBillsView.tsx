@@ -18,7 +18,8 @@ import {
   Printer,
   Image as ImageIcon,
   MessageCircle,
-  X
+  X,
+  Bell
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { CustomerBill } from '../types/pos';
@@ -46,7 +47,8 @@ export const CustomerBillsView: React.FC = () => {
     deleteCustomer,
     getTotalCustomerReceivable,
     dailyTransactions,
-    setActiveView
+    setActiveView,
+    openReminderModal
   } = usePOS();
 
   const userWithShop = { ...currentUser, shopId: currentShop?.id || currentUser?.shopId };
@@ -556,6 +558,22 @@ export const CustomerBillsView: React.FC = () => {
                         className="text-purple-600 font-bold hover:underline flex items-center gap-0.5"
                       >
                         <History className="w-3 h-3" /> History
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openReminderModal({
+                            type: 'recovery_amount',
+                            message: `Customer Recovery: ${c.customer_name} (Baqi Rs. ${c.remaining_balance.toLocaleString()})`,
+                            linked_source: 'customer',
+                            linked_tx_id: c.id,
+                            linked_summary: `Customer: ${c.customer_name} — Remaining Rs. ${c.remaining_balance.toLocaleString()}`,
+                            linked_amount: c.remaining_balance
+                          })
+                        }
+                        className="text-amber-700 font-bold hover:underline flex items-center gap-0.5"
+                      >
+                        <Bell className="w-3 h-3 text-amber-600" /> Reminder
                       </button>
                       <button
                         type="button"

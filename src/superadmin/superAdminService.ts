@@ -115,7 +115,8 @@ export const ALL_CONTROLLABLE_MODULES: Array<{
   { id: 'monthly_summary', label: 'Monthly Cash & Trends', urduLabel: 'ماہانہ خلاصہ اور منافع', description: 'Bachat calculator, monthly charts, and profit analytics' },
   { id: 'staff_management', label: 'Staff & User Accounts', urduLabel: 'عملہ اور یوزر اکاؤنٹس', description: 'Create and manage NH- staff logins and role permissions' },
   { id: 'deleted_history', label: 'Deleted Logs (Trash)', urduLabel: 'ڈیلیٹ شدہ ریکارڈز', description: 'Trash bin recovery and permanent deletion logs' },
-  { id: 'google_drive_vault', label: '15GB Google Drive Receipt Vault', urduLabel: 'گوگل ڈرائیو 15GB رسید والٹ', description: 'Save Sending, Receiving & Bill payment screenshots in user’s own 15GB Google Drive' }
+  { id: 'google_drive_vault', label: '15GB Google Drive Receipt Vault', urduLabel: 'گوگل ڈرائیو 15GB رسید والٹ', description: 'Save Sending, Receiving & Bill payment screenshots in user’s own 15GB Google Drive' },
+  { id: 'reminders', label: 'Reminders & Push Alerts', urduLabel: 'ریمائنڈر اور پش الرٹ', description: 'Transaction & team reminders with instant/scheduled push alerts and Complete/Incomplete remarks' }
 ];
 
 export const DEFAULT_PACKAGE_POLICIES: Record<ShopPackageType, ShopPackagePolicy> = {
@@ -141,7 +142,8 @@ export const DEFAULT_PACKAGE_POLICIES: Record<ShopPackageType, ShopPackagePolicy
       monthly_summary: false,
       staff_management: false,
       sql_import: false,
-      google_drive_vault: false
+      google_drive_vault: false,
+      reminders: true
     },
     originalPricePkr: 0,
     isSpecialOfferActive: false,
@@ -170,7 +172,8 @@ export const DEFAULT_PACKAGE_POLICIES: Record<ShopPackageType, ShopPackagePolicy
       monthly_summary: true,
       staff_management: true,
       sql_import: true,
-      google_drive_vault: false
+      google_drive_vault: false,
+      reminders: true
     },
     originalPricePkr: 500,
     isSpecialOfferActive: false,
@@ -199,7 +202,8 @@ export const DEFAULT_PACKAGE_POLICIES: Record<ShopPackageType, ShopPackagePolicy
       monthly_summary: true,
       staff_management: true,
       sql_import: true,
-      google_drive_vault: true
+      google_drive_vault: true,
+      reminders: true
     },
     originalPricePkr: 1000,
     isSpecialOfferActive: false,
@@ -281,7 +285,8 @@ export const DEFAULT_SHOP_STAFF_PERMISSIONS: ShopStaffPermissionsConfig = {
         pos: true,
         monthly_summary: true,
         deleted_history: false,
-        google_drive_vault: true
+        google_drive_vault: true,
+        reminders: true
       },
       actions: {
         allowAddEntry: true,
@@ -304,7 +309,8 @@ export const DEFAULT_SHOP_STAFF_PERMISSIONS: ShopStaffPermissionsConfig = {
         pos: true,
         monthly_summary: false,
         deleted_history: false,
-        google_drive_vault: true
+        google_drive_vault: true,
+        reminders: true
       },
       actions: {
         allowAddEntry: true,
@@ -327,7 +333,8 @@ export const DEFAULT_SHOP_STAFF_PERMISSIONS: ShopStaffPermissionsConfig = {
         pos: true,
         monthly_summary: false,
         deleted_history: false,
-        google_drive_vault: true
+        google_drive_vault: true,
+        reminders: true
       },
       actions: {
         allowAddEntry: true,
@@ -356,7 +363,8 @@ export const DEFAULT_MODULE_CONTROL_CONFIG: PlatformModuleControlConfig = {
     monthly_summary: true,
     staff_management: true,
     deleted_history: true,
-    google_drive_vault: true
+    google_drive_vault: true,
+    reminders: true
   },
   shopOverrides: {},
   packageDefaults: DEFAULT_PACKAGE_POLICIES,

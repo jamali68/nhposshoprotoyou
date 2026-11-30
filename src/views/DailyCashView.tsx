@@ -26,7 +26,8 @@ import {
   ChevronDown,
   PlusCircle,
   MinusCircle,
-  Sparkles
+  Sparkles,
+  Bell
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { DailyTransaction } from '../types/pos';
@@ -57,7 +58,8 @@ export const DailyCashView: React.FC = () => {
     getYesterdayClosingCash,
     setActiveView,
     goBack,
-    registerBackHandler
+    registerBackHandler,
+    openReminderModal
   } = usePOS();
 
   // Privacy state for Total Shop Cash box (Hidden by default)
@@ -1822,6 +1824,24 @@ export const DailyCashView: React.FC = () => {
                       >
                         <History className="w-4 h-4 text-blue-500 shrink-0" />
                         <span className="text-[11px]">History</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openReminderModal({
+                            type: 'others',
+                            message: `${displayDescription} (Rs. ${t.amount.toLocaleString()})`,
+                            linked_source: 'daily_cash',
+                            linked_tx_id: t.id,
+                            linked_summary: `Daily Cash: ${displayDescription} — Rs. ${t.amount.toLocaleString()} (${t.transaction_date})`,
+                            linked_amount: t.amount
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200/90 text-amber-800 font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <Bell className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span className="text-[11px]">Reminder</span>
                       </button>
                     </div>
                   </div>

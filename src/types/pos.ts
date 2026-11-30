@@ -259,3 +259,59 @@ export interface SystemSettings {
   maintenance_mode: boolean;
   maintenance_end_time?: string;
 }
+
+export type ReminderType =
+  | 'recovery_amount'
+  | 'expired_items'
+  | 'returned_items'
+  | 'damaged_item'
+  | 'broken_items'
+  | 'not_ordered'
+  | 'over_order'
+  | 'low_order'
+  | 'others';
+
+export interface ShopReminder {
+  id: string;
+  shop_id: string;
+  type: ReminderType;
+  message: string;
+  send_mode: 'instant' | 'scheduled';
+  scheduled_date: string; // YYYY-MM-DD
+  scheduled_time_12h: string; // e.g. "04:30 PM"
+  scheduled_at_ms: number; // Epoch ms when alert triggers
+
+  created_by_key: string; // 'admin' or lowercase staff username ('nh-...')
+  created_by_name: string;
+  created_by_role: string;
+  created_at: string;
+
+  target_type: 'all' | 'user';
+  target_user_key: string; // 'all', 'admin', or lowercase staff username
+  target_user_name: string;
+
+  linked_source?: 'daily_cash' | 'back_cash' | 'customer' | 'wholesaler' | 'manual';
+  linked_tx_id?: string;
+  linked_summary?: string;
+  linked_amount?: number;
+
+  status: 'pending' | 'completed' | 'incomplete';
+  responded_by_key?: string;
+  responded_by_name?: string;
+  responded_by_role?: string;
+  responded_at?: string;
+  responded_at_ms?: number;
+  response_remarks?: string;
+
+  response_acked_by?: string[];
+}
+
+export interface ReminderDraftSeed {
+  type?: ReminderType;
+  message?: string;
+  linked_source?: 'daily_cash' | 'back_cash' | 'customer' | 'wholesaler' | 'manual';
+  linked_tx_id?: string;
+  linked_summary?: string;
+  linked_amount?: number;
+}
+
