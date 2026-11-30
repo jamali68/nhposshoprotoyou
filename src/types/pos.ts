@@ -61,6 +61,7 @@ export interface StaffAccount {
   password?: string; // Transient input only during create/reset — never persisted to Firestore or localStorage
   passwordHash?: string; // 120k-iteration PBKDF2-SHA256 salted hash
   passwordSalt?: string; // 128-bit random hex salt
+  passwordCipher?: string; // Shop-Admin-only AES-256-GCM encrypted password for admin reveal (never in staff_directory)
   name: string;
   role: UserRole;
   phone?: string;

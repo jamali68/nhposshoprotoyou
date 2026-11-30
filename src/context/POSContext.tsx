@@ -52,6 +52,7 @@ import {
 } from '../utils/bgSyncStore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { handleFirestoreError, OperationType } from '../firestoreErrorHandler';
+import { encryptStaffPasswordForAdmin } from '../utils/staffPasswordVault';
 import {
   sanitizeTextInput,
   validateAuthenticEmail,
@@ -5050,6 +5051,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const finalUsername = formatNHUsername(record.username);
         const dirKey = finalUsername.toLowerCase();
         const nowIso = new Date().toISOString();
+        const adminCipher = await encryptStaffPasswordForAdmin(plainPassword, shopIdKey);
 
         const hashedStaffObj: StaffAccount = {
           id: record.id,
@@ -5057,6 +5059,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           username: finalUsername,
           passwordHash: hashRes.hash,
           passwordSalt: hashRes.salt,
+          passwordCipher: adminCipher || undefined,
           role: record.role || 'cashier',
           name: record.name || cleanSuffix,
           phone: record.phone || undefined,
@@ -5153,8 +5156,8 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (isPassValid) {
         recordOfflineAuthAttempt(canonicalKey, true);
 
-        // Silently upgrade any legacy unhashed local staff record to 120k PBKDF2-SHA256
-        if (!localMatched.passwordHash || !localMatched.passwordSalt || localMatched.password) {
+        // Silently upgrade any legacy unhashed local staff record or backfill missing Admin AES-256-GCM passwordCipher
+        if (!localMatched.passwordHash || !localMatched.passwordSalt || localMatched.password || !localMatched.passwordCipher) {
           void migrateLegacyStaffToHashed(targetShopId, localMatched, cleanPass);
         }
 
@@ -5316,11 +5319,13 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
 
           // Cache hashed staff credentials locally so offline logins work in 0ms without storing plaintext password!
+          const loginAdminCipher = await encryptStaffPasswordForAdmin(cleanPass, shopId);
           const cachedStaffObj: StaffAccount = {
             id: staffData.staff_id || `staff-${cleanSuffix}`,
             username: staffData.username || canonicalKey.toUpperCase(),
             passwordHash: effectiveHash,
             passwordSalt: effectiveSalt,
+            passwordCipher: loginAdminCipher || undefined,
             role: staffData.role || 'cashier',
             name: staffData.name || cleanSuffix,
             phone: staffData.phone || '',
@@ -5615,12 +5620,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     const nowIso = new Date().toISOString();
+    const adminPasswordCipher = await encryptStaffPasswordForAdmin(rawStaffPass, currentShopId);
     const newStaff: StaffAccount = {
       id: `staff-${Date.now()}`,
       shop_id: currentShopId,
       username: finalUsername,
       passwordHash: hashRes.hash,
       passwordSalt: hashRes.salt,
+      passwordCipher: adminPasswordCipher || undefined,
       name: accountData.name.trim(),
       role: accountData.role,
       phone: accountData.phone?.trim() || undefined,
@@ -5715,9 +5722,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const cleanKey = finalUsername.toLowerCase();
     const oldKey = oldAccount ? oldAccount.username.toLowerCase() : '';
 
-    // Resolve salted PBKDF2 hash/salt: hash new password if provided, else keep existing hash or auto-upgrade legacy plaintext
+    // Resolve salted PBKDF2 hash/salt & Shop-Admin-only AES-256-GCM cipher
+    const effectiveShopId = updated.shop_id || oldAccount?.shop_id || currentShopId;
     let nextPasswordHash = updated.passwordHash || oldAccount?.passwordHash;
     let nextPasswordSalt = updated.passwordSalt || oldAccount?.passwordSalt;
+    let nextPasswordCipher =
+      updated.passwordCipher ||
+      oldAccount?.passwordCipher ||
+      (oldAccount as any)?.password_cipher;
 
     if (incomingNewPass.length > 0) {
       const hashRes = await authApi.hashPassword(incomingNewPass, { minLength: minPassLen });
@@ -5729,11 +5741,15 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
       nextPasswordHash = hashRes.hash;
       nextPasswordSalt = hashRes.salt;
+      nextPasswordCipher = await encryptStaffPasswordForAdmin(incomingNewPass, effectiveShopId);
     } else if ((!nextPasswordHash || !nextPasswordSalt) && oldAccount?.password) {
       const migratedRes = await authApi.hashPassword(oldAccount.password.trim(), { minLength: 4 });
       if (migratedRes.success && migratedRes.hash && migratedRes.salt) {
         nextPasswordHash = migratedRes.hash;
         nextPasswordSalt = migratedRes.salt;
+      }
+      if (!nextPasswordCipher) {
+        nextPasswordCipher = await encryptStaffPasswordForAdmin(oldAccount.password.trim(), effectiveShopId);
       }
     }
 
@@ -5791,10 +5807,11 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const merged: StaffAccount = {
       id: updated.id,
-      shop_id: updated.shop_id || oldAccount?.shop_id || currentShopId,
+      shop_id: effectiveShopId,
       username: finalUsername,
       passwordHash: nextPasswordHash,
       passwordSalt: nextPasswordSalt,
+      passwordCipher: nextPasswordCipher || undefined,
       name: updated.name.trim(),
       role: updated.role,
       phone: updated.phone?.trim() || undefined,
@@ -5880,12 +5897,16 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         try {
           let hash = acc.passwordHash;
           let salt = acc.passwordSalt;
+          let cipher = acc.passwordCipher || (acc as any).password_cipher;
           if ((!hash || !salt) && acc.password) {
             const hashRes = await authApi.hashPassword(acc.password.trim(), { minLength: 4 });
             if (hashRes.success && hashRes.hash && hashRes.salt) {
               hash = hashRes.hash;
               salt = hashRes.salt;
             }
+          }
+          if (!cipher && acc.password) {
+            cipher = await encryptStaffPasswordForAdmin(acc.password.trim(), acc.shop_id || currentShopId);
           }
           if (!hash || !salt) continue;
 
@@ -5897,6 +5918,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             username: finalUsername,
             passwordHash: hash,
             passwordSalt: salt,
+            passwordCipher: cipher || undefined,
             name: acc.name,
             role: acc.role,
             phone: acc.phone,

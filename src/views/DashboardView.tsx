@@ -159,15 +159,12 @@ export const DashboardView: React.FC = () => {
       {/* Welcome Card with Date Picker */}
       <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-xs border border-slate-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
         <div className="w-full sm:w-auto">
-          <h2 className="text-[16px] sm:text-2xl font-black text-slate-800 tracking-tight whitespace-nowrap">
-            Assalam-o-Alaikum, {currentUser?.name || 'Owner'}! 👋
+          <p className="text-xs sm:text-sm font-bold text-emerald-700 tracking-wide">
+            Assalam-o-Alaikum 👋
+          </p>
+          <h2 className="text-[17px] sm:text-2xl font-black text-slate-800 tracking-tight mt-0.5 truncate">
+            {currentUser?.name || 'Owner'}
           </h2>
-          <div className="flex items-center gap-2 mt-1.5 text-xs font-semibold text-slate-500 whitespace-nowrap">
-            <span>Date:</span>
-            <span className="text-emerald-700 font-bold bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200 whitespace-nowrap">
-              {formattedDate}
-            </span>
-          </div>
         </div>
 
         {/* Dynamic Date Navigator (< Date > + Today + Eye on Right) */}

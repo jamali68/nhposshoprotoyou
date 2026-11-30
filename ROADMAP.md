@@ -1,6 +1,19 @@
 # NH POS Shop — Development Roadmap
 
-> **Status:** Development items completed (`v18.2.4`) — **Pending Test Modules** section added below for 1-by-1 manual review & verification.
+> **Status:** Security Hardening (`v18.3.0`) completed — **Planned Features (Pending)** below queued for 1-by-1 implementation while preserving all 10 rules in [`/SECURITY_RULES.md`](./SECURITY_RULES.md).
+
+---
+
+## Planned Features & Fixes (Completed & Verified)
+
+- [x] **1. Dashboard Top Greeting & Date Header Cleanup (`src/views/DashboardView.tsx`)**
+  - Top line par sirf `Assalam-o-Alaikum 👋` show ho, aur us ke neechay alag line par logged-in **User Name** (e.g. `Jam Imtiaz Ali`) show ho.
+  - Beech wali redundant `Date: 30 Nov 2026` line khatam ki jaye, kyunki neechay Date Picker (`< 30/11/2026 >`) aur `Today` button pehle se maujood hain.
+- [x] **2. Fix `Firebase: Error (auth/internal-error)` on Google Drive Vault Sign-In (`netlify.toml`, `src/services/googleDriveVaultService.ts`, `src/views/GoogleDriveVaultView.tsx`)**
+  - Google Drive Vault mein **Sign in with Google** par aanay walay `Firebase: Error (auth/internal-error)` ko fix karna (CSP `script-src`/`connect-src`/`frame-src` mein `https://*.gstatic.com` / `ssl.gstatic.com` aur `https://*.google.com` allow کر کے اور Firebase Auth `browserPopupRedirectResolver` + primary/in-memory fallback flow کے ذریعے) taake Google Sign-In 100% kaam karay aur security bhi tight rahay.
+- [x] **3. Shop Admin-Only Staff Password Reveal (`src/views/StaffManagementView.tsx`, `src/context/POSContext.tsx`, `src/utils/staffPasswordVault.ts`, `firestore.rules`)**
+  - **Edit Staff Account** modal aur Staff card list mein Shop Admin ko Eye button se staff ka maujooda password dekhne ki sahoolat dena taake staff ke bhoolne par Admin foran dekh kar bata sakay ya account open kar sakay (har baar naya password reset na karna paray).
+  - **Security-First Design:** `staff_directory` mein kabhi plaintext password nahi jaye ga (sirf 120k PBKDF2 hash + salt rahay ga); Admin-only view ke liye password ko **AES-256-GCM encrypted** (`passwordCipher`) form mein sirf owner-restricted `shops/{shopId}/staff_accounts` mein rakha gaya hai jo sirf authenticated Shop Admin / Super Admin hi decrypt kar sakta hai.
 
 ---
 
@@ -38,12 +51,6 @@
 - [ ] **23. JSON Backup & Smart `.SQL` Import (`src/components/SqlImportModal.tsx`)** — JSON export/restore aur `.sql` dump import testing.
 - [ ] **24. Splash & Brand Logo (`index.html`, `src/assets/nhPosLogoData.ts`, `src/components/TajLogo.tsx`)** — Slow net / offline par Base64 code-embedded logo bina text/broken icon ke load hona.
 - [ ] **25. Cloud Sync, Package Timer & Bypass Counter (`v18.2.2` → `v18.2.4`)** — `Sync Now` button par pending entries ka cloud par sync hona, bypass count (`10/10` → `9/10`) kam hona, `Pro` (15m) / `Basic` (20m) / `Free` (30m) timer ka 30s loop mein na phansna, aur offline entries ka internet milte hi background (`public/sw.js`) mein sync hona.
-
----
-
-## Planned Features (Pending)
-
-- _None — all development roadmap items are built; pending items are listed in **Pending Test Modules** above for 1-by-1 review._
 
 ---
 

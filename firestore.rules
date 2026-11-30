@@ -290,6 +290,8 @@ service cloud.firestore {
             && isOptionalBoundedString(data, 'passwordSalt', 128)
             && isOptionalBoundedString(data, 'password_hash', 256)
             && isOptionalBoundedString(data, 'password_salt', 128)
+            && isOptionalBoundedString(data, 'passwordCipher', 512)
+            && isOptionalBoundedString(data, 'password_cipher', 512)
           )
         );
     }

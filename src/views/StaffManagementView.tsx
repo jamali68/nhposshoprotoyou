@@ -45,6 +45,7 @@ import {
   StaffPermissionActionId,
   StaffTargetPermissions
 } from '../superadmin/types';
+import { decryptStaffPasswordForAdmin } from '../utils/staffPasswordVault';
 
 export const StaffManagementView: React.FC = () => {
   const {
@@ -426,6 +427,38 @@ export const StaffManagementView: React.FC = () => {
     role: UserRole;
   } | null>(null);
   const [copiedOneTime, setCopiedOneTime] = useState<boolean>(false);
+  const [decryptedPasswords, setDecryptedPasswords] = useState<Record<string, string>>({});
+  const [revealedCardPasswords, setRevealedCardPasswords] = useState<Record<string, boolean>>({});
+  const [initialEditPassword, setInitialEditPassword] = useState<string>('');
+
+  // Decrypt Shop-Admin-only AES-256-GCM passwordCipher in memory for authenticated Store Admin
+  useEffect(() => {
+    if (!isStoreAdmin) {
+      setDecryptedPasswords({});
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const nextMap: Record<string, string> = {};
+      for (const acc of staffAccounts) {
+        const cipher = acc.passwordCipher || (acc as any).password_cipher;
+        if (cipher) {
+          const plain = await decryptStaffPasswordForAdmin(cipher, acc.shop_id || shopId);
+          if (plain) {
+            nextMap[acc.id] = plain;
+          }
+        } else if (acc.password) {
+          nextMap[acc.id] = acc.password;
+        }
+      }
+      if (!cancelled) {
+        setDecryptedPasswords(nextMap);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isStoreAdmin, staffAccounts, shopId]);
 
   // Live Real-Time Availability Check State (Single-Check Locked — Never Loops)
   const [isCheckingAvailability, setIsCheckingAvailability] = useState<boolean>(false);
@@ -491,7 +524,7 @@ export const StaffManagementView: React.FC = () => {
     setShowAddModal(true);
   };
 
-  const handleOpenEdit = (acc: StaffAccount) => {
+  const handleOpenEdit = async (acc: StaffAccount) => {
     if (!isOnline) {
       handleCheckConnection();
       return;
@@ -500,8 +533,19 @@ export const StaffManagementView: React.FC = () => {
     setName(acc.name);
     const cleanSuffix = acc.username.replace(/^nh[-_]?/i, '');
     setUsernameSuffix(cleanSuffix);
-    // Stored staff passwords are one-way PBKDF2-SHA256 hashed; leave blank to keep existing password
-    setPassword('');
+
+    // Pre-populate current staff password from Shop-Admin-only AES-256-GCM vault so Admin can view it via Eye button
+    let existingPlain = decryptedPasswords[acc.id] || '';
+    if (!existingPlain) {
+      const cipher = acc.passwordCipher || (acc as any).password_cipher;
+      if (cipher) {
+        existingPlain = await decryptStaffPasswordForAdmin(cipher, acc.shop_id || shopId);
+      } else if (acc.password) {
+        existingPlain = acc.password;
+      }
+    }
+    setInitialEditPassword(existingPlain);
+    setPassword(existingPlain);
     setShowPassword(false);
     setRole(acc.role);
     setPhone(acc.phone || '');
@@ -695,7 +739,7 @@ export const StaffManagementView: React.FC = () => {
         const fallback = `${cleanSuffix}${Math.floor(10 + Math.random() * 90)}`;
         setSuggestedSuffix(fallback);
       } else {
-        if (cleanPass) {
+        if (cleanPass && cleanPass !== initialEditPassword) {
           setOneTimeCredentials({ name: cleanName, username: fullUsername, password: cleanPass, role });
           setCopiedOneTime(false);
         }
@@ -726,8 +770,18 @@ export const StaffManagementView: React.FC = () => {
     }
   };
 
-  const handleCopyDetails = (acc: StaffAccount) => {
-    const text = `NH POS Shop Staff Login Details:\n• Name: ${acc.name}\n• Username: ${acc.username}\n• Role: ${acc.role.toUpperCase()}\n• Password: (Encrypted & Protected — ask Store Admin to reset if forgotten)`;
+  const handleCopyDetails = async (acc: StaffAccount) => {
+    let staffPass = decryptedPasswords[acc.id] || '';
+    if (!staffPass) {
+      const cipher = acc.passwordCipher || (acc as any).password_cipher;
+      if (cipher) {
+        staffPass = await decryptStaffPasswordForAdmin(cipher, acc.shop_id || shopId);
+      }
+    }
+    const passLine = staffPass
+      ? `• Password: ${staffPass}`
+      : '• Password: (Encrypted — open Edit Staff Account to view or update)';
+    const text = `NH POS Shop Staff Login Details:\n• Name: ${acc.name}\n• Username: ${acc.username}\n• Role: ${acc.role.toUpperCase()}\n${passLine}`;
     navigator.clipboard.writeText(text);
     setCopiedId(acc.id);
     setTimeout(() => setCopiedId(null), 2500);
@@ -1344,7 +1398,30 @@ export const StaffManagementView: React.FC = () => {
                         </div>
                         <div className="flex items-center gap-1.5">
                           <span className="text-slate-400">Password: </span>
-                          <span className="font-bold text-slate-700">•••••••</span>
+                          <span className="font-bold text-slate-800">
+                            {revealedCardPasswords[acc.id] && decryptedPasswords[acc.id]
+                              ? decryptedPasswords[acc.id]
+                              : '•••••••'}
+                          </span>
+                          {decryptedPasswords[acc.id] && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRevealedCardPasswords(prev => ({
+                                  ...prev,
+                                  [acc.id]: !prev[acc.id]
+                                }))
+                              }
+                              title={revealedCardPasswords[acc.id] ? 'Hide Password' : 'Show Password (Admin Only)'}
+                              className="p-0.5 text-slate-400 hover:text-blue-600 rounded transition-colors cursor-pointer"
+                            >
+                              {revealedCardPasswords[acc.id] ? (
+                                <EyeOff className="w-3.5 h-3.5 text-amber-600" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          )}
                           <span className="text-[9px] font-sans font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
                             Encrypted
                           </span>
@@ -1628,11 +1705,13 @@ export const StaffManagementView: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-[11px] font-bold text-slate-700 uppercase flex items-center gap-1">
-                      <span>{editingAccount ? 'New Password (Optional)' : 'Password'}</span>
+                      <span>{editingAccount ? 'Staff Password (View / Change)' : 'Password'}</span>
                       {!editingAccount && <span className="text-rose-500">*</span>}
                     </label>
                     <span className={`text-[10px] font-bold ${password.length >= 6 || (editingAccount && password.length === 0) ? 'text-emerald-600' : 'text-slate-400'}`}>
-                      {editingAccount && password.length === 0
+                      {editingAccount && password.length > 0 && password === initialEditPassword
+                        ? 'Current Password (Click Eye 👁)'
+                        : editingAccount && password.length === 0
                         ? 'Kept Encrypted'
                         : password.length >= 6
                         ? '✓ 6+ chars'
@@ -1647,7 +1726,13 @@ export const StaffManagementView: React.FC = () => {
                         setPassword(e.target.value);
                         setFormError('');
                       }}
-                      placeholder={editingAccount ? 'Leave blank to keep current' : 'Min 6 characters'}
+                      placeholder={
+                        editingAccount
+                          ? initialEditPassword
+                            ? 'Current password loaded'
+                            : 'Enter password once to enable Admin reveal'
+                          : 'Min 6 characters'
+                      }
                       required={!editingAccount}
                       minLength={!editingAccount || password.length > 0 ? 6 : undefined}
                       className={`w-full pl-3 pr-10 py-2.5 bg-slate-50 border rounded-xl font-bold focus:outline-none focus:bg-white text-xs font-mono transition-all ${
@@ -1659,16 +1744,18 @@ export const StaffManagementView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                      className="absolute right-2.5 top-2.5 text-slate-500 hover:text-blue-600 p-0.5 cursor-pointer"
                       title={showPassword ? 'Hide password' : 'Show password'}
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {showPassword ? <EyeOff className="w-4 h-4 text-amber-600" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
                   <p className="text-[10px] text-slate-500 mt-1">
                     {editingAccount
-                      ? '• Leave blank to keep existing encrypted password, or enter 6+ chars to reset'
-                      : '• Saved with 120k PBKDF2-SHA256 encryption (min 6 characters)'}
+                      ? initialEditPassword
+                        ? '• Click the Eye icon (👁) to view current password, or type a new password to change it'
+                        : '• Enter password once (or let staff log in once) so Admin can view it anytime via Eye icon'
+                      : '• Saved with 120k PBKDF2-SHA256 + Admin AES-256-GCM Vault (min 6 characters)'}
                   </p>
                 </div>
               </div>

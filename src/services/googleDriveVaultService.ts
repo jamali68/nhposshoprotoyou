@@ -17,13 +17,19 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
+  initializeAuth,
+  inMemoryPersistence,
+  browserPopupRedirectResolver,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   User as FirebaseUser
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
+  auth as primaryAuth,
   db,
   doc,
   collection,
@@ -90,18 +96,30 @@ export interface DriveReceiptRecord {
   createdAt: string;
 }
 
-// Dedicated secondary Firebase App instance for Google Drive OAuth so staff logins (NH-...) are never overwritten
+// Secondary in-memory Firebase App instance (zero IndexedDB collision with default app)
 const DRIVE_AUTH_APP_NAME = 'drive-vault-oauth';
 const driveFirebaseApp =
   getApps().some(a => a.name === DRIVE_AUTH_APP_NAME)
     ? getApp(DRIVE_AUTH_APP_NAME)
     : initializeApp(firebaseConfig, DRIVE_AUTH_APP_NAME);
 
-const driveAuth = getAuth(driveFirebaseApp);
+const driveAuth = (() => {
+  try {
+    return initializeAuth(driveFirebaseApp, {
+      persistence: inMemoryPersistence,
+      popupRedirectResolver: browserPopupRedirectResolver
+    });
+  } catch {
+    return getAuth(driveFirebaseApp);
+  }
+})();
 
-const driveProvider = new GoogleAuthProvider();
-SCOPES.forEach(scope => driveProvider.addScope(scope));
-driveProvider.setCustomParameters({ prompt: 'select_account' });
+const createDriveAuthProvider = (): GoogleAuthProvider => {
+  const provider = new GoogleAuthProvider();
+  SCOPES.forEach(scope => provider.addScope(scope));
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return provider;
+};
 
 // In-memory access token cache (NEVER persisted to localStorage or sessionStorage)
 let isSigningIn = false;
@@ -114,32 +132,55 @@ const LOCAL_ACCOUNTS_KEY_PREFIX = 'taj_pos_drive_vault_accounts_';
 
 /**
  * Initialize auth state listener for Google Drive Vault.
- * Clears the in-memory cached access token when the user signs out.
+ * Also recovers any pending OAuth redirect credential on mobile browsers.
  */
 export const initDriveVaultAuth = (
   onAuthSuccess?: (user: FirebaseUser, token: string) => void,
   onAuthFailure?: () => void
 ) => {
-  return onAuthStateChanged(driveAuth, async (user: FirebaseUser | null) => {
-    if (user) {
-      if (cachedAccessToken) {
-        cachedDriveUserEmail = user.email || cachedDriveUserEmail;
-        if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
-      } else if (!isSigningIn) {
-        cachedAccessToken = null;
-        if (onAuthFailure) onAuthFailure();
+  // Check if mobile browser completed a redirect flow for Drive Vault
+  void (async () => {
+    for (const authInstance of [primaryAuth, driveAuth]) {
+      try {
+        const redirRes = await getRedirectResult(authInstance, browserPopupRedirectResolver);
+        if (redirRes && redirRes.user) {
+          const cred = GoogleAuthProvider.credentialFromResult(redirRes);
+          if (cred?.accessToken) {
+            cachedAccessToken = cred.accessToken;
+            cachedDriveUserEmail = (redirRes.user.email || '').toLowerCase().trim();
+            if (onAuthSuccess) onAuthSuccess(redirRes.user, cachedAccessToken);
+            return;
+          }
+        }
+      } catch {
+        // Ignore if no pending redirect
       }
-    } else {
-      cachedAccessToken = null;
-      cachedDriveUserEmail = null;
+    }
+  })();
+
+  const handleUserChange = (user: FirebaseUser | null) => {
+    if (user && cachedAccessToken) {
+      cachedDriveUserEmail = (user.email || cachedDriveUserEmail || '').toLowerCase().trim();
+      if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
+    } else if (!user && !cachedAccessToken && !isSigningIn) {
       if (onAuthFailure) onAuthFailure();
     }
-  });
+  };
+
+  const unsubPrimary = onAuthStateChanged(primaryAuth, handleUserChange);
+  const unsubSecondary = onAuthStateChanged(driveAuth, handleUserChange);
+
+  return () => {
+    unsubPrimary();
+    unsubSecondary();
+  };
 };
 
 /**
  * Opens the Google account chooser popup so the user (Admin or Staff) can pick their own Gmail
  * and grant permission for their 15GB Google Drive (`drive.file`).
+ * Uses primaryAuth first (preventing secondary-app GAPI iframe collision `auth/internal-error` on Android Chrome),
+ * with automatic fallback to isolated `driveAuth` and mobile redirect recovery.
  */
 export const signInWithGoogleForDriveVault = async (): Promise<{
   user: FirebaseUser;
@@ -148,19 +189,68 @@ export const signInWithGoogleForDriveVault = async (): Promise<{
 } | null> => {
   try {
     isSigningIn = true;
-    driveProvider.setCustomParameters({ prompt: 'select_account' });
-    const result = await signInWithPopup(driveAuth, driveProvider);
+    let result: any = null;
+    let lastError: any = null;
+
+    // 1. Primary attempt using primaryAuth + explicit browserPopupRedirectResolver
+    // (POSContext ignores onAuthStateChanged when a POS user session is already active in localStorage)
+    try {
+      result = await signInWithPopup(
+        primaryAuth,
+        createDriveAuthProvider(),
+        browserPopupRedirectResolver
+      );
+    } catch (primaryErr: any) {
+      lastError = primaryErr;
+      const code = String(primaryErr?.code || '');
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        throw primaryErr;
+      }
+
+      // 2. Fallback attempt using isolated in-memory driveAuth instance if primary hit internal-error
+      try {
+        result = await signInWithPopup(
+          driveAuth,
+          createDriveAuthProvider(),
+          browserPopupRedirectResolver
+        );
+        lastError = null;
+      } catch (secondaryErr: any) {
+        lastError = secondaryErr;
+        const secCode = String(secondaryErr?.code || primaryErr?.code || '');
+
+        // 3. Mobile browser / WebView fallback to signInWithRedirect if popup is blocked or unsupported
+        if (
+          secCode === 'auth/popup-blocked' ||
+          secCode === 'auth/operation-not-supported-in-this-environment'
+        ) {
+          await signInWithRedirect(
+            primaryAuth,
+            createDriveAuthProvider(),
+            browserPopupRedirectResolver
+          );
+          return null;
+        }
+      }
+    }
+
+    if (!result && lastError) {
+      throw lastError;
+    }
+
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error('گوگل ڈرائیو ایکسیس ٹوکن حاصل نہیں ہو سکا۔ دوبارہ کوشش کریں۔ (Failed to get Google Drive access token)');
     }
 
-    cachedAccessToken = credential.accessToken;
-    cachedDriveUserEmail = (result.user.email || '').toLowerCase().trim();
+    const token = credential.accessToken;
+    const userEmail = (result.user.email || '').toLowerCase().trim();
+    cachedAccessToken = token;
+    cachedDriveUserEmail = userEmail;
     return {
       user: result.user,
-      accessToken: cachedAccessToken,
-      email: cachedDriveUserEmail
+      accessToken: token,
+      email: userEmail
     };
   } catch (error: any) {
     console.error('Google Drive sign-in error:', error);
@@ -181,6 +271,8 @@ export const getConnectedDriveEmailInMemory = (): string | null => {
 export const signOutFromDriveVault = async (): Promise<void> => {
   try {
     await driveAuth.signOut();
+  } catch {
+    // Ignore secondary signOut errors
   } finally {
     cachedAccessToken = null;
     cachedDriveUserEmail = null;
