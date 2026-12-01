@@ -4,6 +4,13 @@
   .font-urdu {
     font-family: 'Noto Nastaliq Urdu', 'Noto Sans Urdu', 'Segoe UI', Tahoma, sans-serif;
   }
+  .font-landing {
+    font-family: 'Plus Jakarta Sans', 'Poppins', system-ui, -apple-system, sans-serif;
+  }
+  .font-landing-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 /* Hide Netlify drawer & Powered by Netlify badge completely */

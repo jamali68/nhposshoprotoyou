@@ -63,6 +63,7 @@ import {
   getDriveAccessToken,
   getConnectedDriveEmailInMemory,
   fetchDriveStorageQuota,
+  fetchDriveStorageQuotaWithDiagnostics,
   uploadReceiptToGoogleDrive,
   deleteReceiptFromDriveAndVault,
   loadLocalShopReceipts,
@@ -228,7 +229,7 @@ export const GoogleDriveVaultView: React.FC = () => {
     setFeedbackBanner({ type, message });
     setTimeout(() => {
       setFeedbackBanner(prev => (prev?.message === message ? null : prev));
-    }, 5500);
+    }, type === 'error' ? 12000 : 5500);
   };
 
   // Register hardware back button handlers for modals
@@ -333,7 +334,8 @@ export const GoogleDriveVaultView: React.FC = () => {
       setAccessToken(res.accessToken);
       setConnectedEmail(res.email);
 
-      const quota = await fetchDriveStorageQuota(res.accessToken);
+      const quotaRes = await fetchDriveStorageQuotaWithDiagnostics(res.accessToken);
+      const quota = quotaRes.quota;
       if (quota) {
         setQuotaInfo(quota);
       }
@@ -352,10 +354,21 @@ export const GoogleDriveVaultView: React.FC = () => {
       });
       setStaffAccounts(updatedAccounts);
 
-      showFeedback(
-        'success',
-        `✅ گوگل ڈرائیو (${res.email}) کامیابی سے کنیکٹ ہو گیا! اب آپ کی اپلوڈ کردہ تصاویر براہ راست اس 15GB Google Drive میں محفوظ ہوں گی۔`
-      );
+      if (quotaRes.errorCode === 'api_disabled' || quotaRes.errorCode === 'missing_scope') {
+        if (quotaRes.errorCode === 'missing_scope') {
+          setAccessToken(null);
+        }
+        showFeedback(
+          'error',
+          quotaRes.errorMessage ||
+            'گوگل ڈرائیو API یا اجازت میں مسئلہ ہے۔ دوبارہ چیک کریں۔'
+        );
+      } else {
+        showFeedback(
+          'success',
+          `✅ گوگل ڈرائیو (${res.email}) کامیابی سے کنیکٹ ہو گیا! اب آپ کی اپلوڈ کردہ تصاویر براہ راست اس 15GB Google Drive میں محفوظ ہوں گی۔`
+        );
+      }
     } catch (err: any) {
       const msg = String(err?.message || '');
       if (msg.includes('popup-closed-by-user')) {

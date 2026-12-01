@@ -14,6 +14,7 @@ import {
   Store,
   Users,
   Mail,
+  ArrowLeft,
   ArrowRight,
   Download,
   Eye,
@@ -49,7 +50,12 @@ import {
 import { superAdminService } from '../superadmin/superAdminService';
 import { PAKISTAN_PROVINCES, getDistrictsForProvince } from '../data/pakistanLocations';
 
-export const LoginView: React.FC = () => {
+export interface LoginViewProps {
+  initialTab?: 'login' | 'signup' | 'staff_login' | 'demo_store';
+  onBackToLanding?: () => void;
+}
+
+export const LoginView: React.FC<LoginViewProps> = ({ initialTab, onBackToLanding }) => {
   const {
     loginWithGoogle,
     resetPasswordWithGoogle,
@@ -107,7 +113,14 @@ export const LoginView: React.FC = () => {
   const SHOW_GOOGLE_SIGNIN = false;
 
   // Tab State: 'login' | 'signup' | 'staff_login' | 'demo_store'
-  const [activeTab, setActiveTab] = useState<'login' | 'signup' | 'staff_login' | 'demo_store'>('login');
+  const [activeTab, setActiveTab] = useState<'login' | 'signup' | 'staff_login' | 'demo_store'>(
+    initialTab || 'login'
+  );
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
   const [showInstallGuide, setShowInstallGuide] = useState<boolean>(false);
 
   // Login Form State
@@ -564,12 +577,23 @@ export const LoginView: React.FC = () => {
         {/* Top Gradient Banner */}
         <div className="absolute top-0 left-0 right-0 h-2 bg-gradient-to-r from-blue-600 via-amber-500 to-emerald-600" />
 
-        {/* Top Header Row with Language Switcher */}
-        <div className="flex items-center justify-between mb-3 pt-1">
-          <div className="flex items-center gap-1.5 text-slate-400 text-xs font-bold">
-            <Languages className="w-4 h-4 text-slate-500" />
-            <span className="hidden xs:inline">{isUrdu ? 'زبان منتخب کریں:' : 'Language:'}</span>
-          </div>
+        {/* Top Header Row with Back to Home & Language Switcher */}
+        <div className="flex items-center justify-between gap-2 mb-3 pt-1">
+          {onBackToLanding ? (
+            <button
+              type="button"
+              onClick={onBackToLanding}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 hover:text-slate-950 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{isUrdu ? 'ہوم پیج' : 'Home'}</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-1.5 text-slate-400 text-xs font-bold">
+              <Languages className="w-4 h-4 text-slate-500" />
+              <span className="hidden xs:inline">{isUrdu ? 'زبان منتخب کریں:' : 'Language:'}</span>
+            </div>
+          )}
 
           {/* Language Toggle: English (Default) | اردو */}
           <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shadow-xs">

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { db, auth, collection, doc, getDocs, getDoc, setDoc, updateDoc } from '../firebase';
+import { db, auth, collection, doc, getDocs, getDoc, setDoc, updateDoc, onSnapshot } from '../firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { withTimeout, patchFirestoreDocDirect, getFirestoreDocDirect } from '../utils/bgSyncStore';
 import { authApi } from '../services/authApi';
@@ -86,7 +86,8 @@ import {
   ShopPackageType,
   ShopPackagePolicy,
   ShopCustomSyncOverrides,
-  ShopDailyBypassState
+  ShopDailyBypassState,
+  ShopPackageSubscriptionStatus
 } from './types';
 
 export const MASTER_EMAILS = [
@@ -212,12 +213,95 @@ export const DEFAULT_PACKAGE_POLICIES: Record<ShopPackageType, ShopPackagePolicy
   }
 };
 
-function getTodayLocalDateKey(): string {
+export function getTodayLocalDateKey(): string {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+const MONTH_SHORT_NAMES = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+];
+
+export function formatPackageDisplayDate(isoDate?: string | null): string | null {
+  if (!isoDate || typeof isoDate !== 'string') return null;
+  const match = isoDate.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return null;
+  return `${String(day).padStart(2, '0')} ${MONTH_SHORT_NAMES[monthIdx]} ${year}`;
+}
+
+export const PACKAGE_DURATION_PRESETS: Array<{
+  value: string;
+  label: string;
+  urduLabel: string;
+  months?: number;
+  days?: number;
+  isTrial?: boolean;
+}> = [
+  { value: 'trial', label: 'Trial (7 Days)', urduLabel: 'ٹرائل (7 دن)', days: 7, isTrial: true },
+  ...Array.from({ length: 24 }, (_, idx) => {
+    const m = idx + 1;
+    return {
+      value: `${m}m`,
+      label: m === 1 ? '1 Month' : `${m} Months`,
+      urduLabel: m === 1 ? '1 مہینہ' : `${m} مہینے`,
+      months: m,
+      isTrial: false
+    };
+  })
+];
+
+export function computePackageExpiryDate(
+  baseIsoDate: string,
+  presetValue: string
+): { expiresAt: string; label: string; isTrial: boolean } {
+  const cleanBase =
+    baseIsoDate && /^\d{4}-\d{2}-\d{2}/.test(baseIsoDate.trim())
+      ? baseIsoDate.trim().slice(0, 10)
+      : getTodayLocalDateKey();
+  const [y, m, d] = cleanBase.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+
+  const preset = PACKAGE_DURATION_PRESETS.find(p => p.value === presetValue);
+  if (preset?.isTrial) {
+    dt.setDate(dt.getDate() + (preset.days || 7));
+    const yy = dt.getFullYear();
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getDate()).padStart(2, '0');
+    return { expiresAt: `${yy}-${mm}-${dd}`, label: preset.label, isTrial: true };
+  }
+
+  const monthsToAdd = preset?.months || 1;
+  const targetYear = dt.getFullYear();
+  const targetMonth = dt.getMonth() + monthsToAdd;
+  const origDay = dt.getDate();
+  // Clamp day to end of target month (e.g., Jan 31 + 1 month -> Feb 28/29)
+  const lastDayOfTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const finalDt = new Date(targetYear, targetMonth, Math.min(origDay, lastDayOfTargetMonth));
+  const yy = finalDt.getFullYear();
+  const mm = String(finalDt.getMonth() + 1).padStart(2, '0');
+  const dd = String(finalDt.getDate()).padStart(2, '0');
+  return {
+    expiresAt: `${yy}-${mm}-${dd}`,
+    label: preset ? preset.label : `${monthsToAdd} Month${monthsToAdd > 1 ? 's' : ''}`,
+    isTrial: false
+  };
+}
+
+export function calculateRemainingPackageDays(expiresIsoDate?: string | null): number | null {
+  if (!expiresIsoDate || !/^\d{4}-\d{2}-\d{2}/.test(expiresIsoDate.trim())) return null;
+  const [ey, em, ed] = expiresIsoDate.trim().slice(0, 10).split('-').map(Number);
+  const [ty, tm, td] = getTodayLocalDateKey().split('-').map(Number);
+  const expUtc = Date.UTC(ey, (em || 1) - 1, ed || 1);
+  const todayUtc = Date.UTC(ty, (tm || 1) - 1, td || 1);
+  return Math.round((expUtc - todayUtc) / (24 * 60 * 60 * 1000));
 }
 
 export const ALL_STAFF_CONTROLLABLE_MODULES: Array<{
@@ -689,6 +773,78 @@ export const superAdminService = {
   },
 
   /**
+   * Real-time live subscription to `platform_settings/module_control` (used by SaaS Landing Page & live views)
+   * so whenever Super Admin checks/unchecks any package module or changes pricing/limits,
+   * the Landing Page updates INSTANTLY without any page reload or 5-minute cache wait.
+   */
+  subscribeModuleControlFromCloud(
+    onUpdate: (config: PlatformModuleControlConfig) => void
+  ): () => void {
+    // 1. Immediately emit latest local config
+    onUpdate(this.getModuleControlConfig());
+
+    let unsubscribed = false;
+
+    // 2. Force-fetch fresh cloud config immediately (bypasses 5-min cache)
+    this.syncModuleControlFromCloud(true)
+      .then(fresh => {
+        if (!unsubscribed && fresh) {
+          onUpdate(fresh);
+        }
+      })
+      .catch(() => {});
+
+    // 3. Attach live Firestore onSnapshot listener for instant cross-device updates
+    let unsubFirestore: (() => void) | null = null;
+    try {
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        unsubFirestore = onSnapshot(
+          doc(db, 'platform_settings', 'module_control'),
+          snap => {
+            if (unsubscribed || !snap.exists()) return;
+            const cloudData = snap.data() as PlatformModuleControlConfig;
+            const merged = this.applyCloudModuleControlConfig(cloudData);
+            try {
+              sessionStorage.setItem('taj_module_control_last_sync_at', String(Date.now()));
+            } catch {}
+            onUpdate(merged);
+          },
+          () => {
+            // Silently ignore transient offline / network listener errors; local cache stays active
+          }
+        );
+      }
+    } catch {
+      unsubFirestore = null;
+    }
+
+    // 4. Listen to same-window & cross-tab localStorage updates for 0ms local reactivity
+    const handleLocalEvent = () => {
+      if (!unsubscribed) {
+        onUpdate(this.getModuleControlConfig());
+      }
+    };
+    const handleStorageEvent = (e: StorageEvent) => {
+      if (!unsubscribed && e.key === MODULE_CONTROL_STORAGE_KEY) {
+        onUpdate(this.getModuleControlConfig());
+      }
+    };
+    window.addEventListener('taj_module_control_updated', handleLocalEvent);
+    window.addEventListener('storage', handleStorageEvent);
+
+    return () => {
+      unsubscribed = true;
+      if (unsubFirestore) {
+        try {
+          unsubFirestore();
+        } catch {}
+      }
+      window.removeEventListener('taj_module_control_updated', handleLocalEvent);
+      window.removeEventListener('storage', handleStorageEvent);
+    };
+  },
+
+  /**
    * Check if a specific module is enabled for a given shop
    * Priority:
    * 1) Per-shop explicit override in `shopOverrides[shopId][moduleId]`
@@ -708,22 +864,17 @@ export const superAdminService = {
     if (effectiveModId === 'google_drive_vault' && cfg.featurePermissions?.allowGoogleDriveVault === false) {
       return false;
     }
-    // Check the shop's active package tier permissions
+    // Check the shop's active package tier permissions (automatically falls back to Free Plan if expired!)
+    const subStatus = this.getShopPackageSubscriptionStatus(shopId);
     const shopOvr = (shopId && cfg.shopPackageOverrides?.[shopId]) || {};
-    if (effectiveModId === 'google_drive_vault' && typeof shopOvr.allowGoogleDriveVault === 'boolean') {
+    if (
+      !subStatus.isExpired &&
+      effectiveModId === 'google_drive_vault' &&
+      typeof shopOvr.allowGoogleDriveVault === 'boolean'
+    ) {
       return shopOvr.allowGoogleDriveVault;
     }
-    let docPkg: ShopPackageType | undefined;
-    if (shopId) {
-      try {
-        const rawBypass = localStorage.getItem(`taj_shop_bypass_state_${shopId}`);
-        if (rawBypass) {
-          const parsedB = JSON.parse(rawBypass) as ShopDailyBypassState;
-          if (parsedB.packageType) docPkg = parsedB.packageType;
-        }
-      } catch {}
-    }
-    const pkgType: ShopPackageType = shopOvr.packageType || docPkg || 'free';
+    const pkgType: ShopPackageType = subStatus.effectivePackageType;
     const tierPolicy =
       cfg.packageDefaults?.[pkgType] ||
       DEFAULT_PACKAGE_POLICIES[pkgType] ||
@@ -1107,13 +1258,85 @@ export const superAdminService = {
   },
 
   /**
+   * Compute a shop's live Package Subscription Validity Status:
+   * - Active Date, Expiry Date, Remaining Days
+   * - 3-Day Pre-Expiry Alert flag (`isExpiringSoon`: 0 <= remainingDays <= 3)
+   * - Automatic Downgrade to Free Plan (`isExpired`: remainingDays < 0 => effectivePackageType = 'free')
+   */
+  getShopPackageSubscriptionStatus(shopId?: string): ShopPackageSubscriptionStatus {
+    const cfg = this.getModuleControlConfig();
+    const shopOvr: ShopCustomSyncOverrides = (shopId && cfg.shopPackageOverrides?.[shopId]) || {};
+
+    let docPkg: ShopPackageType | undefined;
+    let docActivatedAt: string | undefined;
+    let docExpiresAt: string | undefined;
+    let docDurationPreset: string | undefined;
+    let docDurationLabel: string | undefined;
+    let docIsTrial: boolean | undefined;
+
+    if (shopId) {
+      try {
+        const rawBypass = localStorage.getItem(`taj_shop_bypass_state_${shopId}`);
+        if (rawBypass) {
+          const parsedB = JSON.parse(rawBypass) as ShopDailyBypassState;
+          if (parsedB.packageType) docPkg = parsedB.packageType;
+          if (parsedB.packageActivatedAt) docActivatedAt = parsedB.packageActivatedAt;
+          if (parsedB.packageExpiresAt) docExpiresAt = parsedB.packageExpiresAt;
+          if (parsedB.packageDurationPreset) docDurationPreset = parsedB.packageDurationPreset;
+          if (parsedB.packageDurationLabel) docDurationLabel = parsedB.packageDurationLabel;
+          if (typeof parsedB.packageIsTrial === 'boolean') docIsTrial = parsedB.packageIsTrial;
+        }
+      } catch {}
+    }
+
+    const configuredPackageType: ShopPackageType = shopOvr.packageType || docPkg || 'free';
+    const activatedAt = (shopOvr.packageActivatedAt || docActivatedAt || '').trim().slice(0, 10) || null;
+    const expiresAt = (shopOvr.packageExpiresAt || docExpiresAt || '').trim().slice(0, 10) || null;
+    const isTrial = Boolean(
+      typeof shopOvr.packageIsTrial === 'boolean'
+        ? shopOvr.packageIsTrial
+        : docIsTrial || shopOvr.packageDurationPreset === 'trial'
+    );
+    const durationPreset = shopOvr.packageDurationPreset || docDurationPreset || (isTrial ? 'trial' : '1m');
+    const durationLabel =
+      shopOvr.packageDurationLabel ||
+      docDurationLabel ||
+      (isTrial ? 'Trial (7 Days)' : configuredPackageType === 'free' ? 'Free Forever' : '1 Month');
+
+    const remainingDays = expiresAt ? calculateRemainingPackageDays(expiresAt) : null;
+    const hasExpiry = configuredPackageType !== 'free' && remainingDays !== null;
+    const isExpired = Boolean(hasExpiry && (remainingDays as number) < 0);
+    const isExpiringSoon = Boolean(
+      hasExpiry && !isExpired && (remainingDays as number) >= 0 && (remainingDays as number) <= 3
+    );
+    const effectivePackageType: ShopPackageType = isExpired ? 'free' : configuredPackageType;
+
+    return {
+      configuredPackageType,
+      effectivePackageType,
+      activatedAt,
+      expiresAt,
+      formattedActivatedAt: formatPackageDisplayDate(activatedAt),
+      formattedExpiresAt: formatPackageDisplayDate(expiresAt),
+      remainingDays,
+      isExpired,
+      isExpiringSoon,
+      isTrial,
+      durationPreset,
+      durationLabel
+    };
+  },
+
+  /**
    * Resolve effective Package Policy & Sync/Bypass Limits for a specific shop (or global default)
    * Priority:
-   * 1) Explicit per-shop override in `shopPackageOverrides[shopId]` (or synced shop doc fields)
-   * 2) Package tier default (`free` | `basic` | `pro`, default `free`)
+   * 1) If shop's paid/trial package has EXPIRED, automatically shifts to Free Plan defaults!
+   * 2) Explicit per-shop override in `shopPackageOverrides[shopId]` (or synced shop doc fields)
+   * 3) Package tier default (`free` | `basic` | `pro`, default `free`)
    */
   getShopEffectiveSyncPolicy(shopId?: string): {
     packageType: ShopPackageType;
+    configuredPackageType: ShopPackageType;
     packageLabel: string;
     packageUrduLabel: string;
     autoSyncIntervalMinutes: number;
@@ -1126,13 +1349,14 @@ export const superAdminService = {
     specialOfferLabel: string;
     effectivePricePkr: number;
     discountPercent: number;
+    subscription: ShopPackageSubscriptionStatus;
   } {
     const cfg = this.getModuleControlConfig();
     const pkgDefaults = cfg.packageDefaults || DEFAULT_PACKAGE_POLICIES;
     const shopOvr: ShopCustomSyncOverrides = (shopId && cfg.shopPackageOverrides?.[shopId]) || {};
+    const subscription = this.getShopPackageSubscriptionStatus(shopId);
 
     // Also inspect local cached shop profile / bypass state in case Super Admin updated `shops/{shopId}` directly
-    let docPkg: ShopPackageType | undefined;
     let docTimer: number | undefined;
     let docLimit: number | undefined;
     let docMaxUsers: number | undefined;
@@ -1141,7 +1365,6 @@ export const superAdminService = {
         const rawBypass = localStorage.getItem(`taj_shop_bypass_state_${shopId}`);
         if (rawBypass) {
           const parsedB = JSON.parse(rawBypass) as ShopDailyBypassState;
-          if (parsedB.packageType) docPkg = parsedB.packageType;
           if (typeof parsedB.autoSyncIntervalMinutes === 'number' && parsedB.autoSyncIntervalMinutes >= 1) {
             docTimer = parsedB.autoSyncIntervalMinutes;
           }
@@ -1155,34 +1378,36 @@ export const superAdminService = {
       } catch {}
     }
 
-    const packageType: ShopPackageType =
-      shopOvr.packageType || docPkg || 'free';
+    const packageType: ShopPackageType = subscription.effectivePackageType;
     const tierPolicy = pkgDefaults[packageType] || DEFAULT_PACKAGE_POLICIES[packageType] || DEFAULT_PACKAGE_POLICIES.free;
     const fallbackDefaultPrice =
       packageType === 'pro' ? 1000 : packageType === 'basic' ? 500 : 0;
     const fallbackMaxUsers =
       packageType === 'pro' ? 20 : packageType === 'basic' ? 5 : 0;
 
+    // When expired, strictly apply Free Plan default limits so shop drops cleanly onto Free Plan
+    const usePaidOverrides = !subscription.isExpired;
+
     const rawMinutes =
-      typeof shopOvr.autoSyncIntervalMinutes === 'number'
+      usePaidOverrides && typeof shopOvr.autoSyncIntervalMinutes === 'number'
         ? shopOvr.autoSyncIntervalMinutes
-        : typeof docTimer === 'number'
+        : usePaidOverrides && typeof docTimer === 'number'
         ? docTimer
         : tierPolicy.autoSyncIntervalMinutes;
     const autoSyncIntervalMinutes = Math.max(1, Math.min(360, Math.round(Number(rawMinutes) || 30)));
 
     const rawLimit =
-      typeof shopOvr.dailyManualBypassLimit === 'number'
+      usePaidOverrides && typeof shopOvr.dailyManualBypassLimit === 'number'
         ? shopOvr.dailyManualBypassLimit
-        : typeof docLimit === 'number'
+        : usePaidOverrides && typeof docLimit === 'number'
         ? docLimit
         : tierPolicy.dailyManualBypassLimit;
     const dailyManualBypassLimit = Math.max(0, Math.min(10000, Math.round(Number(rawLimit) ?? 50)));
 
     const rawMaxUsers =
-      typeof shopOvr.maxStaffUsers === 'number'
+      usePaidOverrides && typeof shopOvr.maxStaffUsers === 'number'
         ? shopOvr.maxStaffUsers
-        : typeof docMaxUsers === 'number'
+        : usePaidOverrides && typeof docMaxUsers === 'number'
         ? docMaxUsers
         : typeof tierPolicy.maxStaffUsers === 'number'
         ? tierPolicy.maxStaffUsers
@@ -1192,14 +1417,14 @@ export const superAdminService = {
     const allowGoogleDriveVault =
       this.isModuleEnabledForShop('google_drive_vault', shopId) &&
       cfg.featurePermissions?.allowGoogleDriveVault !== false &&
-      (typeof shopOvr.allowGoogleDriveVault === 'boolean'
+      (usePaidOverrides && typeof shopOvr.allowGoogleDriveVault === 'boolean'
         ? shopOvr.allowGoogleDriveVault
         : tierPolicy.allowGoogleDriveVault !== false);
 
     const originalPricePkr = Math.max(
       0,
       Math.round(
-        typeof shopOvr.originalPricePkr === 'number'
+        usePaidOverrides && typeof shopOvr.originalPricePkr === 'number'
           ? shopOvr.originalPricePkr
           : typeof tierPolicy.originalPricePkr === 'number'
           ? tierPolicy.originalPricePkr
@@ -1208,7 +1433,7 @@ export const superAdminService = {
     );
 
     const isSpecialOfferActive = Boolean(
-      typeof shopOvr.isSpecialOfferActive === 'boolean'
+      usePaidOverrides && typeof shopOvr.isSpecialOfferActive === 'boolean'
         ? shopOvr.isSpecialOfferActive
         : tierPolicy.isSpecialOfferActive
     );
@@ -1216,7 +1441,7 @@ export const superAdminService = {
     const specialOfferPricePkr = Math.max(
       0,
       Math.round(
-        typeof shopOvr.specialOfferPricePkr === 'number'
+        usePaidOverrides && typeof shopOvr.specialOfferPricePkr === 'number'
           ? shopOvr.specialOfferPricePkr
           : typeof tierPolicy.specialOfferPricePkr === 'number'
           ? tierPolicy.specialOfferPricePkr
@@ -1225,8 +1450,9 @@ export const superAdminService = {
     );
 
     const specialOfferLabel =
-      (shopOvr.specialOfferLabel || tierPolicy.specialOfferLabel || 'Special Offer').trim() ||
-      'Special Offer';
+      ((usePaidOverrides ? shopOvr.specialOfferLabel : undefined) ||
+        tierPolicy.specialOfferLabel ||
+        'Special Offer').trim() || 'Special Offer';
 
     const effectivePricePkr =
       isSpecialOfferActive && specialOfferPricePkr < originalPricePkr
@@ -1240,6 +1466,7 @@ export const superAdminService = {
 
     return {
       packageType,
+      configuredPackageType: subscription.configuredPackageType,
       packageLabel: tierPolicy.label,
       packageUrduLabel: tierPolicy.urduLabel,
       autoSyncIntervalMinutes,
@@ -1251,7 +1478,8 @@ export const superAdminService = {
       specialOfferPricePkr,
       specialOfferLabel,
       effectivePricePkr,
-      discountPercent
+      discountPercent,
+      subscription
     };
   },
 
@@ -1315,6 +1543,11 @@ export const superAdminService = {
       auto_sync_interval_minutes?: number;
       daily_manual_bypass_limit?: number;
       max_staff_users?: number;
+      package_activated_at?: string | null;
+      package_expires_at?: string | null;
+      package_duration_preset?: string | null;
+      package_duration_label?: string | null;
+      package_is_trial?: boolean;
     }
   ): void {
     if (!shopId) return;
@@ -1376,6 +1609,28 @@ export const superAdminService = {
             : prevParsed?.maxStaffUsers,
         packageType:
           shopDocOverrides?.package_type || incoming?.packageType || prevParsed?.packageType,
+        packageActivatedAt:
+          (typeof shopDocOverrides?.package_activated_at === 'string' && shopDocOverrides.package_activated_at)
+            ? shopDocOverrides.package_activated_at
+            : incoming?.packageActivatedAt || prevParsed?.packageActivatedAt,
+        packageExpiresAt:
+          shopDocOverrides && 'package_expires_at' in shopDocOverrides
+            ? shopDocOverrides.package_expires_at || undefined
+            : incoming?.packageExpiresAt ?? prevParsed?.packageExpiresAt,
+        packageDurationPreset:
+          shopDocOverrides?.package_duration_preset ||
+          incoming?.packageDurationPreset ||
+          prevParsed?.packageDurationPreset,
+        packageDurationLabel:
+          shopDocOverrides?.package_duration_label ||
+          incoming?.packageDurationLabel ||
+          prevParsed?.packageDurationLabel,
+        packageIsTrial:
+          typeof shopDocOverrides?.package_is_trial === 'boolean'
+            ? shopDocOverrides.package_is_trial
+            : typeof incoming?.packageIsTrial === 'boolean'
+            ? incoming.packageIsTrial
+            : prevParsed?.packageIsTrial,
         lastBypassedBy: useIncomingMeta ? incoming?.lastBypassedBy : prevParsed?.lastBypassedBy,
         lastBypassedAt: useIncomingMeta ? incoming?.lastBypassedAt : prevParsed?.lastBypassedAt
       };
@@ -1428,12 +1683,18 @@ export const superAdminService = {
 
     const nextUsed = status.usedCount + 1;
     const nextRemaining = Math.max(0, status.dailyLimit - nextUsed);
+    const sub = this.getShopPackageSubscriptionStatus(shopId);
     const nextState: ShopDailyBypassState = {
       date: status.date,
       usedCount: nextUsed,
       dailyLimit: status.dailyLimit,
       autoSyncIntervalMinutes: status.autoSyncIntervalMinutes,
-      packageType: status.packageType,
+      packageType: sub.configuredPackageType,
+      packageActivatedAt: sub.activatedAt || undefined,
+      packageExpiresAt: sub.expiresAt || undefined,
+      packageDurationPreset: sub.durationPreset,
+      packageDurationLabel: sub.durationLabel,
+      packageIsTrial: sub.isTrial,
       lastBypassedBy: triggeredByUser || 'User',
       lastBypassedAt: new Date().toISOString()
     };
@@ -1479,7 +1740,12 @@ export const superAdminService = {
       usedCount: 0,
       dailyLimit: policy.dailyManualBypassLimit,
       autoSyncIntervalMinutes: policy.autoSyncIntervalMinutes,
-      packageType: policy.packageType,
+      packageType: policy.subscription.configuredPackageType,
+      packageActivatedAt: policy.subscription.activatedAt || undefined,
+      packageExpiresAt: policy.subscription.expiresAt || undefined,
+      packageDurationPreset: policy.subscription.durationPreset,
+      packageDurationLabel: policy.subscription.durationLabel,
+      packageIsTrial: policy.subscription.isTrial,
       lastBypassedBy: 'Super Admin Reset',
       lastBypassedAt: new Date().toISOString()
     };
@@ -1515,6 +1781,11 @@ export const superAdminService = {
       isSpecialOfferActive?: boolean;
       specialOfferPricePkr?: number;
       specialOfferLabel?: string;
+      packageActivatedAt?: string;
+      packageExpiresAt?: string;
+      packageDurationPreset?: string;
+      packageDurationLabel?: string;
+      packageIsTrial?: boolean;
       updatedBy?: string;
     }
   ): Promise<boolean> {
@@ -1561,20 +1832,27 @@ export const superAdminService = {
       : existingTier.packageModules || DEFAULT_PACKAGE_POLICIES[params.packageType].packageModules;
 
     // Always keep the global package tier pricing, special offer & package modules updated
+    const syncedDriveFlag =
+      typeof params.allowGoogleDriveVault === 'boolean'
+        ? params.allowGoogleDriveVault
+        : typeof nextPackageModules?.google_drive_vault === 'boolean'
+        ? nextPackageModules.google_drive_vault
+        : existingTier.allowGoogleDriveVault;
+
     pkgDefaults[params.packageType] = {
       ...existingTier,
       ...(targetShopId === 'GLOBAL'
         ? {
             autoSyncIntervalMinutes: clampedTimer,
             dailyManualBypassLimit: clampedLimit,
-            maxStaffUsers: clampedMaxUsers,
-            allowGoogleDriveVault:
-              typeof params.allowGoogleDriveVault === 'boolean'
-                ? params.allowGoogleDriveVault
-                : existingTier.allowGoogleDriveVault
+            maxStaffUsers: clampedMaxUsers
           }
         : {}),
-      packageModules: nextPackageModules,
+      allowGoogleDriveVault: syncedDriveFlag,
+      packageModules: {
+        ...nextPackageModules,
+        google_drive_vault: syncedDriveFlag !== false
+      },
       originalPricePkr: nextOriginalPrice,
       isSpecialOfferActive: nextOfferActive,
       specialOfferPricePkr: nextOfferPrice,
@@ -1582,6 +1860,25 @@ export const superAdminService = {
     };
 
     if (targetShopId !== 'GLOBAL') {
+      const cleanActivatedAt =
+        params.packageActivatedAt && /^\d{4}-\d{2}-\d{2}/.test(params.packageActivatedAt.trim())
+          ? params.packageActivatedAt.trim().slice(0, 10)
+          : getTodayLocalDateKey();
+      const cleanExpiresAt =
+        params.packageType === 'free'
+          ? ''
+          : params.packageExpiresAt && /^\d{4}-\d{2}-\d{2}/.test(params.packageExpiresAt.trim())
+          ? params.packageExpiresAt.trim().slice(0, 10)
+          : '';
+      const cleanDurationPreset =
+        params.packageType === 'free' ? 'free' : params.packageDurationPreset || '1m';
+      const cleanDurationLabel =
+        params.packageType === 'free'
+          ? 'Free Plan'
+          : params.packageDurationLabel ||
+            (cleanDurationPreset === 'trial' ? 'Trial (7 Days)' : 'Manual Date');
+      const cleanIsTrial = params.packageType !== 'free' && Boolean(params.packageIsTrial);
+
       shopPkgOverrides[targetShopId] = {
         ...(shopPkgOverrides[targetShopId] || {}),
         packageType: params.packageType,
@@ -1594,10 +1891,15 @@ export const superAdminService = {
         originalPricePkr: nextOriginalPrice,
         isSpecialOfferActive: nextOfferActive,
         specialOfferPricePkr: nextOfferPrice,
-        specialOfferLabel: nextOfferLabel
+        specialOfferLabel: nextOfferLabel,
+        packageActivatedAt: cleanActivatedAt,
+        packageExpiresAt: cleanExpiresAt || undefined,
+        packageDurationPreset: cleanDurationPreset,
+        packageDurationLabel: cleanDurationLabel,
+        packageIsTrial: cleanIsTrial
       };
 
-      // Also update local bypass state cache & shops/{targetShopId} document so all connected devices of that shop immediately receive the new timer & limit!
+      // Also update local bypass state cache & shops/{targetShopId} document so all connected devices of that shop immediately receive the new timer, limit & expiry dates!
       const currentStatus = this.getShopDailyBypassStatus(targetShopId);
       const nextState: ShopDailyBypassState = {
         date: currentStatus.date,
@@ -1606,6 +1908,11 @@ export const superAdminService = {
         autoSyncIntervalMinutes: clampedTimer,
         maxStaffUsers: clampedMaxUsers,
         packageType: params.packageType,
+        packageActivatedAt: cleanActivatedAt,
+        packageExpiresAt: cleanExpiresAt || undefined,
+        packageDurationPreset: cleanDurationPreset,
+        packageDurationLabel: cleanDurationLabel,
+        packageIsTrial: cleanIsTrial,
         lastBypassedBy: currentStatus.lastBypassedBy,
         lastBypassedAt: currentStatus.lastBypassedAt
       };
@@ -1623,6 +1930,11 @@ export const superAdminService = {
             auto_sync_interval_minutes: clampedTimer,
             daily_manual_bypass_limit: clampedLimit,
             max_staff_users: clampedMaxUsers,
+            package_activated_at: cleanActivatedAt,
+            package_expires_at: cleanExpiresAt || null,
+            package_duration_preset: cleanDurationPreset,
+            package_duration_label: cleanDurationLabel,
+            package_is_trial: cleanIsTrial,
             daily_bypass_state: nextState
           });
         } catch (err) {
@@ -1670,13 +1982,20 @@ export const superAdminService = {
         data.package_type ||
         data.auto_sync_interval_minutes ||
         data.daily_manual_bypass_limit ||
-        typeof data.max_staff_users === 'number'
+        typeof data.max_staff_users === 'number' ||
+        data.package_activated_at ||
+        'package_expires_at' in data
       ) {
         this.applyIncomingShopBypassState(shopId, data.daily_bypass_state, {
           package_type: data.package_type,
           auto_sync_interval_minutes: data.auto_sync_interval_minutes,
           daily_manual_bypass_limit: data.daily_manual_bypass_limit,
-          max_staff_users: data.max_staff_users
+          max_staff_users: data.max_staff_users,
+          package_activated_at: data.package_activated_at,
+          package_expires_at: data.package_expires_at,
+          package_duration_preset: data.package_duration_preset,
+          package_duration_label: data.package_duration_label,
+          package_is_trial: data.package_is_trial
         });
       }
       shopsMap.set(shopId, {

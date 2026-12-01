@@ -21,15 +21,12 @@ import {
   inMemoryPersistence,
   browserPopupRedirectResolver,
   signInWithPopup,
-  signInWithRedirect,
-  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   User as FirebaseUser
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
-  auth as primaryAuth,
   db,
   doc,
   collection,
@@ -56,6 +53,12 @@ export interface DriveStorageQuotaInfo {
   displayName: string;
   photoUrl?: string;
   updatedAt: string;
+}
+
+export interface DriveQuotaResult {
+  quota: DriveStorageQuotaInfo | null;
+  errorCode?: 'expired' | 'missing_scope' | 'api_disabled' | 'unknown';
+  errorMessage?: string;
 }
 
 export interface ConnectedStaffDriveAccount {
@@ -96,7 +99,13 @@ export interface DriveReceiptRecord {
   createdAt: string;
 }
 
-// Secondary in-memory Firebase App instance (zero IndexedDB collision with default app)
+/**
+ * STRICTLY ISOLATED secondary Firebase App instance (`drive-vault-oauth`) using `inMemoryPersistence`.
+ * NEVER touches the main POS `primaryAuth` (`auth` in `src/firebase.ts`), so signing into Google Drive
+ * with ANY Gmail account (e.g. nhposshop@gmail.com or staff personal Gmail) can NEVER overwrite the
+ * POS login session, NEVER trigger `onAuthStateChanged` in POSContext, NEVER create a new POS shop,
+ * and NEVER open the Forgot Password / Set New Shop Password modal!
+ */
 const DRIVE_AUTH_APP_NAME = 'drive-vault-oauth';
 const driveFirebaseApp =
   getApps().some(a => a.name === DRIVE_AUTH_APP_NAME)
@@ -117,7 +126,11 @@ const driveAuth = (() => {
 const createDriveAuthProvider = (): GoogleAuthProvider => {
   const provider = new GoogleAuthProvider();
   SCOPES.forEach(scope => provider.addScope(scope));
-  provider.setCustomParameters({ prompt: 'select_account' });
+  // Request explicit account picker + consent so Google ALWAYS grants the `drive.file` permission scope
+  provider.setCustomParameters({
+    prompt: 'select_account consent',
+    include_granted_scopes: 'true'
+  });
   return provider;
 };
 
@@ -131,56 +144,98 @@ const LOCAL_RECEIPTS_KEY_PREFIX = 'taj_pos_drive_vault_receipts_';
 const LOCAL_ACCOUNTS_KEY_PREFIX = 'taj_pos_drive_vault_accounts_';
 
 /**
- * Initialize auth state listener for Google Drive Vault.
- * Also recovers any pending OAuth redirect credential on mobile browsers.
+ * Parses Google Drive v3 API error JSON so users see an exact, actionable Urdu + English explanation
+ * instead of a vague failure message.
+ */
+async function parseGoogleDriveApiError(
+  res: Response,
+  fallbackEn: string
+): Promise<{
+  code: 'expired' | 'missing_scope' | 'api_disabled' | 'unknown';
+  message: string;
+}> {
+  let rawMessage = '';
+  let reason = '';
+  try {
+    const data = await res.json();
+    rawMessage = String(data?.error?.message || '');
+    reason = String(data?.error?.errors?.[0]?.reason || data?.error?.status || '');
+  } catch {
+    try {
+      rawMessage = await res.text();
+    } catch {}
+  }
+
+  const lower = `${reason} ${rawMessage}`.toLowerCase();
+
+  if (res.status === 401 || lower.includes('invalid credentials') || lower.includes('unauthenticated')) {
+    cachedAccessToken = null;
+    return {
+      code: 'expired',
+      message:
+        'گوگل ڈرائیو سیشن ختم ہو چکا ہے۔ براہ کرم دوبارہ "Sign in with Google" پر کلک کریں۔ (Google Drive session expired — please sign in again)'
+    };
+  }
+
+  if (
+    lower.includes('accessnotconfigured') ||
+    lower.includes('has not been used in project') ||
+    lower.includes('it is disabled') ||
+    lower.includes('service_disabled')
+  ) {
+    return {
+      code: 'api_disabled',
+      message: `Google Drive API پراجیکٹ (${firebaseConfig.projectId}) میں Enable نہیں ہے۔ Google Cloud Console > APIs & Services > Google Drive API کو Enable کریں، پھر دوبارہ کوشش کریں۔ (${rawMessage || 'Drive API disabled'})`
+    };
+  }
+
+  if (
+    lower.includes('insufficientpermissions') ||
+    lower.includes('insufficient authentication scopes') ||
+    lower.includes('permission_denied')
+  ) {
+    cachedAccessToken = null;
+    return {
+      code: 'missing_scope',
+      message:
+        'گوگل ڈرائیو کی اجازت (Permission Checkbox) ٹک نہیں کی گئی۔ براہ کرم دوبارہ "Sign in with Google" کریں اور Google Drive فائل کی اجازت کو Allow/Continue کریں۔ (Missing drive.file permission)'
+    };
+  }
+
+  return {
+    code: 'unknown',
+    message: rawMessage
+      ? `${fallbackEn} (${res.status}: ${rawMessage})`
+      : `${fallbackEn} (HTTP ${res.status})`
+  };
+}
+
+/**
+ * Initialize auth state listener for Google Drive Vault (STRICTLY isolated to `driveAuth` only).
+ * Never touches `primaryAuth` or the active POS shop session.
  */
 export const initDriveVaultAuth = (
   onAuthSuccess?: (user: FirebaseUser, token: string) => void,
   onAuthFailure?: () => void
 ) => {
-  // Check if mobile browser completed a redirect flow for Drive Vault
-  void (async () => {
-    for (const authInstance of [primaryAuth, driveAuth]) {
-      try {
-        const redirRes = await getRedirectResult(authInstance, browserPopupRedirectResolver);
-        if (redirRes && redirRes.user) {
-          const cred = GoogleAuthProvider.credentialFromResult(redirRes);
-          if (cred?.accessToken) {
-            cachedAccessToken = cred.accessToken;
-            cachedDriveUserEmail = (redirRes.user.email || '').toLowerCase().trim();
-            if (onAuthSuccess) onAuthSuccess(redirRes.user, cachedAccessToken);
-            return;
-          }
-        }
-      } catch {
-        // Ignore if no pending redirect
-      }
-    }
-  })();
-
-  const handleUserChange = (user: FirebaseUser | null) => {
+  const unsubSecondary = onAuthStateChanged(driveAuth, (user: FirebaseUser | null) => {
     if (user && cachedAccessToken) {
       cachedDriveUserEmail = (user.email || cachedDriveUserEmail || '').toLowerCase().trim();
       if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
     } else if (!user && !cachedAccessToken && !isSigningIn) {
       if (onAuthFailure) onAuthFailure();
     }
-  };
-
-  const unsubPrimary = onAuthStateChanged(primaryAuth, handleUserChange);
-  const unsubSecondary = onAuthStateChanged(driveAuth, handleUserChange);
+  });
 
   return () => {
-    unsubPrimary();
     unsubSecondary();
   };
 };
 
 /**
- * Opens the Google account chooser popup so the user (Admin or Staff) can pick their own Gmail
- * and grant permission for their 15GB Google Drive (`drive.file`).
- * Uses primaryAuth first (preventing secondary-app GAPI iframe collision `auth/internal-error` on Android Chrome),
- * with automatic fallback to isolated `driveAuth` and mobile redirect recovery.
+ * Opens the Google account chooser popup strictly on the isolated `driveAuth` instance
+ * (`inMemoryPersistence`) so ANY POS user (Super Admin, Store Admin, Manager, Cashier, Salesman)
+ * can pick ANY Gmail for their 15GB Google Drive Vault without EVER affecting POS login or creating a new shop.
  */
 export const signInWithGoogleForDriveVault = async (): Promise<{
   user: FirebaseUser;
@@ -189,70 +244,40 @@ export const signInWithGoogleForDriveVault = async (): Promise<{
 } | null> => {
   try {
     isSigningIn = true;
-    let result: any = null;
-    let lastError: any = null;
-
-    // 1. Primary attempt using primaryAuth + explicit browserPopupRedirectResolver
-    // (POSContext ignores onAuthStateChanged when a POS user session is already active in localStorage)
-    try {
-      result = await signInWithPopup(
-        primaryAuth,
-        createDriveAuthProvider(),
-        browserPopupRedirectResolver
-      );
-    } catch (primaryErr: any) {
-      lastError = primaryErr;
-      const code = String(primaryErr?.code || '');
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        throw primaryErr;
-      }
-
-      // 2. Fallback attempt using isolated in-memory driveAuth instance if primary hit internal-error
-      try {
-        result = await signInWithPopup(
-          driveAuth,
-          createDriveAuthProvider(),
-          browserPopupRedirectResolver
-        );
-        lastError = null;
-      } catch (secondaryErr: any) {
-        lastError = secondaryErr;
-        const secCode = String(secondaryErr?.code || primaryErr?.code || '');
-
-        // 3. Mobile browser / WebView fallback to signInWithRedirect if popup is blocked or unsupported
-        if (
-          secCode === 'auth/popup-blocked' ||
-          secCode === 'auth/operation-not-supported-in-this-environment'
-        ) {
-          await signInWithRedirect(
-            primaryAuth,
-            createDriveAuthProvider(),
-            browserPopupRedirectResolver
-          );
-          return null;
-        }
-      }
-    }
-
-    if (!result && lastError) {
-      throw lastError;
-    }
+    const result = await signInWithPopup(
+      driveAuth,
+      createDriveAuthProvider(),
+      browserPopupRedirectResolver
+    );
 
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('گوگل ڈرائیو ایکسیس ٹوکن حاصل نہیں ہو سکا۔ دوبارہ کوشش کریں۔ (Failed to get Google Drive access token)');
+      throw new Error(
+        'گوگل ڈرائیو ایکسیس ٹوکن حاصل نہیں ہو سکا۔ دوبارہ کوشش کریں۔ (Failed to get Google Drive access token)'
+      );
     }
 
     const token = credential.accessToken;
     const userEmail = (result.user.email || '').toLowerCase().trim();
     cachedAccessToken = token;
     cachedDriveUserEmail = userEmail;
+    // Clear folder cache for this email on fresh login so folder ID is cleanly verified
+    Object.keys(cachedFolderIdByEmail).forEach(k => {
+      if (k.startsWith(`${userEmail}_`)) delete cachedFolderIdByEmail[k];
+    });
+
     return {
       user: result.user,
       accessToken: token,
       email: userEmail
     };
   } catch (error: any) {
+    const code = String(error?.code || '');
+    if (code === 'auth/popup-blocked') {
+      throw new Error(
+        'براؤزر نے گوگل سائن ان پاپ اپ بلاک کر دیا ہے۔ براہ کرم براؤزر سیٹنگ میں Pop-ups Allow کر کے دوبارہ کلک کریں۔ (Popup blocked by browser)'
+      );
+    }
     console.error('Google Drive sign-in error:', error);
     throw error;
   } finally {
@@ -276,17 +301,19 @@ export const signOutFromDriveVault = async (): Promise<void> => {
   } finally {
     cachedAccessToken = null;
     cachedDriveUserEmail = null;
+    cachedFolderIdByEmail = {};
   }
 };
 
 /**
  * Fetches live 15GB Google Drive Storage Quota & User Profile from Google Drive API v3
+ * AND returns exact diagnostic info if Google Drive API is disabled or scope was denied.
  */
-export async function fetchDriveStorageQuota(
+export async function fetchDriveStorageQuotaWithDiagnostics(
   accessToken?: string | null
-): Promise<DriveStorageQuotaInfo | null> {
+): Promise<DriveQuotaResult> {
   const token = accessToken || cachedAccessToken;
-  if (!token) return null;
+  if (!token) return { quota: null, errorCode: 'expired' };
 
   try {
     const res = await fetch(
@@ -295,11 +322,17 @@ export async function fetchDriveStorageQuota(
         headers: { Authorization: `Bearer ${token}` }
       }
     );
-    if (res.status === 401 || res.status === 403) {
-      cachedAccessToken = null;
-      return null;
+    if (!res.ok) {
+      const parsed = await parseGoogleDriveApiError(
+        res,
+        'Google Drive storage status check failed'
+      );
+      return {
+        quota: null,
+        errorCode: parsed.code,
+        errorMessage: parsed.message
+      };
     }
-    if (!res.ok) return null;
 
     const data = await res.json();
     const q = data.storageQuota || {};
@@ -310,19 +343,32 @@ export async function fetchDriveStorageQuota(
     const usageInDriveTrashBytes = Number(q.usageInDriveTrash) || 0;
 
     return {
-      limitBytes,
-      usageBytes,
-      usageInDriveBytes,
-      usageInDriveTrashBytes,
-      connectedEmail: (u.emailAddress || cachedDriveUserEmail || '').toLowerCase().trim(),
-      displayName: u.displayName || 'Google Drive User',
-      photoUrl: u.photoLink || undefined,
-      updatedAt: new Date().toISOString()
+      quota: {
+        limitBytes,
+        usageBytes,
+        usageInDriveBytes,
+        usageInDriveTrashBytes,
+        connectedEmail: (u.emailAddress || cachedDriveUserEmail || '').toLowerCase().trim(),
+        displayName: u.displayName || 'Google Drive User',
+        photoUrl: u.photoLink || undefined,
+        updatedAt: new Date().toISOString()
+      }
     };
-  } catch (err) {
+  } catch (err: any) {
     console.warn('fetchDriveStorageQuota notice:', err);
-    return null;
+    return {
+      quota: null,
+      errorCode: 'unknown',
+      errorMessage: err?.message || undefined
+    };
   }
+}
+
+export async function fetchDriveStorageQuota(
+  accessToken?: string | null
+): Promise<DriveStorageQuotaInfo | null> {
+  const res = await fetchDriveStorageQuotaWithDiagnostics(accessToken);
+  return res.quota;
 }
 
 /**
@@ -334,7 +380,9 @@ export async function ensureDriveVaultFolder(
 ): Promise<string> {
   const token = accessToken || cachedAccessToken;
   if (!token) {
-    throw new Error('Google Drive session expired. Please Sign in with Google again.');
+    throw new Error(
+      'گوگل ڈرائیو سیشن ختم ہو چکا ہے۔ براہ کرم دوبارہ "Sign in with Google" پر کلک کریں۔ (Google Drive session expired)'
+    );
   }
 
   const cacheKey = `${cachedDriveUserEmail || 'default'}_${shopName}`;
@@ -342,7 +390,9 @@ export async function ensureDriveVaultFolder(
     return cachedFolderIdByEmail[cacheKey];
   }
 
-  const folderName = `NH POS Receipt Vault - ${shopName || 'Shop'}`.replace(/['"\\]/g, '').slice(0, 80);
+  const folderName = `NH POS Receipt Vault - ${shopName || 'Shop'}`
+    .replace(/['"\\]/g, '')
+    .slice(0, 80);
 
   // 1. Search if folder already exists in user's Drive (created by this app)
   try {
@@ -361,8 +411,24 @@ export async function ensureDriveVaultFolder(
         cachedFolderIdByEmail[cacheKey] = searchData.files[0].id;
         return searchData.files[0].id;
       }
+    } else if (searchRes.status === 401 || searchRes.status === 403) {
+      const parsed = await parseGoogleDriveApiError(
+        searchRes,
+        'Google Drive folder access failed'
+      );
+      if (parsed.code === 'api_disabled' || parsed.code === 'missing_scope' || parsed.code === 'expired') {
+        throw new Error(parsed.message);
+      }
     }
-  } catch (err) {
+  } catch (err: any) {
+    if (
+      err?.message &&
+      (err.message.includes('Google Drive API') ||
+        err.message.includes('drive.file') ||
+        err.message.includes('سیشن ختم'))
+    ) {
+      throw err;
+    }
     console.warn('Drive folder search notice:', err);
   }
 
@@ -381,7 +447,11 @@ export async function ensureDriveVaultFolder(
   });
 
   if (!createRes.ok) {
-    throw new Error('Failed to create NH POS Receipt Vault folder in Google Drive.');
+    const parsed = await parseGoogleDriveApiError(
+      createRes,
+      'Failed to create NH POS Receipt Vault folder in Google Drive'
+    );
+    throw new Error(parsed.message);
   }
 
   const folderData = await createRes.json();
@@ -572,14 +642,12 @@ export async function uploadReceiptToGoogleDrive(params: {
     }
   );
 
-  if (uploadRes.status === 401 || uploadRes.status === 403) {
-    cachedAccessToken = null;
-    throw new Error('گوگل ڈرائیو سیشن ختم ہو چکا ہے۔ براہ کرم دوبارہ "Sign in with Google" پر کلک کریں۔');
-  }
-
   if (!uploadRes.ok) {
-    const errText = await uploadRes.text().catch(() => '');
-    throw new Error(`گوگل ڈرائیو اپلوڈ میں مسئلہ پیش آیا: ${errText || uploadRes.statusText}`);
+    const parsed = await parseGoogleDriveApiError(
+      uploadRes,
+      'گوگل ڈرائیو اپلوڈ میں مسئلہ پیش آیا'
+    );
+    throw new Error(parsed.message);
   }
 
   const driveFile = await uploadRes.json();

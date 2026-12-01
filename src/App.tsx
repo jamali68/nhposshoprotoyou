@@ -20,12 +20,14 @@ import { PWAInstallGuideModal } from './components/PWAInstallGuideModal';
 import { AppDialogHost } from './components/AppDialogHost';
 import { PushNotificationHost } from './components/PushNotificationHost';
 import { ReminderHostModal } from './components/ReminderHostModal';
+import { PackageExpiryNoticeHost } from './components/PackageExpiryNoticeHost';
 import {
   getCurrentReminderUserKey,
   isReminderDueForUser,
   isReminderFeedbackUnreadForUser
 } from './services/reminderService';
 
+import { LandingPageView } from './views/LandingPageView';
 import { LoginView } from './views/LoginView';
 import { DashboardView } from './views/DashboardView';
 import { DailyCashView } from './views/DailyCashView';
@@ -84,8 +86,12 @@ const MainAppContent: React.FC = () => {
     isAppInstalled,
     installApp,
     mutationLoader,
-    reminders
+    reminders,
+    isOtpVerificationRequired,
+    authRedirectError
   } = usePOS();
+  const [unauthScreen, setUnauthScreen] = useState<'landing' | 'login'>('landing');
+  const [loginInitialTab, setLoginInitialTab] = useState<'login' | 'signup' | 'staff_login' | 'demo_store'>('login');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [showReminderBellModal, setShowReminderBellModal] = useState(false);
   const [bellNowMs, setBellNowMs] = useState<number>(() => Date.now());
@@ -254,9 +260,31 @@ const MainAppContent: React.FC = () => {
   }, [activeView, executeTopBackHandler, stepBackView]);
 
   if (!currentUser) {
+    const forceLoginScreen = Boolean(isOtpVerificationRequired || authRedirectError);
+    if (unauthScreen === 'landing' && !forceLoginScreen) {
+      return (
+        <>
+          <LandingPageView
+            onOpenAuth={(tab = 'login') => {
+              setLoginInitialTab(tab);
+              setUnauthScreen('login');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+          <PWAInstallBanner />
+        </>
+      );
+    }
+
     return (
       <>
-        <LoginView />
+        <LoginView
+          initialTab={loginInitialTab}
+          onBackToLanding={() => {
+            setUnauthScreen('landing');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
         <PWAInstallBanner />
       </>
     );
@@ -877,6 +905,7 @@ const MainAppContent: React.FC = () => {
         onCloseBellModal={() => setShowReminderBellModal(false)}
         onOpenBellModal={() => setShowReminderBellModal(true)}
       />
+      <PackageExpiryNoticeHost />
       <MaintenanceModal />
       <IndependenceOverlay />
       <PWAInstallBanner />

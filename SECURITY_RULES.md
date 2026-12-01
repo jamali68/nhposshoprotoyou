@@ -1,4 +1,4 @@
-# NH POS Shop — Security Constitution & Mandatory Version-Update Rules (`v18.3.1`)
+# NH POS Shop — Security Constitution & Mandatory Version-Update Rules (`v18.5.0`)
 
 > **MANDATORY PRE-RELEASE / VERSION-UPDATE GATE:**  
 > Whenever the owner requests a **Version Update** (or before launching/publishing any future code change), you **MUST** read this file first and verify that none of the 9 Hardened Security Rules or the Accounting Accuracy Rule below have been weakened, bypassed, or regressed.
@@ -81,13 +81,16 @@
 Whenever the user asks to **update the version** (`version update kar deen`):
 1. **Read `/SECURITY_RULES.md`** (this file) first.
 2. **Audit recent changes** against Rules #1–#10 above to ensure no new feature or edit introduced a regression.
-3. **Update the version number** consistently across:
-   - `/src/utils/version.ts` (`DEFAULT_APP_VERSION`)
-   - `/public/sw.js` (`SW_VERSION`)
-   - `/package.json` (`"version"` — always edit via `replace_file_content`)
-   - `/netlify/functions/auth.js` & `/netlify/functions/api.js` (`version`)
-   - `/netlify.toml` (header version comment)
-   - `/README.md` & `/SECURITY_RULES.md` (latest release version badge)
+3. **Strict Sequential Version Increment (+1 Only, Never Skip Numbers):**
+   - Always increment the patch number by **+1 in exact series** (e.g., `v18.5.0` → `v18.5.1` → `v18.5.2` → ... → `v18.5.9` → `v18.6.0`). **Never skip any version numbers** (e.g., do not jump from `.4.0` to `.5.0`).
+   - Update the version consistently across:
+     - `/src/utils/version.ts` (`DEFAULT_APP_VERSION`)
+     - `/public/sw.js` (`SW_VERSION`)
+     - `/package.json` (`"version"` — always edit via `replace_file_content`)
+     - `/netlify/functions/auth.js` & `/netlify/functions/api.js` (`version`)
+     - `/netlify.toml` (header version comment)
+     - `/SECURITY_RULES.md` (latest release version header)
+   - **README.md Rule:** Do **NOT** edit `/README.md` on routine updates — only update `/README.md` when the owner explicitly asks for it.
 4. **Run verification:**
    - If `firestore.rules` changed, deploy via `fax.DeployRules`.
    - Run `bun audit` (must show `No vulnerabilities found`).

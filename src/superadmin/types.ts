@@ -54,6 +54,26 @@ export interface ShopCustomSyncOverrides {
   isSpecialOfferActive?: boolean;
   specialOfferPricePkr?: number;
   specialOfferLabel?: string;
+  packageActivatedAt?: string; // YYYY-MM-DD
+  packageExpiresAt?: string; // YYYY-MM-DD (inclusive end of day)
+  packageDurationPreset?: string; // 'trial' | '1m'..'24m' | 'manual'
+  packageDurationLabel?: string; // 'Trial', '1 Month'..'24 Months', 'Manual Date'
+  packageIsTrial?: boolean;
+}
+
+export interface ShopPackageSubscriptionStatus {
+  configuredPackageType: ShopPackageType;
+  effectivePackageType: ShopPackageType;
+  activatedAt: string | null;
+  expiresAt: string | null;
+  formattedActivatedAt: string | null;
+  formattedExpiresAt: string | null;
+  remainingDays: number | null;
+  isExpired: boolean;
+  isExpiringSoon: boolean; // true when 0..3 days remaining before expiry
+  isTrial: boolean;
+  durationPreset: string;
+  durationLabel: string;
 }
 
 export interface ShopDailyBypassState {
@@ -63,6 +83,11 @@ export interface ShopDailyBypassState {
   autoSyncIntervalMinutes?: number;
   maxStaffUsers?: number;
   packageType?: ShopPackageType;
+  packageActivatedAt?: string;
+  packageExpiresAt?: string;
+  packageDurationPreset?: string;
+  packageDurationLabel?: string;
+  packageIsTrial?: boolean;
   lastBypassedBy?: string;
   lastBypassedAt?: string;
 }

@@ -43,7 +43,12 @@ import {
   ALL_CONTROLLABLE_MODULES,
   ALL_STAFF_CONTROLLABLE_MODULES,
   ALL_STAFF_CONTROLLABLE_ACTIONS,
-  DEFAULT_PACKAGE_POLICIES
+  DEFAULT_PACKAGE_POLICIES,
+  PACKAGE_DURATION_PRESETS,
+  getTodayLocalDateKey,
+  formatPackageDisplayDate,
+  computePackageExpiryDate,
+  calculateRemainingPackageDays
 } from './superAdminService';
 import {
   TenantShopInfo,
@@ -234,6 +239,10 @@ export const SuperAdminView: React.FC = () => {
   const [pkgModulesMap, setPkgModulesMap] = useState<Record<string, boolean>>(() => ({
     ...(DEFAULT_PACKAGE_POLICIES.free.packageModules || {})
   }));
+  const [pkgActivatedAt, setPkgActivatedAt] = useState<string>(() => getTodayLocalDateKey());
+  const [pkgExpiresAt, setPkgExpiresAt] = useState<string>('');
+  const [pkgDurationPreset, setPkgDurationPreset] = useState<string>('1m');
+  const [pkgIsTrial, setPkgIsTrial] = useState<boolean>(false);
   const [isSavingPkgPolicy, setIsSavingPkgPolicy] = useState<boolean>(false);
   const [pkgSaveFeedback, setPkgSaveFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [bypassRefreshTick, setBypassRefreshTick] = useState<number>(0);
@@ -378,25 +387,77 @@ export const SuperAdminView: React.FC = () => {
         ...(tierCfg.packageModules || {}),
         google_drive_vault: tierCfg.allowGoogleDriveVault !== false && tierCfg.packageModules?.google_drive_vault !== false
       });
+      setPkgActivatedAt(getTodayLocalDateKey());
+      setPkgExpiresAt('');
+      setPkgDurationPreset('1m');
+      setPkgIsTrial(false);
     } else {
       const eff = superAdminService.getShopEffectiveSyncPolicy(selectedShopForModules);
+      const sub = eff.subscription;
+      const configuredTier = eff.configuredPackageType;
       const tierCfg =
-        moduleConfig.packageDefaults?.[eff.packageType] ||
-        DEFAULT_PACKAGE_POLICIES[eff.packageType];
-      setSelectedPackageTier(eff.packageType);
-      setPkgSyncMinutes(eff.autoSyncIntervalMinutes);
-      setPkgDailyBypassLimit(eff.dailyManualBypassLimit);
-      setPkgMaxStaffUsers(eff.maxStaffUsers);
-      setPkgAllowDriveVault(eff.allowGoogleDriveVault);
-      setPkgOriginalPricePkr(eff.originalPricePkr);
-      setPkgSpecialOfferActive(eff.isSpecialOfferActive);
-      setPkgSpecialOfferPricePkr(eff.specialOfferPricePkr);
-      setPkgSpecialOfferLabel(eff.specialOfferLabel || 'Special Offer');
+        moduleConfig.packageDefaults?.[configuredTier] ||
+        DEFAULT_PACKAGE_POLICIES[configuredTier];
+      const shopOvr = moduleConfig.shopPackageOverrides?.[selectedShopForModules];
+      setSelectedPackageTier(configuredTier);
+      setPkgSyncMinutes(shopOvr?.autoSyncIntervalMinutes ?? tierCfg.autoSyncIntervalMinutes);
+      setPkgDailyBypassLimit(shopOvr?.dailyManualBypassLimit ?? tierCfg.dailyManualBypassLimit);
+      setPkgMaxStaffUsers(
+        typeof shopOvr?.maxStaffUsers === 'number'
+          ? shopOvr.maxStaffUsers
+          : typeof tierCfg.maxStaffUsers === 'number'
+          ? tierCfg.maxStaffUsers
+          : configuredTier === 'pro'
+          ? 20
+          : configuredTier === 'basic'
+          ? 5
+          : 0
+      );
+      setPkgAllowDriveVault(
+        typeof shopOvr?.allowGoogleDriveVault === 'boolean'
+          ? shopOvr.allowGoogleDriveVault
+          : tierCfg.allowGoogleDriveVault !== false
+      );
+      setPkgOriginalPricePkr(
+        typeof shopOvr?.originalPricePkr === 'number'
+          ? shopOvr.originalPricePkr
+          : typeof tierCfg.originalPricePkr === 'number'
+          ? tierCfg.originalPricePkr
+          : configuredTier === 'pro'
+          ? 1000
+          : configuredTier === 'basic'
+          ? 500
+          : 0
+      );
+      setPkgSpecialOfferActive(
+        typeof shopOvr?.isSpecialOfferActive === 'boolean'
+          ? shopOvr.isSpecialOfferActive
+          : Boolean(tierCfg.isSpecialOfferActive)
+      );
+      setPkgSpecialOfferPricePkr(
+        typeof shopOvr?.specialOfferPricePkr === 'number'
+          ? shopOvr.specialOfferPricePkr
+          : typeof tierCfg.specialOfferPricePkr === 'number'
+          ? tierCfg.specialOfferPricePkr
+          : eff.specialOfferPricePkr
+      );
+      setPkgSpecialOfferLabel(shopOvr?.specialOfferLabel || tierCfg.specialOfferLabel || 'Special Offer');
       setPkgModulesMap({
-        ...(DEFAULT_PACKAGE_POLICIES[eff.packageType].packageModules || {}),
+        ...(DEFAULT_PACKAGE_POLICIES[configuredTier].packageModules || {}),
         ...(tierCfg.packageModules || {}),
-        google_drive_vault: eff.allowGoogleDriveVault
+        google_drive_vault:
+          typeof shopOvr?.allowGoogleDriveVault === 'boolean'
+            ? shopOvr.allowGoogleDriveVault
+            : tierCfg.allowGoogleDriveVault !== false
       });
+      setPkgActivatedAt(sub.activatedAt || getTodayLocalDateKey());
+      setPkgExpiresAt(sub.expiresAt || '');
+      setPkgDurationPreset(
+        configuredTier === 'free'
+          ? 'free'
+          : sub.durationPreset || (sub.isTrial ? 'trial' : '1m')
+      );
+      setPkgIsTrial(Boolean(sub.isTrial));
     }
   }, [selectedShopForModules, moduleConfig]);
 
@@ -462,6 +523,18 @@ export const SuperAdminView: React.FC = () => {
         );
         setPkgSpecialOfferLabel(tierDefaults.specialOfferLabel || 'Special Offer');
       }
+      if (tier === 'free') {
+        setPkgExpiresAt('');
+        setPkgDurationPreset('free');
+        setPkgIsTrial(false);
+      } else if (!pkgExpiresAt) {
+        const baseStart = pkgActivatedAt || getTodayLocalDateKey();
+        const computed = computePackageExpiryDate(baseStart, '1m');
+        setPkgActivatedAt(baseStart);
+        setPkgExpiresAt(computed.expiresAt);
+        setPkgDurationPreset('1m');
+        setPkgIsTrial(false);
+      }
     }
   };
 
@@ -474,6 +547,16 @@ export const SuperAdminView: React.FC = () => {
         ...pkgModulesMap,
         google_drive_vault: pkgAllowDriveVault
       };
+      const matchedPreset = PACKAGE_DURATION_PRESETS.find(p => p.value === pkgDurationPreset);
+      const resolvedDurationLabel =
+        selectedPackageTier === 'free'
+          ? 'Free Plan'
+          : pkgDurationPreset === 'manual'
+          ? pkgIsTrial
+            ? 'Trial (Manual Date)'
+            : 'Manual Date'
+          : matchedPreset?.label || (pkgIsTrial ? 'Trial (7 Days)' : '1 Month');
+
       const savePromise = superAdminService.saveShopPackageAndSyncPolicy(selectedShopForModules, {
         packageType: selectedPackageTier,
         autoSyncIntervalMinutes: pkgSyncMinutes,
@@ -485,6 +568,14 @@ export const SuperAdminView: React.FC = () => {
         isSpecialOfferActive: pkgSpecialOfferActive,
         specialOfferPricePkr: pkgSpecialOfferPricePkr,
         specialOfferLabel: pkgSpecialOfferLabel,
+        packageActivatedAt: selectedShopForModules === 'GLOBAL' ? undefined : pkgActivatedAt || getTodayLocalDateKey(),
+        packageExpiresAt:
+          selectedShopForModules === 'GLOBAL' || selectedPackageTier === 'free'
+            ? ''
+            : pkgExpiresAt,
+        packageDurationPreset: selectedPackageTier === 'free' ? 'free' : pkgDurationPreset,
+        packageDurationLabel: resolvedDurationLabel,
+        packageIsTrial: selectedPackageTier !== 'free' && pkgIsTrial,
         updatedBy: currentUser?.email || MASTER_EMAIL
       });
       // Absolute 15s UI safety cap so the Save button can NEVER stay stuck on "Saving Policy..."
@@ -3360,6 +3451,213 @@ export const SuperAdminView: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Package Validity, Active Date, Expiry Date Dropdown (Trial + 1-24 Months) & Manual Calendar */}
+                <div className="bg-slate-950/75 border border-emerald-500/35 rounded-2xl p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-black text-white block">
+                        📅 Package Validity, Active Date &amp; Expiry Date Manager (پیکج کی معیاد اور ایکسپائری تاریخ)
+                      </span>
+                      <span className="text-[10px] text-slate-400 block">
+                        Shop Admin کی پیمنٹ ملنے پر Dropdown (Trial یا 1–24 Months) سے معیاد بڑھائیں یا Calendar 📆 سے Manual Date سلیکٹ کریں
+                      </span>
+                    </div>
+                    {selectedShopForModules !== 'GLOBAL' && (() => {
+                      const liveRem =
+                        selectedPackageTier !== 'free' && pkgExpiresAt
+                          ? calculateRemainingPackageDays(pkgExpiresAt)
+                          : null;
+                      if (selectedPackageTier === 'free') {
+                        return (
+                          <span className="px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-black text-emerald-300">
+                            Free Plan · No Expiry
+                          </span>
+                        );
+                      }
+                      if (liveRem === null) {
+                        return (
+                          <span className="px-2.5 py-1 rounded-xl bg-slate-800 border border-slate-700 text-[10px] font-bold text-slate-300">
+                            Expiry Date Not Set
+                          </span>
+                        );
+                      }
+                      if (liveRem < 0) {
+                        return (
+                          <span className="px-2.5 py-1 rounded-xl bg-rose-500/20 border border-rose-400/40 text-[10px] font-black text-rose-300">
+                            ⚠️ Expired ({Math.abs(liveRem)}d ago) → Auto Free Plan
+                          </span>
+                        );
+                      }
+                      if (liveRem <= 3) {
+                        return (
+                          <span className="px-2.5 py-1 rounded-xl bg-amber-500/20 border border-amber-400/40 text-[10px] font-black text-amber-300">
+                            ⏰ Remaining Days: {liveRem} (3-Day Notice Active)
+                          </span>
+                        );
+                      }
+                      return (
+                        <span className="px-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-[10px] font-black text-emerald-300">
+                          {pkgIsTrial ? '🎁 Trial · ' : '✓ '}Remaining Days: {liveRem}
+                        </span>
+                      );
+                    })()}
+                  </div>
+
+                  {selectedShopForModules === 'GLOBAL' ? (
+                    <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 text-[11px] text-amber-300 font-semibold">
+                      ℹ️ Active Date &amp; Expiry Date ہر دکان (Shop) کے لیے الگ سیٹ ہوتی ہے۔ کسی دکان کی معیاد (Trial / 1–24 Months / Manual Calendar) سیٹ یا Extend کرنے کے لیے اوپر dropdown سے اس دکان کو سلیکٹ کریں۔
+                    </div>
+                  ) : selectedPackageTier === 'free' ? (
+                    <div className="bg-slate-900/90 border border-emerald-500/25 rounded-xl p-3 text-[11px] text-emerald-300 font-semibold">
+                      ✓ Free Plan کی کوئی Expiry Date نہیں ہوتی۔ Trial یا Paid معیاد (1–24 Months) سیٹ کرنے کے لیے اوپر Basic یا Pro Package منتخب کریں۔
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        {/* 1. Duration Dropdown: 1st option Trial, then 1 Month to 24 Months, plus Manual Date */}
+                        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 space-y-1.5">
+                          <label className="text-[10px] font-black text-cyan-300 uppercase tracking-wide block">
+                            1. Package Duration (مدت منتخب کریں)
+                          </label>
+                          <select
+                            value={pkgDurationPreset}
+                            onChange={e => {
+                              const val = e.target.value;
+                              setPkgDurationPreset(val);
+                              if (val === 'manual') {
+                                return;
+                              }
+                              const baseDate = pkgActivatedAt || getTodayLocalDateKey();
+                              const computed = computePackageExpiryDate(baseDate, val);
+                              setPkgActivatedAt(baseDate);
+                              setPkgExpiresAt(computed.expiresAt);
+                              setPkgIsTrial(computed.isTrial);
+                            }}
+                            className="w-full px-2.5 py-2 bg-slate-950 border border-cyan-500/40 rounded-lg text-xs font-bold text-white outline-none focus:border-cyan-400"
+                          >
+                            {PACKAGE_DURATION_PRESETS.map(preset => (
+                              <option key={preset.value} value={preset.value}>
+                                {preset.isTrial
+                                  ? `🎁 ${preset.label} — ${preset.urduLabel}`
+                                  : `🗓️ ${preset.label} — ${preset.urduLabel}`}
+                              </option>
+                            ))}
+                            <option value="manual">📆 Manual Custom Date (مینوئل تاریخ)</option>
+                          </select>
+
+                          {/* Extend from current expiry button when renewing an active or recently ended package */}
+                          {pkgExpiresAt && pkgDurationPreset !== 'manual' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const today = getTodayLocalDateKey();
+                                // If current expiry is still in the future, extend from current expiry; if expired, extend from today
+                                const baseForExtend = pkgExpiresAt >= today ? pkgExpiresAt : today;
+                                const computed = computePackageExpiryDate(baseForExtend, pkgDurationPreset);
+                                setPkgExpiresAt(computed.expiresAt);
+                                setPkgIsTrial(computed.isTrial);
+                              }}
+                              className="w-full py-1.5 px-2 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-400/40 text-[10px] font-black text-emerald-300 transition-colors cursor-pointer"
+                            >
+                              ➕ Extend +{PACKAGE_DURATION_PRESETS.find(p => p.value === pkgDurationPreset)?.label || '1 Month'} From Current Expiry
+                            </button>
+                          )}
+                        </div>
+
+                        {/* 2. Active Date Picker */}
+                        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 space-y-1.5">
+                          <label className="text-[10px] font-black text-emerald-300 uppercase tracking-wide block">
+                            2. Package Active Date (شروع تاریخ)
+                          </label>
+                          <input
+                            type="date"
+                            value={pkgActivatedAt}
+                            onChange={e => {
+                              const nextStart = e.target.value;
+                              setPkgActivatedAt(nextStart);
+                              if (nextStart && pkgDurationPreset !== 'manual' && pkgDurationPreset !== 'free') {
+                                const computed = computePackageExpiryDate(nextStart, pkgDurationPreset);
+                                setPkgExpiresAt(computed.expiresAt);
+                                setPkgIsTrial(computed.isTrial);
+                              }
+                            }}
+                            className="w-full px-2.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono font-bold text-white outline-none focus:border-emerald-400"
+                          />
+                          <div className="flex items-center justify-between text-[10px] text-slate-400">
+                            <span>Formatted:</span>
+                            <span className="font-bold text-emerald-300">
+                              {formatPackageDisplayDate(pkgActivatedAt) || 'Not Set'}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* 3. Manual Calendar Expiry Date Picker */}
+                        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 space-y-1.5">
+                          <label className="text-[10px] font-black text-amber-300 uppercase tracking-wide block">
+                            3. Expiry Date Calendar 📆 (اختتامی تاریخ)
+                          </label>
+                          <input
+                            type="date"
+                            value={pkgExpiresAt}
+                            onChange={e => {
+                              setPkgExpiresAt(e.target.value);
+                              setPkgDurationPreset('manual');
+                            }}
+                            className="w-full px-2.5 py-2 bg-slate-950 border border-amber-500/40 rounded-lg text-xs font-mono font-bold text-white outline-none focus:border-amber-400"
+                          />
+                          <div className="flex items-center justify-between text-[10px] text-slate-400">
+                            <span>Formatted:</span>
+                            <span className="font-bold text-amber-300">
+                              {formatPackageDisplayDate(pkgExpiresAt) || 'Select Date'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Live Summary Bar & Trial toggle */}
+                      <div className="bg-slate-900/80 border border-slate-800 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="text-slate-300">
+                            Active:{' '}
+                            <strong className="text-emerald-300">
+                              {formatPackageDisplayDate(pkgActivatedAt) || '—'}
+                            </strong>
+                          </span>
+                          <span className="text-slate-500">→</span>
+                          <span className="text-slate-300">
+                            Expires:{' '}
+                            <strong className="text-amber-300">
+                              {formatPackageDisplayDate(pkgExpiresAt) || '—'}
+                            </strong>
+                          </span>
+                          {pkgExpiresAt && (() => {
+                            const r = calculateRemainingPackageDays(pkgExpiresAt);
+                            if (r === null) return null;
+                            return (
+                              <span
+                                className={`font-black ${
+                                  r < 0 ? 'text-rose-400' : r <= 3 ? 'text-amber-300' : 'text-cyan-300'
+                                }`}
+                              >
+                                ({r < 0 ? `Expired ${Math.abs(r)}d ago` : `Remaining Days: ${r}`})
+                              </span>
+                            );
+                          })()}
+                        </div>
+                        <label className="inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={pkgIsTrial}
+                            onChange={e => setPkgIsTrial(e.target.checked)}
+                            className="rounded border-slate-600 bg-slate-950 text-amber-500"
+                          />
+                          <span>Mark as Trial Badge</span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {/* Auto Sync Timer & Shared Daily Bypass Count Controls */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
                   {/* Left: Auto Sync Interval Minutes (Default 30m, Unlimited Auto Cycles) */}
@@ -3546,7 +3844,7 @@ export const SuperAdminView: React.FC = () => {
                         🔐 Included Permissions for {selectedPackageTier.toUpperCase()} Package (پیکج کے ان لاک اور لاک فیچرز)
                       </span>
                       <span className="text-[10px] text-slate-400 block">
-                        اس پیکج ({selectedPackageTier.toUpperCase()}) میں کون سے فیچرز ان لاک اور کون سے لاک ہوں گے — یوزر پروفائل میں پیکج سلیکٹ کرنے پر یہی لسٹ موازنہ کیلئے نظر آتی ہے۔
+                        اس پیکج ({selectedPackageTier.toUpperCase()}) میں جو فیچرز Open/Lock کریں گے وہی فوری (Live) یوزر پروفائل اور SaaS Landing Page دونوں پر خودکار اپڈیٹ ہو جائیں گے۔
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">

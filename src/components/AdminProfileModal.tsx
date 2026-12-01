@@ -673,6 +673,136 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
                     </div>
                   </div>
 
+                  {/* Package Active Date, Expiry Date & Remaining Days */}
+                  {(() => {
+                    const sub = activePolicy.subscription;
+                    const fallbackRegDate = currentShop?.created_at
+                      ? new Date(currentShop.created_at).toLocaleDateString('en-GB', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric'
+                        })
+                      : 'Active';
+                    const activeDateText = sub.formattedActivatedAt || fallbackRegDate;
+                    const expiryDateText =
+                      sub.formattedExpiresAt ||
+                      (activePolicy.packageType === 'free' ? 'No Expiry (Free)' : 'Not Set');
+
+                    return (
+                      <div className="space-y-2">
+                        {sub.isExpired && (
+                          <div className="rounded-xl bg-rose-500/20 border border-rose-400/50 px-3 py-2 text-[11px] font-bold text-rose-100 flex items-start gap-2">
+                            <AlertCircle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
+                            <div>
+                              <span className="font-black text-rose-200 block">
+                                Package Expired on {sub.formattedExpiresAt} — Shifted to Free Plan!
+                              </span>
+                              <span className="text-[10px] text-rose-100/90 block">
+                                آپ کا {sub.configuredPackageType.toUpperCase()} پیکج ختم ہو گیا ہے اور سسٹم خودکار طور پر Free Plan پر منتقل ہو گیا ہے۔ دوبارہ ایکٹیو کروانے کے لیے سپر ایڈمن سے رابطہ کریں۔
+                              </span>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10px]">
+                          {/* Active Date */}
+                          <div className="bg-emerald-500/10 border border-emerald-400/25 rounded-xl px-2.5 py-2 flex items-center gap-2">
+                            <Calendar className="w-4 h-4 text-emerald-300 shrink-0" />
+                            <div>
+                              <span className="text-slate-300 block">Package Active Date:</span>
+                              <span className="font-mono font-black text-emerald-200 text-xs">
+                                {activeDateText}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Expiry Date */}
+                          <div
+                            className={`rounded-xl px-2.5 py-2 flex items-center gap-2 border ${
+                              sub.isExpired
+                                ? 'bg-rose-500/15 border-rose-400/40'
+                                : sub.isExpiringSoon
+                                ? 'bg-amber-500/15 border-amber-400/40'
+                                : 'bg-white/5 border-white/15'
+                            }`}
+                          >
+                            <Calendar
+                              className={`w-4 h-4 shrink-0 ${
+                                sub.isExpired
+                                  ? 'text-rose-300'
+                                  : sub.isExpiringSoon
+                                  ? 'text-amber-300'
+                                  : 'text-indigo-300'
+                              }`}
+                            />
+                            <div>
+                              <div className="flex items-center gap-1">
+                                <span className="text-slate-300">Package Expiry Date:</span>
+                                {sub.isTrial && !sub.isExpired && (
+                                  <span className="px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 font-black text-[8.5px] uppercase">
+                                    Trial
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`font-mono font-black text-xs ${
+                                  sub.isExpired
+                                    ? 'text-rose-200'
+                                    : sub.isExpiringSoon
+                                    ? 'text-amber-200'
+                                    : 'text-white'
+                                }`}
+                              >
+                                {expiryDateText}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Remaining Days */}
+                          <div
+                            className={`rounded-xl px-2.5 py-2 flex items-center gap-2 border ${
+                              sub.isExpired
+                                ? 'bg-rose-500/20 border-rose-400/50'
+                                : sub.isExpiringSoon
+                                ? 'bg-amber-500/20 border-amber-400/50'
+                                : 'bg-cyan-500/10 border-cyan-400/30'
+                            }`}
+                          >
+                            <Clock
+                              className={`w-4 h-4 shrink-0 ${
+                                sub.isExpired
+                                  ? 'text-rose-300'
+                                  : sub.isExpiringSoon
+                                  ? 'text-amber-300'
+                                  : 'text-cyan-300'
+                              }`}
+                            />
+                            <div>
+                              <span className="text-slate-300 block">Remaining Days:</span>
+                              {sub.isExpired ? (
+                                <span className="font-mono font-black text-xs text-rose-200">
+                                  Expired (Free Plan)
+                                </span>
+                              ) : sub.remainingDays !== null && activePolicy.packageType !== 'free' ? (
+                                <span
+                                  className={`font-mono font-black text-xs ${
+                                    sub.isExpiringSoon ? 'text-amber-200' : 'text-cyan-200'
+                                  }`}
+                                >
+                                  Remaining Days: {sub.remainingDays}
+                                </span>
+                              ) : (
+                                <span className="font-mono font-black text-xs text-emerald-200">
+                                  Unlimited (Free)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* Active Package Sync Timer, Shared Daily Bypass & Max Staff Users Limits */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10px]">
                     <div className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 flex items-center gap-2">

@@ -12,6 +12,7 @@ import {
   signInWithRedirect,
   getRedirectResult,
   signOut,
+  GoogleAuthProvider,
   doc,
   getDoc,
   setDoc,
@@ -22,6 +23,7 @@ import {
   query,
   where
 } from '../firebase';
+import { signOutFromDriveVault } from '../services/googleDriveVaultService';
 import {
   setActiveTelemetryShopId,
   loadShopTelemetry,
@@ -1988,13 +1990,20 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           sData.package_type ||
           typeof sData.auto_sync_interval_minutes === 'number' ||
           typeof sData.daily_manual_bypass_limit === 'number' ||
-          typeof sData.max_staff_users === 'number'
+          typeof sData.max_staff_users === 'number' ||
+          sData.package_activated_at ||
+          'package_expires_at' in sData
         ) {
           superAdminService.applyIncomingShopBypassState(currentShopId, sData.daily_bypass_state, {
             package_type: sData.package_type,
             auto_sync_interval_minutes: sData.auto_sync_interval_minutes,
             daily_manual_bypass_limit: sData.daily_manual_bypass_limit,
-            max_staff_users: sData.max_staff_users
+            max_staff_users: sData.max_staff_users,
+            package_activated_at: sData.package_activated_at,
+            package_expires_at: sData.package_expires_at,
+            package_duration_preset: sData.package_duration_preset,
+            package_duration_label: sData.package_duration_label,
+            package_is_trial: sData.package_is_trial
           });
         }
 
@@ -3766,16 +3775,18 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
         }
       } else {
-        // Logged in with Google: ALWAYS open New Password Reset popup when logging in via Google Password Reset or legacy password!
+        // Logged in with Google: ONLY open New Password modal when:
+        // 1) User explicitly came through "Forgot Password -> Continue with Google", OR
+        // 2) Account still has legacy/temporary password (123456) or has no shop password saved yet.
+        // Normal Google Sign-In for an existing shop with a password MUST NOT trigger Forgot Password!
         let hasPendingResetFlag = false;
         try {
           hasPendingResetFlag =
-            localStorage.getItem('taj_pos_must_change_password') === 'true' ||
+            sessionStorage.getItem('taj_pos_google_password_reset') === 'true' ||
             localStorage.getItem('taj_pos_password_reset_mode') === 'google_verified';
         } catch {}
 
         if (
-          isGoogleVerified ||
           isGooglePasswordResetFlow ||
           hasPendingResetFlag ||
           existingShop?.isLegacyPassword ||
@@ -4181,8 +4192,12 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [authRedirectError, setAuthRedirectError] = useState<string | null>(null);
   const isGooglePopupInProgressRef = useRef<boolean>(false);
 
-  const loginWithGoogle = async (): Promise<{ success: boolean; requiresOtp?: boolean; otpCode?: string; error?: string; redirecting?: boolean }> => {
+  const runGoogleAuthFlow = async (options?: {
+    isPasswordReset?: boolean;
+    loginHint?: string;
+  }): Promise<{ success: boolean; requiresOtp?: boolean; otpCode?: string; error?: string; redirecting?: boolean }> => {
     isGooglePopupInProgressRef.current = true;
+    const isPasswordReset = Boolean(options?.isPasswordReset);
     try {
       // Clear previous error states
       setIsOtpVerificationRequired(false);
@@ -4190,12 +4205,30 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setPendingOtpCode(null);
       setAuthRedirectError(null);
 
+      // Strictly separate Normal "Continue with Google" from "Forgot Password -> Continue with Google"
+      if (!isPasswordReset) {
+        try {
+          sessionStorage.removeItem('taj_pos_google_password_reset');
+          sessionStorage.removeItem('taj_pos_google_reset_email');
+          localStorage.removeItem('taj_pos_password_reset_mode');
+          localStorage.removeItem('taj_pos_must_change_password');
+          localStorage.removeItem('taj_pos_google_reset_email');
+        } catch {}
+      }
+
+      // Always build a fresh provider so login_hint from Forgot Password NEVER leaks into normal login
+      const freshProvider = new GoogleAuthProvider();
+      const providerParams: Record<string, string> = { prompt: 'select_account' };
+      if (options?.loginHint && options.loginHint.includes('@')) {
+        providerParams.login_hint = options.loginHint;
+      }
+      freshProvider.setCustomParameters(providerParams);
+
       let result: any = null;
 
       // Prefer signInWithPopup first across all platforms (Android Chrome, desktop, PWA).
-      // On Android Chrome, popup opens Google Account Chooser without unloading or reloading the page.
       try {
-        result = await signInWithPopup(auth, googleProvider);
+        result = await signInWithPopup(auth, freshProvider);
       } catch (popupErr: any) {
         console.warn('Google sign-in popup notice:', popupErr?.code, popupErr?.message);
 
@@ -4228,7 +4261,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             if (typeof window !== 'undefined') {
               sessionStorage.setItem('taj_pos_google_redirecting', 'true');
             }
-            await signInWithRedirect(auth, googleProvider);
+            await signInWithRedirect(auth, freshProvider);
             return { success: true, redirecting: true };
           } catch (redirErr: any) {
             if (redirErr?.code === 'auth/unauthorized-domain' || redirErr?.message?.includes('unauthorized-domain')) {
@@ -4291,31 +4324,31 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
+  const loginWithGoogle = async () => {
+    return runGoogleAuthFlow({ isPasswordReset: false });
+  };
+
   const resetPasswordWithGoogle = async (
     expectedEmail?: string
   ): Promise<{ success: boolean; error?: string; redirecting?: boolean }> => {
+    const cleanExpected = (expectedEmail || '').trim().toLowerCase();
     try {
       sessionStorage.setItem('taj_pos_google_password_reset', 'true');
       localStorage.setItem('taj_pos_password_reset_mode', 'google_verified');
       localStorage.setItem('taj_pos_must_change_password', 'true');
-      const cleanExpected = (expectedEmail || '').trim().toLowerCase();
       if (cleanExpected && cleanExpected.includes('@')) {
         sessionStorage.setItem('taj_pos_google_reset_email', cleanExpected);
         localStorage.setItem('taj_pos_google_reset_email', cleanExpected);
-        googleProvider.setCustomParameters({
-          prompt: 'select_account',
-          login_hint: cleanExpected
-        });
       } else {
         sessionStorage.removeItem('taj_pos_google_reset_email');
         localStorage.removeItem('taj_pos_google_reset_email');
-        googleProvider.setCustomParameters({
-          prompt: 'select_account'
-        });
       }
     } catch {}
 
-    const res = await loginWithGoogle();
+    const res = await runGoogleAuthFlow({
+      isPasswordReset: true,
+      loginHint: cleanExpected && cleanExpected.includes('@') ? cleanExpected : undefined
+    });
     if (res.success && !res.redirecting) {
       setMustChangePassword(true);
       try {
@@ -4328,6 +4361,8 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         localStorage.removeItem('taj_pos_must_change_password');
         localStorage.removeItem('taj_pos_password_reset_mode');
         localStorage.removeItem('taj_pos_google_reset_email');
+        sessionStorage.removeItem('taj_pos_google_password_reset');
+        sessionStorage.removeItem('taj_pos_google_reset_email');
       } catch {}
     }
     return {
@@ -4337,9 +4372,18 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
   };
 
-  // Listen for return from accounts.google.com redirect or existing Firebase Auth session
+  // Listen ONLY for an explicit return from accounts.google.com redirect initiated by POS LoginView.
+  // SECURITY & ISOLATION: NEVER blindly auto-login or auto-create a shop from a leftover `auth.currentUser`
+  // when the user did not click "Continue with Google" on the Login screen!
   useEffect(() => {
-    // A. Check getRedirectResult from accounts.google.com
+    const wasExplicitPosRedirect =
+      typeof window !== 'undefined' &&
+      sessionStorage.getItem('taj_pos_google_redirecting') === 'true';
+
+    if (!wasExplicitPosRedirect) {
+      return;
+    }
+
     getRedirectResult(auth)
       .then(async (result) => {
         if (typeof window !== 'undefined') {
@@ -4387,44 +4431,6 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           setAuthRedirectError(`Firebase Domain Error: براہِ کرم Firebase Console میں جا کر Authentication > Settings > Authorized Domains میں "${currentHost}" کو شامل کریں۔`);
         }
       });
-
-    // B. Check if Firebase Auth is already signed in when no active local user session exists
-    if (
-      auth.currentUser &&
-      auth.currentUser.email &&
-      !isGooglePopupInProgressRef.current &&
-      !localStorage.getItem('taj_pos_user')
-    ) {
-      const cleanEmail = auth.currentUser.email.toLowerCase();
-      authorizeDeviceForEmail(cleanEmail, 'google_oauth').then(() => {
-        loginWithGmail(cleanEmail, auth.currentUser?.displayName || undefined, true, true, undefined, auth.currentUser?.uid);
-      });
-    }
-
-    // C. Listen for onAuthStateChanged to immediately capture user when session transitions
-    const unsub = auth.onAuthStateChanged(async (firebaseUser) => {
-      if (isGooglePopupInProgressRef.current) return;
-      if (firebaseUser && firebaseUser.email) {
-        const storedUser = localStorage.getItem('taj_pos_user');
-        if (!storedUser) {
-          const cleanEmail = firebaseUser.email.toLowerCase();
-          await authorizeDeviceForEmail(cleanEmail, 'google_oauth');
-          const loginRes = await loginWithGmail(
-            cleanEmail,
-            firebaseUser.displayName || undefined,
-            true,
-            true,
-            undefined,
-            firebaseUser.uid
-          );
-          if (!loginRes.success && loginRes.error) {
-            setAuthRedirectError(loginRes.error);
-          }
-        }
-      }
-    });
-
-    return () => unsub();
   }, []);
 
   const loginAsOwnerDirect = async (
@@ -5618,6 +5624,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const logout = () => {
     signOut(auth).catch(() => {});
+    signOutFromDriveVault().catch(() => {});
     setCurrentUser(null);
     setCurrentShop(null);
     setIsDemoMode(false);

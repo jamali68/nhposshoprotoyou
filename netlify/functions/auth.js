@@ -110,7 +110,7 @@ export async function handler(event) {
       body: JSON.stringify({
         status: 'ok',
         service: 'NH POS 15-Layer Security Shield & Auth Service',
-        version: 'v18.3.1',
+        version: 'v18.5.0',
         time: new Date().toISOString()
       })
     };

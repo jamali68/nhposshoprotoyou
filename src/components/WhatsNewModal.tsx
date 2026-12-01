@@ -41,6 +41,15 @@ export const WhatsNewModal: React.FC = () => {
             </p>
             <ul className="text-xs text-slate-700 space-y-3 list-disc pl-4 leading-relaxed">
               <li>
+                <span className="font-bold text-slate-900">SaaS Landing Page with Live Package &amp; Permission Sync:</span> Visitors now land on a complete SaaS storefront showcasing all 15 sidebar modules (including Google Drive Receipt Vault), live Free/Basic/Pro packages, and the full ✓/✕ permission table synced in real time directly from Super Admin package settings.
+              </li>
+              <li>
+                <span className="font-bold text-slate-900">Package Active Date, Expiry Date, 3-Day Notice &amp; Auto Free Plan:</span> Super Admin can assign Trial (7 Days), 1–24 Months, or custom Calendar expiry dates; Shop Admin Profile shows Remaining Days, a 3-day pre-expiry Notice Board appears to Admin &amp; Staff, and expired plans shift automatically to Free Plan defaults.
+              </li>
+              <li>
+                <span className="font-bold text-slate-900">Smart Reminders &amp; Isolated Google Drive Receipt Vault:</span> Attach scheduled or instant reminders to any transaction with bell notifications &amp; Complete/Incomplete remarks, while Google Drive OAuth remains 100% isolated from POS login and password reset flows.
+              </li>
+              <li>
                 <span className="font-bold text-slate-900">Smart 3-Button Login Screen:</span> Streamlined top navigation into 3 clean buttons (<strong>Admin Login</strong>, <strong>Staff Login</strong>, and <strong>Demo</strong>), with a smart Sign In / Create New Shop switcher built right inside Admin Login.
               </li>
               <li>
