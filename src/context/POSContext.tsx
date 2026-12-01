@@ -556,9 +556,19 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   });
 
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>(() => {
-    const key = currentShopId ? `taj_pos_${currentShopId}_staff_accounts` : 'taj_pos_staff_accounts';
+    if (!currentShopId) return [];
+    const key = `taj_pos_${currentShopId}_staff_accounts`;
     const saved = localStorage.getItem(key);
-    return saved ? JSON.parse(saved) : [];
+    if (!saved) return [];
+    try {
+      const parsed = JSON.parse(saved);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(
+        (acc: any) => acc && (!acc.shop_id || acc.shop_id === currentShopId)
+      );
+    } catch {
+      return [];
+    }
   });
 
   // Interactive Demo Mode State (declared early so all cloud sync & reminder hooks can reference it safely)
@@ -3167,7 +3177,11 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setStockTransactions(readList('stock_tx', []));
       setEditHistory(readList('edit_history', []));
       setDeletedHistory(readList('deleted_history', []));
-      setStaffAccounts(readList('staff_accounts', []));
+      const rawStaffList = readList<StaffAccount[]>('staff_accounts', []);
+      const isolatedStaffList = Array.isArray(rawStaffList)
+        ? rawStaffList.filter(acc => acc && (!acc.shop_id || acc.shop_id === shopId))
+        : [];
+      setStaffAccounts(isolatedStaffList);
 
       const savedQueue = localStorage.getItem(`taj_pos_pending_queue_${shopId}`);
       const parsedQueue: PendingSyncItem[] = savedQueue ? JSON.parse(savedQueue) : [];
@@ -3295,7 +3309,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   useEffect(() => {
     if (currentShopId && hydratedShopIdRef.current === currentShopId) {
-      localStorage.setItem(`taj_pos_${currentShopId}_staff_accounts`, JSON.stringify(staffAccounts));
+      const isolated = staffAccounts.filter(
+        acc => acc && (!acc.shop_id || acc.shop_id === currentShopId)
+      );
+      localStorage.setItem(`taj_pos_${currentShopId}_staff_accounts`, JSON.stringify(isolated));
     }
   }, [staffAccounts, currentShopId]);
 
@@ -5625,8 +5642,20 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const logout = () => {
     signOut(auth).catch(() => {});
     signOutFromDriveVault().catch(() => {});
+    hydratedShopIdRef.current = undefined;
     setCurrentUser(null);
     setCurrentShop(null);
+    setStaffAccounts([]);
+    setDailyTransactions([]);
+    setBackCashTransactions([]);
+    setWholesalers([]);
+    setCustomers([]);
+    setEasyloadRecords({});
+    setBottleItems([]);
+    setStockTransactions([]);
+    setEditHistory([]);
+    setDeletedHistory([]);
+    setCart([]);
     setIsDemoMode(false);
     setIsSuperAdminDemoEditor(false);
     setMustChangePassword(false);
@@ -5906,6 +5935,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
 
     setStaffAccounts(prev => [newStaff, ...prev]);
+
+    if (isDemoMode || currentShopId === 'demo_shop_shared') {
+      return { success: true };
+    }
 
     // Save in shop subcollection (strictly hashed, zero plaintext password!)
     saveDocToShop('staff_accounts', newStaff.id, newStaff);
@@ -6248,6 +6281,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       'Deleting Staff Account...',
       () => {
         setStaffAccounts(prev => prev.filter(a => a.id !== id));
+        if (isDemoMode || currentShopId === 'demo_shop_shared') {
+          return;
+        }
         deleteDocFromShop('staff_accounts', id);
         try {
           const existingGlobal = JSON.parse(localStorage.getItem('taj_pos_staff_accounts') || '[]');
@@ -6338,6 +6374,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setEasyloadRecords(payload.easyload || {});
     setBottleItems(payload.bottles || []);
     setStockTransactions(payload.stockTx || []);
+    setStaffAccounts([]);
     setEditHistory([]);
     setDeletedHistory([]);
     setCart([]);
@@ -6351,6 +6388,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       localStorage.setItem('taj_pos_demo_shop_shared_easyload', JSON.stringify(payload.easyload || {}));
       localStorage.setItem('taj_pos_demo_shop_shared_bottles', JSON.stringify(payload.bottles || []));
       localStorage.setItem('taj_pos_demo_shop_shared_stock_tx', JSON.stringify(payload.stockTx || []));
+      localStorage.setItem('taj_pos_demo_shop_shared_staff_accounts', JSON.stringify([]));
     } catch {}
   }, []);
 

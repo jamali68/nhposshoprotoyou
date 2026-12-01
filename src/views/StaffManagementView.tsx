@@ -51,7 +51,7 @@ export const StaffManagementView: React.FC = () => {
   const {
     currentUser,
     currentShop,
-    staffAccounts,
+    staffAccounts: rawStaffAccounts,
     addStaffAccount,
     updateStaffAccount,
     deleteStaffAccount,
@@ -63,6 +63,9 @@ export const StaffManagementView: React.FC = () => {
   } = usePOS();
 
   const shopId = currentShop?.id || currentUser?.shopId || 'default';
+  const staffAccounts = rawStaffAccounts.filter(
+    acc => acc && (!acc.shop_id || acc.shop_id === shopId)
+  );
   const isStoreAdmin = Boolean(currentUser?.isGoogleUser || currentUser?.role === 'admin' || currentUser?.role === 'super_admin');
 
   // Active sub-tab: 'accounts' or 'permissions'
