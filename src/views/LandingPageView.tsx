@@ -383,6 +383,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
       const maxStaff = typeof def.maxStaffUsers === 'number' ? def.maxStaffUsers : fallbackStaff;
       const breakdown = superAdminService.getPackagePermissionsBreakdown(tier, undefined, false);
       const unlockedCount = breakdown.filter(row => row.unlocked).length;
+      const driveBreakdownRow = breakdown.find(row => row.id === 'google_drive_vault');
+      const allowDriveVault = Boolean(driveBreakdownRow?.unlocked);
 
       return {
         tier,
@@ -396,7 +398,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
         autoSyncMinutes: def.autoSyncIntervalMinutes,
         dailyBypassLimit: def.dailyManualBypassLimit,
         maxStaff,
-        allowDriveVault: def.allowGoogleDriveVault !== false,
+        allowDriveVault,
         breakdown,
         unlockedCount,
         totalPermissions: breakdown.length
@@ -940,9 +942,15 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                         <div className="flex items-center justify-between gap-2 text-xs font-semibold">
                           <span className={isPro ? 'text-amber-400' : 'text-[#1E5631]'}>
                             {isPro
-                              ? 'Full Suite · Google Drive Vault Included'
+                              ? pkg.allowDriveVault
+                                ? 'Full Suite · Google Drive Vault Included'
+                                : 'Full Suite · High-Speed Multi-Staff'
                               : isBasic
-                              ? 'Popular for Growing Shops'
+                              ? pkg.allowDriveVault
+                                ? 'Growing Shops · Google Drive Included'
+                                : 'Popular for Growing Shops'
+                              : pkg.allowDriveVault
+                              ? 'Starter Counter · Google Drive Included'
                               : 'Starter Solo Counter'}
                           </span>
                           <span
@@ -1036,20 +1044,21 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                           </dd>
                         </div>
                         <div className="flex items-center justify-between gap-3">
-                          <dt className={isPro ? 'text-slate-300' : 'text-slate-600'}>
-                            Google Drive Receipt Vault
+                          <dt className={`inline-flex items-center gap-1.5 ${isPro ? 'text-slate-300' : 'text-slate-600'}`}>
+                            <GoogleDriveLogo className="w-3.5 h-3.5 shrink-0" />
+                            <span>Google Drive Receipt Vault</span>
                           </dt>
                           <dd className="inline-flex items-center gap-1.5 font-semibold">
                             {pkg.allowDriveVault ? (
                               <>
-                                <Check className="w-4 h-4 text-emerald-500" />
+                                <Check className="w-4 h-4 text-emerald-500" strokeWidth={3} />
                                 <span className={isPro ? 'text-emerald-300' : 'text-[#1E5631]'}>
                                   Included
                                 </span>
                               </>
                             ) : (
                               <>
-                                <X className="w-4 h-4 text-rose-500" />
+                                <X className="w-4 h-4 text-rose-500" strokeWidth={2.75} />
                                 <span className={isPro ? 'text-rose-300' : 'text-rose-600'}>
                                   Locked
                                 </span>
