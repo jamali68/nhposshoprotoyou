@@ -187,6 +187,13 @@ export function isTrustedOrigin(originStr, event) {
   }
 
   const host = parsed.hostname.toLowerCase();
+  const isLocalhost = host === 'localhost' || host === '127.0.0.1';
+
+  // Require HTTPS for all non-localhost origins (rejects plain http:// downgrade origins)
+  if (!isLocalhost && parsed.protocol !== 'https:') {
+    return false;
+  }
+
   const reqHostHeader = String(
     event?.headers?.['x-forwarded-host'] || event?.headers?.host || event?.headers?.Host || ''
   )
@@ -200,17 +207,23 @@ export function isTrustedOrigin(originStr, event) {
   }
 
   // 2. Local development (localhost / 127.0.0.1)
-  if (host === 'localhost' || host === '127.0.0.1') {
+  if (isLocalhost) {
     return true;
   }
 
-  // 3. Strictly authorized NH POS production & preview domains ONLY
+  // 3. Strictly authorized exact NH POS production & preview domains ONLY (zero substring wildcards)
+  const EXACT_TRUSTED_HOSTS = new Set([
+    'nhposshop.netlify.app',
+    'www.nhposshop.netlify.app',
+    'jamali68.github.io',
+    'taj-pos-sadiqabad.web.app',
+    'taj-pos-sadiqabad.firebaseapp.com'
+  ]);
+
   if (
-    host === 'jamali68.github.io' ||
-    host === 'taj-pos-sadiqabad.web.app' ||
-    host === 'taj-pos-sadiqabad.firebaseapp.com' ||
-    (host.endsWith('.run.app') && (host.startsWith('ais-dev-') || host.startsWith('ais-pre-'))) ||
-    (host.endsWith('.netlify.app') && (host.includes('nh-pos') || host.includes('taj-pos') || host.includes('jamali')))
+    EXACT_TRUSTED_HOSTS.has(host) ||
+    /^(?:deploy-preview-\d+--|[a-f0-9]{24}--)nhposshop\.netlify\.app$/.test(host) ||
+    /^ais-(?:dev|pre)-[a-z0-9-]+\.run\.app$/.test(host)
   ) {
     return true;
   }
@@ -231,9 +244,11 @@ export function buildSecurityHeaders(event, allowedMethods = 'GET, POST, OPTIONS
     'Access-Control-Allow-Headers':
       'Content-Type, Authorization, X-Requested-With, X-NH-Timestamp, X-NH-Nonce, X-NH-PoW',
     'Access-Control-Allow-Methods': allowedMethods,
-    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
     'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': 'SAMEORIGIN',
+    'X-Frame-Options': 'DENY',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'X-Robots-Tag': 'noindex, nofollow, noarchive',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Cache-Control': 'no-store, no-cache, must-revalidate, private',
     Pragma: 'no-cache',
@@ -244,7 +259,7 @@ export function buildSecurityHeaders(event, allowedMethods = 'GET, POST, OPTIONS
 /**
  * Layer 10B: Perimeter Origin, Referer, Cross-Site & Content-Type Firewall
  * Blocks unknown/external origins on ALL HTTP methods (including OPTIONS, GET, POST)
- * and rejects non-JSON POST payloads (blocks cross-site HTML form POST attacks).
+ * and strictly requires application/json on POST payloads (blocks cross-site HTML form POST attacks).
  */
 export function verifyRequestPerimeter(event) {
   const headers = event?.headers || {};
@@ -298,7 +313,7 @@ export function verifyRequestPerimeter(event) {
 
   if (method === 'POST') {
     const contentType = getHeader('content-type').toLowerCase();
-    if (contentType && !contentType.startsWith('application/json')) {
+    if (!contentType || !contentType.startsWith('application/json')) {
       return {
         allowed: false,
         statusCode: 415,

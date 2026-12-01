@@ -52,7 +52,29 @@ export const WholesalerBillsView: React.FC = () => {
   const userWithShop = { ...currentUser, shopId: currentShop?.id || currentUser?.shopId };
 
   const [search, setSearch] = useState<string>('');
+  const [showSuggestions, setShowSuggestions] = useState<boolean>(false);
+  const [selectedWholesalerId, setSelectedWholesalerId] = useState<string | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState<boolean>(false);
+
+  const selectSuggestedWholesaler = (w: WholesalerBill) => {
+    setSearch(w.customer_name);
+    setSelectedWholesalerId(w.id);
+    setShowSuggestions(false);
+    setHighlightedId(w.id);
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setTimeout(() => {
+      const el = document.getElementById(`wholesaler-card-${w.id}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 80);
+    setTimeout(() => {
+      setHighlightedId(prev => (prev === w.id ? null : prev));
+    }, 3500);
+  };
 
   // New Wholesaler Form
   const [name, setName] = useState<string>('');
@@ -195,16 +217,31 @@ export const WholesalerBillsView: React.FC = () => {
   const activeCount = wholesalers.filter(w => w.remaining_balance > 0).length;
   const inactiveCount = wholesalers.filter(w => w.remaining_balance <= 0).length;
 
-  const filteredList = wholesalers.filter(w => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
+  const suggestionMatches = wholesalers.filter(w => {
+    const q = search.trim().toLowerCase();
+    if (!q) return false;
     return (
       w.customer_name.toLowerCase().includes(q) ||
       (w.invoice_number && w.invoice_number.toLowerCase().includes(q)) ||
       (w.agency_dealer_number && w.agency_dealer_number.toLowerCase().includes(q)) ||
+      (w.supplier_number && w.supplier_number.toLowerCase().includes(q)) ||
       w.remaining_balance.toString().includes(q)
     );
   });
+
+  const filteredList = selectedWholesalerId
+    ? wholesalers.filter(w => w.id === selectedWholesalerId)
+    : wholesalers.filter(w => {
+        if (!search.trim()) return true;
+        const q = search.toLowerCase();
+        return (
+          w.customer_name.toLowerCase().includes(q) ||
+          (w.invoice_number && w.invoice_number.toLowerCase().includes(q)) ||
+          (w.agency_dealer_number && w.agency_dealer_number.toLowerCase().includes(q)) ||
+          (w.supplier_number && w.supplier_number.toLowerCase().includes(q)) ||
+          w.remaining_balance.toString().includes(q)
+        );
+      });
 
   const handleAddWholesaler = (e: React.FormEvent) => {
     e.preventDefault();
@@ -369,16 +406,96 @@ export const WholesalerBillsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Search Input */}
-      <div className="relative">
-        <Search className="w-4 h-4 text-blue-500 absolute left-3.5 top-3.5" />
+      {/* Search Input with Instant Auto-Suggest Dropdown */}
+      <div className="relative z-30">
+        <Search className="w-4 h-4 text-blue-500 absolute left-3.5 top-3.5 pointer-events-none" />
         <input
           type="text"
           value={search}
-          onChange={e => setSearch(e.target.value)}
+          onFocus={() => {
+            if (search.trim()) setShowSuggestions(true);
+          }}
+          onBlur={() => {
+            setTimeout(() => setShowSuggestions(false), 180);
+          }}
+          onChange={e => {
+            const val = e.target.value;
+            setSearch(val);
+            setSelectedWholesalerId(null);
+            setShowSuggestions(val.trim().length > 0);
+          }}
           placeholder="Search by name, amount, or invoice..."
-          className="w-full pl-10 pr-4 py-2.5 bg-white border-2 border-blue-500 rounded-xl font-medium text-xs shadow-xs focus:outline-none focus:border-blue-600"
+          className="w-full pl-10 pr-9 py-2.5 bg-white border-2 border-blue-500 rounded-xl font-medium text-xs shadow-xs focus:outline-none focus:border-blue-600"
         />
+        {search && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearch('');
+              setSelectedWholesalerId(null);
+              setShowSuggestions(false);
+            }}
+            aria-label="Clear search"
+            className="absolute right-2.5 top-2.5 p-1 text-slate-400 hover:text-slate-700 rounded-full hover:bg-slate-100 transition-colors cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {/* Auto-Suggest Dropdown directly under Search Bar */}
+        {showSuggestions && search.trim().length > 0 && (
+          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border-2 border-blue-500/90 rounded-2xl shadow-xl max-h-64 overflow-y-auto divide-y divide-slate-100 z-40 animate-in fade-in zoom-in-95 duration-150">
+            <div className="px-3 py-1.5 bg-blue-50/80 text-[10px] font-black uppercase tracking-wider text-blue-700 flex items-center justify-between">
+              <span>Auto-Suggest Accounts ({suggestionMatches.length})</span>
+              <span>Click to Open</span>
+            </div>
+            {suggestionMatches.length > 0 ? (
+              suggestionMatches.slice(0, 10).map(w => {
+                const isClear = w.remaining_balance <= 0;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onMouseDown={e => {
+                      e.preventDefault();
+                      selectSuggestedWholesaler(w);
+                    }}
+                    onClick={() => selectSuggestedWholesaler(w)}
+                    className="w-full px-3.5 py-2.5 text-left hover:bg-blue-50/70 active:bg-blue-100/70 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-black text-xs text-slate-900 truncate">
+                        {w.customer_name}
+                      </div>
+                      <div className="text-[10px] text-slate-500 flex items-center gap-2 flex-wrap">
+                        {w.invoice_number && <span className="font-mono">Inv: {w.invoice_number}</span>}
+                        {(w.agency_dealer_number || w.supplier_number) && (
+                          <span className="font-mono">{w.agency_dealer_number || w.supplier_number}</span>
+                        )}
+                        <span>Date: {w.created_date}</span>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      {isClear ? (
+                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                          Rs. 0 (Clear)
+                        </span>
+                      ) : (
+                        <div className="font-mono font-black text-xs text-rose-600">
+                          Rs. {w.remaining_balance.toLocaleString()}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            ) : (
+              <div className="px-3.5 py-3 text-center text-xs text-slate-400 font-medium">
+                No matching wholesaler found
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Toggle Add Wholesaler Form Button */}
@@ -469,15 +586,36 @@ export const WholesalerBillsView: React.FC = () => {
 
       {/* Accounts List */}
       <div className="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/80 space-y-3">
-        <h3 className="font-black text-sm text-slate-800">Payables Ledger ({filteredList.length})</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-black text-sm text-slate-800">Payables Ledger ({filteredList.length})</h3>
+          {selectedWholesalerId && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedWholesalerId(null);
+                setSearch('');
+              }}
+              className="text-[11px] font-bold text-blue-600 hover:underline cursor-pointer"
+            >
+              Show All ({wholesalers.length})
+            </button>
+          )}
+        </div>
 
         <div className="divide-y divide-slate-100">
           {filteredList.length > 0 ? (
             filteredList.map(w => {
               const isPaid = w.remaining_balance <= 0;
+              const isHighlighted = highlightedId === w.id;
               const { totalBill: lifetimeBill, totalPaid } = getWholesalerLifetimeTotals(w);
               return (
-                <div key={w.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div
+                  key={w.id}
+                  id={`wholesaler-card-${w.id}`}
+                  className={`py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs transition-all duration-300 ${
+                    isHighlighted ? 'bg-blue-50/80 -mx-2 px-2 rounded-xl ring-2 ring-blue-500' : ''
+                  }`}
+                >
                   {/* Info Column */}
                   <div className="flex-1 min-w-0 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">

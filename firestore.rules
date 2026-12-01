@@ -158,6 +158,11 @@ service cloud.firestore {
             hasNoEscalatedRole(data)
             && (!('is_active' in data) || data.is_active == true)
             && (!('package_type' in data) || data.package_type == 'free')
+            && !('package_activated_at' in data)
+            && !('package_expires_at' in data)
+            && !('package_duration_preset' in data)
+            && !('package_duration_label' in data)
+            && (!('package_is_trial' in data) || data.package_is_trial == false)
             && (!('max_staff_users' in data) || data.max_staff_users == null || (data.max_staff_users is number && data.max_staff_users >= 0 && data.max_staff_users <= 5))
             && (!('daily_manual_bypass_limit' in data) || data.daily_manual_bypass_limit == null || (data.daily_manual_bypass_limit is number && data.daily_manual_bypass_limit >= 0 && data.daily_manual_bypass_limit <= 50))
             && (!('auto_sync_interval_minutes' in data) || data.auto_sync_interval_minutes == null || (data.auto_sync_interval_minutes is number && data.auto_sync_interval_minutes >= 15 && data.auto_sync_interval_minutes <= 1440))
@@ -166,12 +171,12 @@ service cloud.firestore {
         );
     }
 
-    // Prevents non-Super-Admin from resetting daily manual bypass usedCount backwards on the same date
+    // Prevents non-Super-Admin from resetting daily manual bypass usedCount backwards or forging package dates inside daily_bypass_state
     function isValidBypassStateUpdate(prevData, nextData) {
       return !('daily_bypass_state' in nextData.diff(prevData).affectedKeys())
         || (
           nextData.daily_bypass_state is map
-          && nextData.daily_bypass_state.keys().size() <= 12
+          && nextData.daily_bypass_state.keys().size() <= 16
           && ('date' in nextData.daily_bypass_state && nextData.daily_bypass_state.date is string && nextData.daily_bypass_state.date.size() == 10)
           && ('usedCount' in nextData.daily_bypass_state && nextData.daily_bypass_state.usedCount is number && nextData.daily_bypass_state.usedCount >= 0 && nextData.daily_bypass_state.usedCount <= 1000)
           && (!('dailyLimit' in nextData.daily_bypass_state) || (
@@ -182,6 +187,27 @@ service cloud.firestore {
                 ? prevData.daily_manual_bypass_limit
                 : 1000
             )
+          ))
+          && (!('packageType' in nextData.daily_bypass_state) || (
+            ('package_type' in prevData && nextData.daily_bypass_state.packageType == prevData.package_type)
+            || (!('package_type' in prevData) && nextData.daily_bypass_state.packageType == 'free')
+          ))
+          && (!('packageActivatedAt' in nextData.daily_bypass_state) || nextData.daily_bypass_state.packageActivatedAt == null || (
+            'package_activated_at' in prevData && nextData.daily_bypass_state.packageActivatedAt == prevData.package_activated_at
+          ))
+          && (!('packageExpiresAt' in nextData.daily_bypass_state) || nextData.daily_bypass_state.packageExpiresAt == null || (
+            'package_expires_at' in prevData && nextData.daily_bypass_state.packageExpiresAt == prevData.package_expires_at
+          ))
+          && (!('packageIsTrial' in nextData.daily_bypass_state) || nextData.daily_bypass_state.packageIsTrial == false || (
+            'package_is_trial' in prevData && nextData.daily_bypass_state.packageIsTrial == prevData.package_is_trial
+          ))
+          && (!('packageDurationPreset' in nextData.daily_bypass_state) || nextData.daily_bypass_state.packageDurationPreset == null || (
+            ('package_duration_preset' in prevData && nextData.daily_bypass_state.packageDurationPreset == prevData.package_duration_preset)
+            || (!('package_duration_preset' in prevData) && nextData.daily_bypass_state.packageDurationPreset == '1m')
+          ))
+          && (!('packageDurationLabel' in nextData.daily_bypass_state) || nextData.daily_bypass_state.packageDurationLabel == null || (
+            ('package_duration_label' in prevData && nextData.daily_bypass_state.packageDurationLabel == prevData.package_duration_label)
+            || (!('package_duration_label' in prevData) && nextData.daily_bypass_state.packageDurationLabel is string && nextData.daily_bypass_state.packageDurationLabel.size() <= 64)
           ))
           && (
             !('daily_bypass_state' in prevData)
@@ -206,6 +232,11 @@ service cloud.firestore {
           'created_at',
           'is_active',
           'package_type',
+          'package_activated_at',
+          'package_expires_at',
+          'package_duration_preset',
+          'package_duration_label',
+          'package_is_trial',
           'max_staff_users',
           'auto_sync_interval_minutes',
           'daily_manual_bypass_limit',

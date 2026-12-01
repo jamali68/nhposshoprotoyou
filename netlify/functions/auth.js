@@ -104,6 +104,14 @@ export async function handler(event) {
         body: JSON.stringify({ success: false, error: 'Automated client blocked by NH Security Shield.' })
       };
     }
+    const burst = checkIpBurstLimit(getClientIp(event), 30, 60 * 1000);
+    if (!burst.allowed) {
+      return {
+        statusCode: 429,
+        headers: HEADERS,
+        body: JSON.stringify({ success: false, error: burst.error })
+      };
+    }
     return {
       statusCode: 200,
       headers: HEADERS,

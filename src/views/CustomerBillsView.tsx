@@ -54,7 +54,29 @@ export const CustomerBillsView: React.FC = () => {
   const userWithShop = { ...currentUser, shopId: currentShop?.id || currentUser?.shopId };
 
   const [search, setSearch] = useState<string>('');
+  const [showSuggestions, setShowSuggestions] = useState<boolean>(false);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState<boolean>(false);
+
+  const selectSuggestedCustomer = (c: CustomerBill) => {
+    setSearch(c.customer_name);
+    setSelectedCustomerId(c.id);
+    setShowSuggestions(false);
+    setHighlightedId(c.id);
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setTimeout(() => {
+      const el = document.getElementById(`customer-card-${c.id}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 80);
+    setTimeout(() => {
+      setHighlightedId(prev => (prev === c.id ? null : prev));
+    }, 3500);
+  };
 
   // New Customer Form State
   const [name, setName] = useState<string>('');
@@ -187,9 +209,9 @@ export const CustomerBillsView: React.FC = () => {
   const activeCount = customers.filter(c => c.remaining_balance > 0).length;
   const inactiveCount = customers.filter(c => c.remaining_balance <= 0).length;
 
-  const filteredList = customers.filter(c => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
+  const suggestionMatches = customers.filter(c => {
+    const q = search.trim().toLowerCase();
+    if (!q) return false;
     return (
       c.customer_name.toLowerCase().includes(q) ||
       (c.phone_number && c.phone_number.toLowerCase().includes(q)) ||
@@ -198,6 +220,20 @@ export const CustomerBillsView: React.FC = () => {
       c.remaining_balance.toString().includes(q)
     );
   });
+
+  const filteredList = selectedCustomerId
+    ? customers.filter(c => c.id === selectedCustomerId)
+    : customers.filter(c => {
+        if (!search.trim()) return true;
+        const q = search.toLowerCase();
+        return (
+          c.customer_name.toLowerCase().includes(q) ||
+          (c.phone_number && c.phone_number.toLowerCase().includes(q)) ||
+          (c.invoice_number && c.invoice_number.toLowerCase().includes(q)) ||
+          (c.address && c.address.toLowerCase().includes(q)) ||
+          c.remaining_balance.toString().includes(q)
+        );
+      });
 
   const handleAddCustomer = (e: React.FormEvent) => {
     e.preventDefault();
@@ -366,16 +402,94 @@ export const CustomerBillsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Search Input */}
-      <div className="relative">
-        <Search className="w-4 h-4 text-emerald-500 absolute left-3.5 top-3.5" />
+      {/* Search Input with Instant Auto-Suggest Dropdown */}
+      <div className="relative z-30">
+        <Search className="w-4 h-4 text-emerald-500 absolute left-3.5 top-3.5 pointer-events-none" />
         <input
           type="text"
           value={search}
-          onChange={e => setSearch(e.target.value)}
+          onFocus={() => {
+            if (search.trim()) setShowSuggestions(true);
+          }}
+          onBlur={() => {
+            setTimeout(() => setShowSuggestions(false), 180);
+          }}
+          onChange={e => {
+            const val = e.target.value;
+            setSearch(val);
+            setSelectedCustomerId(null);
+            setShowSuggestions(val.trim().length > 0);
+          }}
           placeholder="Search by name, amount, or invoice..."
-          className="w-full pl-10 pr-4 py-2.5 bg-white border-2 border-emerald-500 rounded-xl font-medium text-xs shadow-xs focus:outline-none focus:border-emerald-600"
+          className="w-full pl-10 pr-9 py-2.5 bg-white border-2 border-emerald-500 rounded-xl font-medium text-xs shadow-xs focus:outline-none focus:border-emerald-600"
         />
+        {search && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearch('');
+              setSelectedCustomerId(null);
+              setShowSuggestions(false);
+            }}
+            aria-label="Clear search"
+            className="absolute right-2.5 top-2.5 p-1 text-slate-400 hover:text-slate-700 rounded-full hover:bg-slate-100 transition-colors cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {/* Auto-Suggest Dropdown directly under Search Bar */}
+        {showSuggestions && search.trim().length > 0 && (
+          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border-2 border-emerald-500/90 rounded-2xl shadow-xl max-h-64 overflow-y-auto divide-y divide-slate-100 z-40 animate-in fade-in zoom-in-95 duration-150">
+            <div className="px-3 py-1.5 bg-emerald-50/80 text-[10px] font-black uppercase tracking-wider text-emerald-700 flex items-center justify-between">
+              <span>Auto-Suggest Customers ({suggestionMatches.length})</span>
+              <span>Click to Open</span>
+            </div>
+            {suggestionMatches.length > 0 ? (
+              suggestionMatches.slice(0, 10).map(c => {
+                const isClear = c.remaining_balance <= 0;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onMouseDown={e => {
+                      e.preventDefault();
+                      selectSuggestedCustomer(c);
+                    }}
+                    onClick={() => selectSuggestedCustomer(c)}
+                    className="w-full px-3.5 py-2.5 text-left hover:bg-emerald-50/70 active:bg-emerald-100/70 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-black text-xs text-slate-900 truncate">
+                        {c.customer_name}
+                      </div>
+                      <div className="text-[10px] text-slate-500 flex items-center gap-2 flex-wrap">
+                        {c.phone_number && <span className="font-mono">{c.phone_number}</span>}
+                        {c.invoice_number && <span className="font-mono">Inv: {c.invoice_number}</span>}
+                        {c.address && <span className="truncate max-w-[140px]">{c.address}</span>}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      {isClear ? (
+                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                          Rs. 0 (Clear)
+                        </span>
+                      ) : (
+                        <div className="font-mono font-black text-xs text-rose-600">
+                          Rs. {c.remaining_balance.toLocaleString()}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            ) : (
+              <div className="px-3.5 py-3 text-center text-xs text-slate-400 font-medium">
+                No matching customer found
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Toggle Add Customer Button */}
@@ -475,14 +589,35 @@ export const CustomerBillsView: React.FC = () => {
 
       {/* Customers List */}
       <div className="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/80 space-y-3">
-        <h3 className="font-black text-sm text-slate-800">Receivables Ledger ({filteredList.length})</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-black text-sm text-slate-800">Receivables Ledger ({filteredList.length})</h3>
+          {selectedCustomerId && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCustomerId(null);
+                setSearch('');
+              }}
+              className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
+            >
+              Show All ({customers.length})
+            </button>
+          )}
+        </div>
 
         <div className="divide-y divide-slate-100">
           {filteredList.length > 0 ? (
             filteredList.map(c => {
               const isPaid = c.remaining_balance <= 0;
+              const isHighlighted = highlightedId === c.id;
               return (
-                <div key={c.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div
+                  key={c.id}
+                  id={`customer-card-${c.id}`}
+                  className={`py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs transition-all duration-300 ${
+                    isHighlighted ? 'bg-emerald-50/80 -mx-2 px-2 rounded-xl ring-2 ring-emerald-500' : ''
+                  }`}
+                >
                   {/* Info Column */}
                   <div className="flex-1 min-w-0 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">

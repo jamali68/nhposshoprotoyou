@@ -630,7 +630,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                   <a
                     href={buildWhatsAppLink('Assalam o Alaikum! I visited NH POS Shop website and want details about packages.')}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 font-semibold text-slate-800 hover:text-[#1E5631] transition-colors"
                   >
                     <MessageCircle className="w-4 h-4 text-[#1E5631]" />
@@ -1138,7 +1138,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                             `Assalam o Alaikum! I want to activate the ${pkg.label} (PKR ${pkg.effectivePrice.toLocaleString()}/month) or a 7-Day Trial on NH POS Shop.`
                           )}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className={`w-full py-3 px-4 rounded-lg text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap ${
                             isPro
                               ? 'bg-[#1E5631] hover:bg-[#15803D] text-white'
@@ -1358,7 +1358,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                         'Assalam o Alaikum! I would like to get started with NH POS Shop.'
                       )}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="flex-1 py-3 px-4 bg-[#1E5631] hover:bg-[#164225] text-white text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
                     >
                       <MessageCircle className="w-4 h-4" />
@@ -1523,7 +1523,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                       <a
                         href={leadSubmittedUrl}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#1E5631] hover:bg-[#164225] text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors"
                       >
                         <MessageCircle className="w-4 h-4" />
@@ -1575,7 +1575,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
               <a
                 href={buildWhatsAppLink('Assalam o Alaikum! I need help with NH POS Shop.')}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="font-landing-mono font-semibold text-slate-700 hover:text-[#1E5631]"
               >
                 {CONTACT_DISPLAY}
