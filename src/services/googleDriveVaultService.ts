@@ -60,10 +60,35 @@ export interface DriveStorageQuotaInfo {
 
 export interface DriveQuotaResult {
   quota: DriveStorageQuotaInfo | null;
-  errorCode?: 'expired' | 'missing_scope' | 'api_disabled' | 'unknown';
+  errorCode?: 'expired' | 'missing_scope' | 'api_disabled' | 'offline' | 'unknown';
   errorMessage?: string;
   apiEnableUrl?: string;
 }
+
+export interface PendingDriveUploadItem {
+  id: string;
+  shopId: string;
+  shopName: string;
+  posUserKey: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadBlob: Blob;
+  previewDataUrl: string;
+  title: string;
+  category: ReceiptCategory;
+  amount: number;
+  transactionDate: string;
+  referenceNote: string;
+  uploadedByUsername: string;
+  uploadedByName: string;
+  uploadedByRole: string;
+  uploaderDriveEmail: string;
+  storeOwnerEmail?: string | null;
+  queuedAt: string;
+}
+
+export const DRIVE_PENDING_QUEUE_EVENT = 'nh-pos-drive-pending-queue-updated';
 
 export interface ConnectedStaffDriveAccount {
   userKey: string; // e.g. "NH-sharafat" or "admin"
@@ -710,9 +735,28 @@ export const disconnectDriveVaultExplicitly = async (
  * Fetches live 15GB Google Drive Storage Quota & User Profile from Google Drive API v3
  * AND returns exact diagnostic info if Google Drive API is disabled or scope was denied.
  */
+export function isNetworkOfflineError(err?: any): boolean {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    code === 'auth/network-request-failed' ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('err_internet_disconnected') ||
+    msg.includes('err_network') ||
+    msg.includes('load failed') ||
+    msg.includes('offline')
+  );
+}
+
 export async function fetchDriveStorageQuotaWithDiagnostics(
   accessToken?: string | null
 ): Promise<DriveQuotaResult> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { quota: null, errorCode: 'offline' };
+  }
   const token = accessToken || cachedAccessToken;
   if (!token) return { quota: null, errorCode: 'expired' };
 
@@ -757,6 +801,9 @@ export async function fetchDriveStorageQuotaWithDiagnostics(
       }
     };
   } catch (err: any) {
+    if (isNetworkOfflineError(err)) {
+      return { quota: null, errorCode: 'offline' };
+    }
     console.warn('fetchDriveStorageQuota notice:', err);
     return {
       quota: null,
@@ -1363,4 +1410,362 @@ export async function syncConnectedStaffDriveAccountsFromCloud(
   } catch {
     return local;
   }
+}
+
+/* ==================== OFFLINE PENDING SCREENSHOT UPLOAD QUEUE (IndexedDB) ==================== */
+
+const OFFLINE_QUEUE_DB_NAME = 'nh_pos_drive_offline_queue_v1';
+const OFFLINE_QUEUE_STORE_NAME = 'pending_uploads';
+let isProcessingOfflineQueue = false;
+
+function dispatchPendingQueueUpdated(detail?: { uploadedCount?: number; shopId?: string }): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(DRIVE_PENDING_QUEUE_EVENT, { detail }));
+    }
+  } catch {}
+}
+
+function openOfflineQueueDB(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB is unavailable'));
+      return;
+    }
+    const req = indexedDB.open(OFFLINE_QUEUE_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const idb = req.result;
+      if (!idb.objectStoreNames.contains(OFFLINE_QUEUE_STORE_NAME)) {
+        const store = idb.createObjectStore(OFFLINE_QUEUE_STORE_NAME, { keyPath: 'id' });
+        store.createIndex('shopId', 'shopId', { unique: false });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('Failed to open offline upload queue DB'));
+  });
+}
+
+export async function listPendingDriveUploads(shopId?: string): Promise<PendingDriveUploadItem[]> {
+  try {
+    const idb = await openOfflineQueueDB();
+    return await new Promise<PendingDriveUploadItem[]>((resolve, reject) => {
+      const tx = idb.transaction(OFFLINE_QUEUE_STORE_NAME, 'readonly');
+      const store = tx.objectStore(OFFLINE_QUEUE_STORE_NAME);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const items = (Array.isArray(req.result) ? req.result : []) as PendingDriveUploadItem[];
+        const filtered = shopId ? items.filter(it => it.shopId === shopId) : items;
+        filtered.sort((a, b) => (a.queuedAt || '').localeCompare(b.queuedAt || ''));
+        resolve(filtered);
+      };
+      req.onerror = () => reject(req.error);
+      tx.oncomplete = () => idb.close();
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function removePendingDriveUpload(id: string, shopId?: string): Promise<void> {
+  try {
+    const idb = await openOfflineQueueDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = idb.transaction(OFFLINE_QUEUE_STORE_NAME, 'readwrite');
+      tx.objectStore(OFFLINE_QUEUE_STORE_NAME).delete(id);
+      tx.oncomplete = () => {
+        idb.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        idb.close();
+        reject(tx.error);
+      };
+    });
+    dispatchPendingQueueUpdated({ shopId });
+  } catch (err) {
+    console.warn('removePendingDriveUpload notice:', err);
+  }
+}
+
+export async function enqueueOfflineDriveUpload(params: {
+  shopId: string;
+  shopName: string;
+  posUserKey: string;
+  file: File;
+  title: string;
+  category: ReceiptCategory;
+  amount: number;
+  transactionDate: string;
+  referenceNote?: string;
+  uploadedByUsername: string;
+  uploadedByName: string;
+  uploadedByRole: string;
+  uploaderDriveEmail: string;
+  storeOwnerEmail?: string | null;
+}): Promise<PendingDriveUploadItem> {
+  const { uploadBlob, previewDataUrl } = await prepareReceiptImageForVault(params.file);
+  const safeCategory = VALID_RECEIPT_CATEGORIES.includes(params.category) ? params.category : 'other';
+  const safeTitle = (params.title || 'Receipt').replace(/[^a-zA-Z0-9_\-\u0600-\u06FF ]/g, '').trim() || 'Receipt';
+  const cleanFileName = `${params.transactionDate}_${safeCategory.toUpperCase()}_${safeTitle}_Rs${params.amount || 0}_${params.uploadedByUsername || 'admin'}.jpg`;
+
+  const item: PendingDriveUploadItem = {
+    id: `pending_drv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    shopId: params.shopId,
+    shopName: params.shopName,
+    posUserKey: params.posUserKey,
+    fileName: cleanFileName,
+    mimeType: 'image/jpeg',
+    sizeBytes: uploadBlob.size || params.file.size || 0,
+    uploadBlob,
+    previewDataUrl,
+    title: params.title.trim() || 'Receipt Screenshot',
+    category: safeCategory,
+    amount: Number(params.amount) || 0,
+    transactionDate: params.transactionDate,
+    referenceNote: params.referenceNote?.trim() || '',
+    uploadedByUsername: params.uploadedByUsername,
+    uploadedByName: params.uploadedByName,
+    uploadedByRole: params.uploadedByRole,
+    uploaderDriveEmail: (params.uploaderDriveEmail || '').toLowerCase().trim(),
+    storeOwnerEmail: params.storeOwnerEmail || null,
+    queuedAt: new Date().toISOString()
+  };
+
+  const idb = await openOfflineQueueDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = idb.transaction(OFFLINE_QUEUE_STORE_NAME, 'readwrite');
+    tx.objectStore(OFFLINE_QUEUE_STORE_NAME).put(item);
+    tx.oncomplete = () => {
+      idb.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      idb.close();
+      reject(tx.error);
+    };
+  });
+
+  dispatchPendingQueueUpdated({ shopId: params.shopId });
+  return item;
+}
+
+async function uploadPreparedPendingItemToGoogleDrive(
+  item: PendingDriveUploadItem,
+  accessToken: string
+): Promise<DriveReceiptRecord> {
+  const folderId = await ensureDriveVaultFolder(item.shopName, accessToken);
+  const safeCategory = VALID_RECEIPT_CATEGORIES.includes(item.category) ? item.category : 'other';
+
+  const metadata = {
+    name: item.fileName,
+    mimeType: 'image/jpeg',
+    parents: [folderId],
+    description: JSON.stringify({
+      shopId: item.shopId,
+      title: item.title,
+      category: safeCategory,
+      amount: item.amount,
+      transactionDate: item.transactionDate,
+      referenceNote: item.referenceNote || '',
+      uploadedByUsername: item.uploadedByUsername,
+      uploadedByName: item.uploadedByName,
+      uploadedByRole: item.uploadedByRole,
+      uploaderDriveEmail: item.uploaderDriveEmail
+    })
+  };
+
+  const boundary = 'nhpos_drive_vault_boundary_' + Date.now().toString(36);
+  const metaPart =
+    `--${boundary}\r\n` +
+    'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+    JSON.stringify(metadata) +
+    `\r\n--${boundary}\r\n` +
+    'Content-Type: image/jpeg\r\n\r\n';
+  const closePart = `\r\n--${boundary}--`;
+
+  const multipartBody = new Blob([metaPart, item.uploadBlob, closePart], {
+    type: `multipart/related; boundary=${boundary}`
+  });
+
+  const uploadRes = await fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,createdTime,webViewLink,webContentLink,thumbnailLink',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`
+      },
+      body: multipartBody
+    }
+  );
+
+  if (!uploadRes.ok) {
+    const parsed = await parseGoogleDriveApiError(
+      uploadRes,
+      'گوگل ڈرائیو اپلوڈ میں مسئلہ پیش آیا'
+    );
+    const err: any = new Error(parsed.message);
+    err.errorCode = parsed.code;
+    err.apiEnableUrl = parsed.apiEnableUrl;
+    throw err;
+  }
+
+  const driveFile = await uploadRes.json();
+  const driveFileId = String(driveFile.id || '');
+
+  const ownerEmail = (item.storeOwnerEmail || '').trim().toLowerCase();
+  const uploaderEmail = (item.uploaderDriveEmail || '').trim().toLowerCase();
+  if (
+    driveFileId &&
+    ownerEmail &&
+    ownerEmail.includes('@') &&
+    ownerEmail !== uploaderEmail &&
+    ownerEmail !== 'demo@tajpos.com'
+  ) {
+    fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}/permissions?sendNotificationEmail=false`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          role: 'reader',
+          type: 'user',
+          emailAddress: ownerEmail
+        })
+      }
+    ).catch(() => {});
+  }
+
+  const receiptId = `drv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const record: DriveReceiptRecord = {
+    id: receiptId,
+    recordType: 'drive_receipt_vault',
+    shopId: item.shopId,
+    driveFileId,
+    driveFolderId: folderId,
+    fileName: item.fileName,
+    mimeType: 'image/jpeg',
+    sizeBytes: Number(driveFile.size) || item.sizeBytes,
+    title: item.title,
+    category: safeCategory,
+    amount: Number(item.amount) || 0,
+    transactionDate: item.transactionDate,
+    referenceNote: item.referenceNote || '',
+    uploadedByUsername: item.uploadedByUsername,
+    uploadedByName: item.uploadedByName,
+    uploadedByRole: item.uploadedByRole,
+    uploaderDriveEmail: uploaderEmail,
+    webViewLink: driveFile.webViewLink || `https://drive.google.com/file/d/${driveFileId}/view`,
+    webContentLink: driveFile.webContentLink || `https://drive.google.com/uc?export=view&id=${driveFileId}`,
+    thumbnailLink: driveFile.thumbnailLink || `https://drive.google.com/thumbnail?id=${driveFileId}&sz=w1000`,
+    previewDataUrl: item.previewDataUrl,
+    createdAt: driveFile.createdTime || new Date().toISOString()
+  };
+
+  saveLocalReceiptRecord(item.shopId, record);
+
+  try {
+    await setDoc(
+      doc(db, 'shops', item.shopId, 'auth_audit_logs', receiptId),
+      record,
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('Firestore queued receipt metadata sync note:', err);
+  }
+
+  return record;
+}
+
+export async function processPendingDriveUploads(options?: {
+  shopId?: string;
+  accessToken?: string | null;
+  onProgress?: (current: number, total: number) => void;
+}): Promise<{
+  uploaded: DriveReceiptRecord[];
+  remaining: number;
+  needsAuth: boolean;
+}> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    const existing = await listPendingDriveUploads(options?.shopId);
+    return { uploaded: [], remaining: existing.length, needsAuth: false };
+  }
+
+  if (isProcessingOfflineQueue) {
+    const existing = await listPendingDriveUploads(options?.shopId);
+    return { uploaded: [], remaining: existing.length, needsAuth: false };
+  }
+
+  isProcessingOfflineQueue = true;
+  const uploaded: DriveReceiptRecord[] = [];
+  let needsAuth = false;
+
+  try {
+    const queue = await listPendingDriveUploads(options?.shopId);
+    if (queue.length === 0) {
+      return { uploaded: [], remaining: 0, needsAuth: false };
+    }
+
+    for (let i = 0; i < queue.length; i++) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        break;
+      }
+      const item = queue[i];
+      if (options?.onProgress) {
+        options.onProgress(i + 1, queue.length);
+      }
+
+      const token =
+        options?.accessToken || (await getDriveAccessToken(item.shopId, item.posUserKey));
+      if (!token) {
+        needsAuth = true;
+        break;
+      }
+
+      try {
+        const record = await uploadPreparedPendingItemToGoogleDrive(item, token);
+        await removePendingDriveUpload(item.id, item.shopId);
+        uploaded.push(record);
+      } catch (err: any) {
+        if (isNetworkOfflineError(err)) {
+          break;
+        }
+        if (err?.errorCode === 'expired' || err?.errorCode === 'missing_scope') {
+          needsAuth = true;
+          break;
+        }
+        // Keep item in queue for retry on unexpected transient error
+        console.warn('Queued Drive upload retry pending:', err);
+        break;
+      }
+    }
+
+    const remainingList = await listPendingDriveUploads(options?.shopId);
+    if (uploaded.length > 0) {
+      dispatchPendingQueueUpdated({
+        uploadedCount: uploaded.length,
+        shopId: options?.shopId || uploaded[0]?.shopId
+      });
+    }
+    return {
+      uploaded,
+      remaining: remainingList.length,
+      needsAuth
+    };
+  } finally {
+    isProcessingOfflineQueue = false;
+  }
+}
+
+// Auto-upload any pending offline Google Drive screenshots as soon as the device comes back online,
+// even if the user navigated away from the Google Drive Vault screen!
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    setTimeout(() => {
+      processPendingDriveUploads().catch(() => {});
+    }, 1200);
+  });
 }

@@ -75,7 +75,14 @@ import {
   syncShopReceiptsFromCloud,
   loadConnectedStaffDriveAccounts,
   registerConnectedStaffDriveAccount,
-  syncConnectedStaffDriveAccountsFromCloud
+  syncConnectedStaffDriveAccountsFromCloud,
+  PendingDriveUploadItem,
+  DRIVE_PENDING_QUEUE_EVENT,
+  isNetworkOfflineError,
+  listPendingDriveUploads,
+  removePendingDriveUpload,
+  enqueueOfflineDriveUpload,
+  processPendingDriveUploads
 } from '../services/googleDriveVaultService';
 
 type VaultViewMode = 'grid_2' | 'grid_1' | 'grid_3' | 'list';
@@ -203,6 +210,11 @@ export const GoogleDriveVaultView: React.FC = () => {
   );
   const [staffAccounts, setStaffAccounts] = useState<ConnectedStaffDriveAccount[]>(() =>
     loadConnectedStaffDriveAccounts(shopId)
+  );
+  const [pendingUploads, setPendingUploads] = useState<PendingDriveUploadItem[]>([]);
+  const [isSyncingPendingQueue, setIsSyncingPendingQueue] = useState(false);
+  const [isOnlineState, setIsOnlineState] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
   );
 
   // Filters & Search
@@ -435,6 +447,15 @@ export const GoogleDriveVaultView: React.FC = () => {
 
       const activeToken = accessToken || (await getDriveAccessToken(shopId, currentUsername));
       if (activeToken) {
+        // Also flush any pending offline screenshots now that we are online with an active token
+        const flushRes = await processPendingDriveUploads({
+          shopId,
+          accessToken: activeToken
+        });
+        if (flushRes.uploaded.length > 0) {
+          setReceipts(loadLocalShopReceipts(shopId));
+        }
+
         const quotaRes = await fetchDriveStorageQuotaWithDiagnostics(activeToken);
         if (quotaRes.quota) {
           setQuotaInfo(quotaRes.quota);
@@ -470,6 +491,96 @@ export const GoogleDriveVaultView: React.FC = () => {
       if (!silent) setIsRefreshingCloud(false);
     }
   };
+
+  // Load offline pending upload queue & auto-flush when online or token refreshes
+  const refreshPendingQueue = async () => {
+    const list = await listPendingDriveUploads(shopId);
+    setPendingUploads(list);
+    return list;
+  };
+
+  const handleFlushPendingUploads = async (silent = false) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      if (!silent) {
+        showFeedback('info', 'اس وقت انٹرنیٹ آف لائن ہے۔ جیسے ہی انٹرنیٹ آن لائن ہوگا، پینڈنگ سکرین شاٹس خودکار اپلوڈ ہو جائیں گے۔');
+      }
+      return;
+    }
+
+    const currentQueue = await listPendingDriveUploads(shopId);
+    if (currentQueue.length === 0) return;
+
+    setIsSyncingPendingQueue(true);
+    try {
+      let activeToken = accessToken || (await getDriveAccessToken(shopId, currentUsername));
+      if (!activeToken && !silent) {
+        const signRes = await signInWithGoogleForDriveVault({
+          shopId,
+          posUserKey: currentUsername,
+          loginHint: connectedEmail || undefined,
+          forceAccountPicker: !connectedEmail
+        });
+        if (signRes) {
+          activeToken = signRes.accessToken;
+          setAccessToken(signRes.accessToken);
+          setConnectedEmail(signRes.email);
+        }
+      }
+
+      const res = await processPendingDriveUploads({
+        shopId,
+        accessToken: activeToken
+      });
+      await refreshPendingQueue();
+
+      if (res.uploaded.length > 0) {
+        setReceipts(loadLocalShopReceipts(shopId));
+        showFeedback(
+          'success',
+          `☁️ آف لائن محفوظ کردہ ${res.uploaded.length} سکرین شاٹس خودکار طور پر آپ کے 15GB Google Drive میں اپلوڈ ہو گئے!`
+        );
+      } else if (res.needsAuth && !silent) {
+        showFeedback(
+          'info',
+          'پینڈنگ سکرین شاٹس گوگل ڈرائیو پر اپلوڈ کرنے کیلئے ایک بار گوگل تصدیق مکمل کریں۔'
+        );
+      }
+    } catch (err: any) {
+      if (!silent) {
+        showFeedback('error', err?.message || 'پینڈنگ سکرین شاٹس سنک کرنے میں مسئلہ پیش آیا۔');
+      }
+    } finally {
+      setIsSyncingPendingQueue(false);
+    }
+  };
+
+  useEffect(() => {
+    refreshPendingQueue();
+
+    const onQueueEvent = () => {
+      refreshPendingQueue();
+      setReceipts(loadLocalShopReceipts(shopId));
+    };
+
+    const onOnline = () => {
+      setIsOnlineState(true);
+      handleFlushPendingUploads(true);
+    };
+
+    const onOffline = () => {
+      setIsOnlineState(false);
+    };
+
+    window.addEventListener(DRIVE_PENDING_QUEUE_EVENT, onQueueEvent);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    return () => {
+      window.removeEventListener(DRIVE_PENDING_QUEUE_EVENT, onQueueEvent);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [shopId, currentUsername, accessToken]);
 
   /**
    * Direct Redirect Login (No Popup) — 100% reliable fallback on Android Chrome / Installed PWA
@@ -629,6 +740,52 @@ export const GoogleDriveVaultView: React.FC = () => {
     let activeToken = accessToken || (await getDriveAccessToken(shopId, currentUsername));
     let activeDriveEmail = connectedEmail || getConnectedDriveEmailInMemory(shopId, currentUsername);
 
+    const queueForOfflineAutoSync = async () => {
+      const queuedItem = await enqueueOfflineDriveUpload({
+        shopId,
+        shopName,
+        posUserKey: currentUsername,
+        file: selectedFile,
+        title: uploadTitle.trim() || 'Payment Receipt Screenshot',
+        category: uploadCategory,
+        amount: Number(uploadAmount) || 0,
+        transactionDate: uploadDate || new Date().toISOString().slice(0, 10),
+        referenceNote: uploadReferenceNote.trim(),
+        uploadedByUsername: currentUsername,
+        uploadedByName: currentDisplayName,
+        uploadedByRole: currentUserRole,
+        uploaderDriveEmail: activeDriveEmail || 'connected-gmail',
+        storeOwnerEmail: currentShop?.owner_email || null
+      });
+      await refreshPendingQueue();
+
+      // Reset form & close modal
+      setSelectedFile(null);
+      setSelectedFilePreview(null);
+      setUploadTitle('');
+      setUploadAmount('');
+      setUploadReferenceNote('');
+      setShowUploadModal(false);
+
+      showFeedback(
+        'info',
+        `📥 انٹرنیٹ آف لائن ہے — سکرین شاٹ "${queuedItem.title}" آف لائن قطار (Pending Queue) میں محفوظ کر لیا گیا ہے! جیسے ہی انٹرنیٹ آن لائن ہوگا، یہ خودکار طور پر آپ کے Google Drive (${queuedItem.uploaderDriveEmail}) میں اپلوڈ ہو جائے گا۔`
+      );
+    };
+
+    // If device is currently offline, immediately queue in IndexedDB for automatic upload when online!
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsUploading(true);
+      try {
+        await queueForOfflineAutoSync();
+      } catch (qErr: any) {
+        showFeedback('error', qErr?.message || 'آف لائن قطار میں تصویر محفوظ کرنے میں مسئلہ پیش آیا۔');
+      } finally {
+        setIsUploading(false);
+      }
+      return;
+    }
+
     // If Google's 60-min upload token expired after app close/reopen, transparently refresh ONLY the upload token
     // for the ALREADY-BOUND Gmail (using loginHint so user stays permanently logged in without losing their Vault!)
     if (!activeToken) {
@@ -646,6 +803,15 @@ export const GoogleDriveVaultView: React.FC = () => {
         setAccessToken(activeToken);
         setConnectedEmail(activeDriveEmail);
       } catch (err: any) {
+        if (isNetworkOfflineError(err)) {
+          setIsUploading(true);
+          try {
+            await queueForOfflineAutoSync();
+          } finally {
+            setIsUploading(false);
+          }
+          return;
+        }
         const code = String(err?.code || '');
         if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
           showFeedback(
@@ -690,6 +856,10 @@ export const GoogleDriveVaultView: React.FC = () => {
       try {
         record = await executeUpload(activeToken, activeDriveEmail || 'connected-gmail');
       } catch (uploadErr: any) {
+        if (isNetworkOfflineError(uploadErr)) {
+          await queueForOfflineAutoSync();
+          return;
+        }
         // If token just expired on Google's side (HTTP 401), refresh token ONCE transparently and retry!
         if (uploadErr?.errorCode === 'expired') {
           const refreshed = await signInWithGoogleForDriveVault({
@@ -747,6 +917,12 @@ export const GoogleDriveVaultView: React.FC = () => {
         `✅ سکرین شاٹ "${record.title}" کامیابی کے ساتھ آپ کے 15GB Google Drive (${record.uploaderDriveEmail}) میں محفوظ ہو گیا!`
       );
     } catch (err: any) {
+      if (isNetworkOfflineError(err)) {
+        try {
+          await queueForOfflineAutoSync();
+          return;
+        } catch {}
+      }
       // NEVER log out connectedEmail on upload error — keep Vault permanently logged in!
       if (err?.errorCode === 'expired') {
         setAccessToken(null);
@@ -1131,10 +1307,15 @@ export const GoogleDriveVaultView: React.FC = () => {
               پہلے اپنی Gmail سے Google Drive لاگ ان کریں
             </h2>
 
-            <div className="inline-flex flex-wrap items-center justify-center gap-2 pt-1">
-              <span className="px-3 py-1 rounded-xl bg-slate-100 border border-slate-300 text-slate-900 text-xs font-black">
-                POS User: {currentDisplayName} ({currentUsername})
-              </span>
+            <div className="inline-flex flex-col items-center gap-2 pt-1">
+              <div className="px-3.5 py-2 rounded-xl bg-slate-100 border border-slate-300 text-center space-y-0.5">
+                <div className="text-[10px] font-black uppercase tracking-wider text-indigo-700">
+                  NH POS Shop User:
+                </div>
+                <div className="text-xs sm:text-sm font-black text-slate-900 break-words">
+                  {currentDisplayName} ({currentUser?.email || currentUsername})
+                </div>
+              </div>
               <span className="px-2.5 py-1 rounded-xl bg-indigo-100 text-indigo-900 border border-indigo-300 text-xs font-black uppercase">
                 {currentUserRole}
               </span>
@@ -1231,17 +1412,24 @@ export const GoogleDriveVaultView: React.FC = () => {
                 </div>
 
                 <div className="space-y-2 flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs sm:text-sm font-black text-slate-900">
-                      POS User: {currentDisplayName} ({currentUsername})
-                    </span>
-                    <span className="px-2.5 py-0.5 rounded-md bg-indigo-100 text-indigo-900 border border-indigo-300 text-[10px] font-black uppercase">
-                      {currentUserRole}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-black shadow-sm">
-                      <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                      Google Drive Active
-                    </span>
+                  <div className="space-y-1.5">
+                    <div className="inline-flex flex-col px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200/90 space-y-0.5 max-w-full">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-indigo-700">
+                        NH POS Shop User:
+                      </span>
+                      <span className="text-xs sm:text-sm font-black text-slate-900 break-words">
+                        {currentDisplayName} ({currentUser?.email || currentUsername})
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2.5 py-0.5 rounded-md bg-indigo-100 text-indigo-900 border border-indigo-300 text-[10px] font-black uppercase">
+                        {currentUserRole}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-black shadow-sm">
+                        <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                        Google Drive Active
+                      </span>
+                    </div>
                   </div>
 
                   {/* High-Contrast Bold Connected Gmail Box (Crystal Clear, Never Pale/Faded) */}
@@ -1342,6 +1530,89 @@ export const GoogleDriveVaultView: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Offline Pending Upload Queue Banner & Cards (Auto-uploads when internet reconnects) */}
+          {pendingUploads.length > 0 && (
+            <div className="bg-amber-50/90 rounded-2xl border-2 border-amber-300 p-4 shadow-sm space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 font-black">
+                    <Cloud className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-xs sm:text-sm font-black text-amber-950">
+                        📥 آف لائن پینڈنگ سکرین شاٹس ({pendingUploads.length} Pending for Google Drive)
+                      </h3>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 text-[10px] font-black uppercase">
+                        {isOnlineState ? 'Ready to Sync' : 'Waiting for Internet'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-amber-900 mt-0.5">
+                      یہ تصاویر آپ کے موبائل میں محفوظ ہیں اور انٹرنیٹ بحال ہوتے ہی خودکار طور پر Google Drive میں اپلوڈ ہو جائیں گی۔
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!isOnlineState || isSyncingPendingQueue}
+                  onClick={() => handleFlushPendingUploads(false)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black shadow-sm transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPendingQueue ? 'animate-spin' : ''}`} />
+                  <span>
+                    {isSyncingPendingQueue ? 'Uploading Pending...' : 'Upload Pending Now'}
+                  </span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {pendingUploads.map(item => (
+                  <div
+                    key={item.id}
+                    className="bg-white rounded-xl border border-amber-200 p-2.5 flex items-center justify-between gap-2.5 shadow-2xs"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      {item.previewDataUrl ? (
+                        <img
+                          src={item.previewDataUrl}
+                          alt={item.title}
+                          className="w-11 h-11 rounded-lg object-cover border border-slate-200 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
+                          <FileImage className="w-5 h-5" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-black text-slate-900 truncate">
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] font-bold text-emerald-700">
+                          Rs. {(Number(item.amount) || 0).toLocaleString()} • {item.transactionDate}
+                        </div>
+                        <div className="text-[10px] text-slate-500 truncate">
+                          📧 {item.uploaderDriveEmail}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await removePendingDriveUpload(item.id, shopId);
+                        await refreshPendingQueue();
+                      }}
+                      className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 cursor-pointer shrink-0"
+                      title="Remove from offline queue"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Store Admin Team Overview: Connected Staff Gmails & Quick Staff Filter */}
           {isStoreAdmin && (
