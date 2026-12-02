@@ -41,6 +41,12 @@ export const WhatsNewModal: React.FC = () => {
             </p>
             <ul className="text-xs text-slate-700 space-y-3 list-disc pl-4 leading-relaxed">
               <li>
+                <span className="font-bold text-slate-900">Instant Auto-Suggest Search in Wholesaler &amp; Customer Ledgers:</span> Typing any name, invoice, phone number, or balance in Wholesaler or Customer Credit Ledger opens an instant auto-suggest dropdown right below the search bar—tap any account to jump directly to that highlighted record.
+              </li>
+              <li>
+                <span className="font-bold text-slate-900">Strict Demo Store Staff Isolation &amp; Outer Shield Hardening:</span> Enforced multi-layer shop-ID isolation so switching from a real account to Demo Store on the same device never carries over staff accounts, alongside exact production domain lock (`nhposshop.netlify.app`), Netlify edge 404 probe blocking, and Firestore subscription date locks.
+              </li>
+              <li>
                 <span className="font-bold text-slate-900">SaaS Landing Page with Live Package &amp; Permission Sync:</span> Visitors now land on a complete SaaS storefront showcasing all 15 sidebar modules (including Google Drive Receipt Vault), live Free/Basic/Pro packages, and the full ✓/✕ permission table synced in real time directly from Super Admin package settings.
               </li>
               <li>

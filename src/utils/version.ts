@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 
-export const DEFAULT_APP_VERSION = 'v18.5.0';
+export const DEFAULT_APP_VERSION = 'v18.5.1';
 
 let liveSwVersionCache: string | null = null;
 
