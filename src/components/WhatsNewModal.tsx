@@ -41,6 +41,9 @@ export const WhatsNewModal: React.FC = () => {
             </p>
             <ul className="text-xs text-slate-700 space-y-3 list-disc pl-4 leading-relaxed">
               <li>
+                <span className="font-bold text-slate-900">15GB Google Drive Vault Stability, Refresh Persistence &amp; Crash Fix:</span> Fixed the `toUpperCase` crash caused by connected staff Gmail metadata mixing into receipt lists, preserved active Google Drive Vault logins across browser page refreshes via shop-scoped tab session caching, and added mobile-safe error wrapping with 1-click Google Drive API diagnostics.
+              </li>
+              <li>
                 <span className="font-bold text-slate-900">Instant Auto-Suggest Search in Wholesaler &amp; Customer Ledgers:</span> Typing any name, invoice, phone number, or balance in Wholesaler or Customer Credit Ledger opens an instant auto-suggest dropdown right below the search bar—tap any account to jump directly to that highlighted record.
               </li>
               <li>

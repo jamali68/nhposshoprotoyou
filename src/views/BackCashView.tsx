@@ -1718,7 +1718,7 @@ export const BackCashView: React.FC = () => {
                                 MINIS #{idx + 1}
                               </span>
                               <span className="text-[10px] font-bold text-slate-700">
-                                {row.userName} ({row.userRole.toUpperCase()})
+                                {row.userName} ({String(row.userRole || 'STAFF').toUpperCase()})
                               </span>
                               {row.timeStr && (
                                 <span className="text-[10px] font-semibold text-slate-400">
@@ -1811,7 +1811,7 @@ export const BackCashView: React.FC = () => {
               })),
             ...todayBreakdown.userClosings.map((uc, idx) => ({
               id: `today-closing-${idx}`,
-              note: `${uc.userName} Closing Balance [${uc.userRole.toUpperCase()}]`,
+              note: `${uc.userName} Closing Balance [${String(uc.userRole || 'STAFF').toUpperCase()}]`,
               type: 'out',
               amount: uc.amount
             }))

@@ -285,7 +285,7 @@ export const BottleStockView: React.FC = () => {
                               : 'bg-rose-100 text-rose-800'
                           }`}
                         >
-                          {h.action_type.toUpperCase()}
+                          {String(h.action_type || 'STOCK').toUpperCase()}
                         </span>
                         <b className="font-mono">{h.quantity} Pets</b>
                       </span>

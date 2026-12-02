@@ -1790,14 +1790,14 @@ export const DailyCashView: React.FC = () => {
                           ? '🔄 TO BACK CASH (-)'
                           : isOpening
                           ? 'OPENING CASH'
-                          : t.type.toUpperCase()}
+                          : String(t.type || 'in').toUpperCase()}
                       </span>
                       <span
                         className={`text-[9px] font-bold px-1.5 py-0.2 rounded text-white ${
                           t.created_by === 'admin' ? 'bg-emerald-600' : 'bg-slate-700'
                         }`}
                       >
-                        {(t.created_by_name || t.created_by).toUpperCase()}
+                        {String(t.created_by_name || t.created_by || 'USER').toUpperCase()}
                       </span>
                     </div>
 

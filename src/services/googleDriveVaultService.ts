@@ -59,6 +59,7 @@ export interface DriveQuotaResult {
   quota: DriveStorageQuotaInfo | null;
   errorCode?: 'expired' | 'missing_scope' | 'api_disabled' | 'unknown';
   errorMessage?: string;
+  apiEnableUrl?: string;
 }
 
 export interface ConnectedStaffDriveAccount {
@@ -134,7 +135,8 @@ const createDriveAuthProvider = (): GoogleAuthProvider => {
   return provider;
 };
 
-// In-memory access token cache (NEVER persisted to localStorage or sessionStorage)
+// In-memory + tab-scoped sessionStorage cache so page refresh NEVER signs out Google Drive Vault
+// (Automatically cleared on tab close, Logout Gmail, POS Logout, or 50-minute token expiry)
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
 let cachedDriveUserEmail: string | null = null;
@@ -142,6 +144,155 @@ let cachedFolderIdByEmail: Record<string, string> = {};
 
 const LOCAL_RECEIPTS_KEY_PREFIX = 'taj_pos_drive_vault_receipts_';
 const LOCAL_ACCOUNTS_KEY_PREFIX = 'taj_pos_drive_vault_accounts_';
+const DRIVE_SESSION_STORAGE_KEY = 'nh_pos_drive_vault_session_v1';
+const DRIVE_SESSION_TTL_MS = 50 * 60 * 1000; // 50 minutes (Google OAuth access tokens live ~60 min)
+
+const VALID_RECEIPT_CATEGORIES: ReceiptCategory[] = [
+  'sending',
+  'receiving',
+  'bill_payment',
+  'easyload',
+  'other'
+];
+
+export interface RestoredDriveSession {
+  accessToken: string;
+  email: string;
+  expiresAt: number;
+  shopId?: string;
+  posUserKey?: string;
+  quota?: DriveStorageQuotaInfo | null;
+}
+
+function persistDriveSessionToTab(session: RestoredDriveSession): void {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(DRIVE_SESSION_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {}
+}
+
+function clearDriveSessionFromTab(): void {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.removeItem(DRIVE_SESSION_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+/**
+ * Restores an active Google Drive OAuth session from tab-scoped sessionStorage so refreshing
+ * the browser (F5 / pull-to-refresh) keeps the user seamlessly logged into Google Drive.
+ * Enforces shopId & posUserKey isolation so switching POS accounts never leaks another session.
+ */
+export function restoreDriveVaultSession(
+  shopId?: string,
+  posUserKey?: string
+): RestoredDriveSession | null {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(DRIVE_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RestoredDriveSession;
+    if (!parsed || !parsed.accessToken || !parsed.email || !parsed.expiresAt) {
+      clearDriveSessionFromTab();
+      return null;
+    }
+    if (Date.now() >= Number(parsed.expiresAt)) {
+      clearDriveSessionFromTab();
+      return null;
+    }
+    if (shopId && parsed.shopId && parsed.shopId !== shopId) {
+      return null;
+    }
+    if (
+      posUserKey &&
+      parsed.posUserKey &&
+      parsed.posUserKey.toLowerCase() !== posUserKey.toLowerCase()
+    ) {
+      return null;
+    }
+    // Hydrate in-memory cache immediately so all Drive API calls work right after refresh
+    cachedAccessToken = parsed.accessToken;
+    cachedDriveUserEmail = parsed.email.toLowerCase().trim();
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function updateDriveSessionQuota(quota: DriveStorageQuotaInfo | null): void {
+  if (!quota) return;
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    const raw = window.sessionStorage.getItem(DRIVE_SESSION_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as RestoredDriveSession;
+    if (parsed && parsed.accessToken) {
+      parsed.quota = quota;
+      window.sessionStorage.setItem(DRIVE_SESSION_STORAGE_KEY, JSON.stringify(parsed));
+    }
+  } catch {}
+}
+
+/**
+ * Strictly validates that a Firestore/localStorage record is a REAL DriveReceiptRecord
+ * and NOT a ConnectedStaffDriveAccount doc (`drv_acc_*` / `recordType: 'drive_connected_account'`).
+ */
+function isValidDriveReceiptDoc(id: string, data: any): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const safeId = String(id || data.id || '');
+  if (!safeId) return false;
+  if (safeId.startsWith('drv_acc_') || data.recordType === 'drive_connected_account') {
+    return false;
+  }
+  const matchesType =
+    data.recordType === 'drive_receipt_vault' ||
+    (safeId.startsWith('drv_') && !safeId.startsWith('drv_acc_'));
+  if (!matchesType) return false;
+  return Boolean(
+    data.driveFileId || data.fileName || data.previewDataUrl || data.webViewLink || data.title
+  );
+}
+
+function normalizeDriveReceiptRecord(
+  id: string,
+  data: any,
+  fallbackShopId: string
+): DriveReceiptRecord {
+  const rawCategory = String(data?.category || '').toLowerCase() as ReceiptCategory;
+  const safeCategory: ReceiptCategory = VALID_RECEIPT_CATEGORIES.includes(rawCategory)
+    ? rawCategory
+    : 'other';
+  const createdAt = String(data?.createdAt || new Date().toISOString());
+  const transactionDate = String(
+    data?.transactionDate || (createdAt.length >= 10 ? createdAt.slice(0, 10) : new Date().toISOString().slice(0, 10))
+  );
+  return {
+    id: String(id || data?.id),
+    recordType: 'drive_receipt_vault',
+    shopId: String(data?.shopId || fallbackShopId || 'default_shop'),
+    driveFileId: String(data?.driveFileId || ''),
+    driveFolderId: data?.driveFolderId ? String(data.driveFolderId) : undefined,
+    fileName: String(data?.fileName || 'receipt.jpg'),
+    mimeType: String(data?.mimeType || 'image/jpeg'),
+    sizeBytes: Number(data?.sizeBytes) || 0,
+    title: String(data?.title || data?.fileName || 'Receipt Screenshot'),
+    category: safeCategory,
+    amount: Number(data?.amount) || 0,
+    transactionDate,
+    referenceNote: data?.referenceNote ? String(data.referenceNote) : '',
+    uploadedByUsername: String(data?.uploadedByUsername || 'admin'),
+    uploadedByName: String(data?.uploadedByName || data?.uploadedByUsername || 'Admin'),
+    uploadedByRole: String(data?.uploadedByRole || 'staff'),
+    uploaderDriveEmail: String(data?.uploaderDriveEmail || '').toLowerCase().trim(),
+    webViewLink: data?.webViewLink ? String(data.webViewLink) : undefined,
+    webContentLink: data?.webContentLink ? String(data.webContentLink) : undefined,
+    thumbnailLink: data?.thumbnailLink ? String(data.thumbnailLink) : undefined,
+    previewDataUrl: data?.previewDataUrl ? String(data.previewDataUrl) : undefined,
+    createdAt
+  };
+}
 
 /**
  * Parses Google Drive v3 API error JSON so users see an exact, actionable Urdu + English explanation
@@ -153,6 +304,7 @@ async function parseGoogleDriveApiError(
 ): Promise<{
   code: 'expired' | 'missing_scope' | 'api_disabled' | 'unknown';
   message: string;
+  apiEnableUrl?: string;
 }> {
   let rawMessage = '';
   let reason = '';
@@ -170,6 +322,7 @@ async function parseGoogleDriveApiError(
 
   if (res.status === 401 || lower.includes('invalid credentials') || lower.includes('unauthenticated')) {
     cachedAccessToken = null;
+    clearDriveSessionFromTab();
     return {
       code: 'expired',
       message:
@@ -183,9 +336,18 @@ async function parseGoogleDriveApiError(
     lower.includes('it is disabled') ||
     lower.includes('service_disabled')
   ) {
+    const urlMatch = rawMessage.match(/https:\/\/console\.(?:developers|cloud)\.google\.com\/[^\s)]+/i);
+    const projectNumMatch = rawMessage.match(/project\s+(\d+)/i);
+    const apiEnableUrl =
+      urlMatch?.[0] ||
+      `https://console.developers.google.com/apis/api/drive.googleapis.com/overview?project=${
+        projectNumMatch?.[1] || firebaseConfig.projectId
+      }`;
+
     return {
       code: 'api_disabled',
-      message: `Google Drive API پراجیکٹ (${firebaseConfig.projectId}) میں Enable نہیں ہے۔ Google Cloud Console > APIs & Services > Google Drive API کو Enable کریں، پھر دوبارہ کوشش کریں۔ (${rawMessage || 'Drive API disabled'})`
+      apiEnableUrl,
+      message: `Google Drive API پراجیکٹ (${firebaseConfig.projectId}) میں ابھی Enable نہیں ہے۔ نیچے دیے گئے بٹن پر کلک کر کے Google Cloud Console میں "ENABLE" دبائیں، پھر 1 منٹ بعد "Sync Vault" یا اپلوڈ کریں۔`
     };
   }
 
@@ -195,6 +357,7 @@ async function parseGoogleDriveApiError(
     lower.includes('permission_denied')
   ) {
     cachedAccessToken = null;
+    clearDriveSessionFromTab();
     return {
       code: 'missing_scope',
       message:
@@ -212,7 +375,7 @@ async function parseGoogleDriveApiError(
 
 /**
  * Initialize auth state listener for Google Drive Vault (STRICTLY isolated to `driveAuth` only).
- * Never touches `primaryAuth` or the active POS shop session.
+ * Never touches `primaryAuth` or the active POS shop session, and respects restored tab sessions.
  */
 export const initDriveVaultAuth = (
   onAuthSuccess?: (user: FirebaseUser, token: string) => void,
@@ -223,7 +386,11 @@ export const initDriveVaultAuth = (
       cachedDriveUserEmail = (user.email || cachedDriveUserEmail || '').toLowerCase().trim();
       if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
     } else if (!user && !cachedAccessToken && !isSigningIn) {
-      if (onAuthFailure) onAuthFailure();
+      // Only trigger disconnect if there is ALSO no valid restored tab session
+      const restored = restoreDriveVaultSession();
+      if (!restored && onAuthFailure) {
+        onAuthFailure();
+      }
     }
   });
 
@@ -237,7 +404,10 @@ export const initDriveVaultAuth = (
  * (`inMemoryPersistence`) so ANY POS user (Super Admin, Store Admin, Manager, Cashier, Salesman)
  * can pick ANY Gmail for their 15GB Google Drive Vault without EVER affecting POS login or creating a new shop.
  */
-export const signInWithGoogleForDriveVault = async (): Promise<{
+export const signInWithGoogleForDriveVault = async (context?: {
+  shopId?: string;
+  posUserKey?: string;
+}): Promise<{
   user: FirebaseUser;
   accessToken: string;
   email: string;
@@ -261,6 +431,13 @@ export const signInWithGoogleForDriveVault = async (): Promise<{
     const userEmail = (result.user.email || '').toLowerCase().trim();
     cachedAccessToken = token;
     cachedDriveUserEmail = userEmail;
+    persistDriveSessionToTab({
+      accessToken: token,
+      email: userEmail,
+      expiresAt: Date.now() + DRIVE_SESSION_TTL_MS,
+      shopId: context?.shopId,
+      posUserKey: context?.posUserKey
+    });
     // Clear folder cache for this email on fresh login so folder ID is cleanly verified
     Object.keys(cachedFolderIdByEmail).forEach(k => {
       if (k.startsWith(`${userEmail}_`)) delete cachedFolderIdByEmail[k];
@@ -285,11 +462,23 @@ export const signInWithGoogleForDriveVault = async (): Promise<{
   }
 };
 
-export const getDriveAccessToken = async (): Promise<string | null> => {
+export const getDriveAccessToken = async (
+  shopId?: string,
+  posUserKey?: string
+): Promise<string | null> => {
+  const restored = restoreDriveVaultSession(shopId, posUserKey);
+  if (restored?.accessToken) return restored.accessToken;
+  if (shopId || posUserKey) return null;
   return cachedAccessToken;
 };
 
-export const getConnectedDriveEmailInMemory = (): string | null => {
+export const getConnectedDriveEmailInMemory = (
+  shopId?: string,
+  posUserKey?: string
+): string | null => {
+  const restored = restoreDriveVaultSession(shopId, posUserKey);
+  if (restored?.email) return restored.email;
+  if (shopId || posUserKey) return null;
   return cachedDriveUserEmail;
 };
 
@@ -302,6 +491,7 @@ export const signOutFromDriveVault = async (): Promise<void> => {
     cachedAccessToken = null;
     cachedDriveUserEmail = null;
     cachedFolderIdByEmail = {};
+    clearDriveSessionFromTab();
   }
 };
 
@@ -330,7 +520,8 @@ export async function fetchDriveStorageQuotaWithDiagnostics(
       return {
         quota: null,
         errorCode: parsed.code,
-        errorMessage: parsed.message
+        errorMessage: parsed.message,
+        apiEnableUrl: parsed.apiEnableUrl
       };
     }
 
@@ -417,15 +608,19 @@ export async function ensureDriveVaultFolder(
         'Google Drive folder access failed'
       );
       if (parsed.code === 'api_disabled' || parsed.code === 'missing_scope' || parsed.code === 'expired') {
-        throw new Error(parsed.message);
+        const err: any = new Error(parsed.message);
+        err.errorCode = parsed.code;
+        err.apiEnableUrl = parsed.apiEnableUrl;
+        throw err;
       }
     }
   } catch (err: any) {
     if (
-      err?.message &&
-      (err.message.includes('Google Drive API') ||
-        err.message.includes('drive.file') ||
-        err.message.includes('سیشن ختم'))
+      err?.errorCode ||
+      (err?.message &&
+        (err.message.includes('Google Drive API') ||
+          err.message.includes('drive.file') ||
+          err.message.includes('سیشن ختم')))
     ) {
       throw err;
     }
@@ -451,7 +646,10 @@ export async function ensureDriveVaultFolder(
       createRes,
       'Failed to create NH POS Receipt Vault folder in Google Drive'
     );
-    throw new Error(parsed.message);
+    const err: any = new Error(parsed.message);
+    err.errorCode = parsed.code;
+    err.apiEnableUrl = parsed.apiEnableUrl;
+    throw err;
   }
 
   const folderData = await createRes.json();
@@ -595,8 +793,9 @@ export async function uploadReceiptToGoogleDrive(params: {
   const folderId = await ensureDriveVaultFolder(params.shopName, token);
 
   // 3. Build clean descriptive filename in Google Drive
+  const safeCategory = VALID_RECEIPT_CATEGORIES.includes(params.category) ? params.category : 'other';
   const safeTitle = (params.title || 'Receipt').replace(/[^a-zA-Z0-9_\-\u0600-\u06FF ]/g, '').trim() || 'Receipt';
-  const cleanFileName = `${params.transactionDate}_${params.category.toUpperCase()}_${safeTitle}_Rs${params.amount || 0}_${params.uploadedByUsername}.jpg`;
+  const cleanFileName = `${params.transactionDate}_${safeCategory.toUpperCase()}_${safeTitle}_Rs${params.amount || 0}_${params.uploadedByUsername || 'admin'}.jpg`;
 
   const metadata = {
     name: cleanFileName,
@@ -605,7 +804,7 @@ export async function uploadReceiptToGoogleDrive(params: {
     description: JSON.stringify({
       shopId: params.shopId,
       title: params.title,
-      category: params.category,
+      category: safeCategory,
       amount: params.amount,
       transactionDate: params.transactionDate,
       referenceNote: params.referenceNote || '',
@@ -647,7 +846,10 @@ export async function uploadReceiptToGoogleDrive(params: {
       uploadRes,
       'گوگل ڈرائیو اپلوڈ میں مسئلہ پیش آیا'
     );
-    throw new Error(parsed.message);
+    const err: any = new Error(parsed.message);
+    err.errorCode = parsed.code;
+    err.apiEnableUrl = parsed.apiEnableUrl;
+    throw err;
   }
 
   const driveFile = await uploadRes.json();
@@ -769,7 +971,9 @@ export async function deleteReceiptFromDriveAndVault(params: {
 }
 
 /**
- * Load cached receipts from localStorage for 0ms instant rendering
+ * Load cached receipts from localStorage for 0ms instant rendering.
+ * Automatically purges any legacy polluted `drv_acc_*` / `drive_connected_account` entries
+ * and normalizes missing fields so rendering can never crash.
  */
 export function loadLocalShopReceipts(shopId: string): DriveReceiptRecord[] {
   if (!shopId) return [];
@@ -778,7 +982,17 @@ export function loadLocalShopReceipts(shopId: string): DriveReceiptRecord[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+        const cleaned = parsed
+          .filter(item => item && isValidDriveReceiptDoc(item.id, item))
+          .map(item => normalizeDriveReceiptRecord(item.id, item, shopId))
+          .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+
+        if (cleaned.length !== parsed.length) {
+          try {
+            localStorage.setItem(`${LOCAL_RECEIPTS_KEY_PREFIX}${shopId}`, JSON.stringify(cleaned));
+          } catch {}
+        }
+        return cleaned;
       }
     }
   } catch {}
@@ -786,8 +1000,9 @@ export function loadLocalShopReceipts(shopId: string): DriveReceiptRecord[] {
 }
 
 export function saveLocalReceiptRecord(shopId: string, record: DriveReceiptRecord): DriveReceiptRecord[] {
-  const existing = loadLocalShopReceipts(shopId).filter(r => r.id !== record.id);
-  const next = [record, ...existing].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  const safeRecord = normalizeDriveReceiptRecord(record.id, record, shopId);
+  const existing = loadLocalShopReceipts(shopId).filter(r => r.id !== safeRecord.id);
+  const next = [safeRecord, ...existing].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
   try {
     localStorage.setItem(`${LOCAL_RECEIPTS_KEY_PREFIX}${shopId}`, JSON.stringify(next));
   } catch {}
@@ -805,6 +1020,7 @@ export function removeLocalReceiptRecord(shopId: string, receiptId: string): Dri
 /**
  * Fetches all shared receipt records for the shop from Firestore (`shops/{shopId}/auth_audit_logs`)
  * so the Store Admin can see all staff members' uploaded receipt screenshots across devices!
+ * Strictly excludes `drv_acc_*` connected-account docs so they are NEVER treated as receipts.
  */
 export async function syncShopReceiptsFromCloud(shopId: string): Promise<DriveReceiptRecord[]> {
   const local = loadLocalShopReceipts(shopId);
@@ -816,17 +1032,15 @@ export async function syncShopReceiptsFromCloud(shopId: string): Promise<DriveRe
     const snap = await getDocs(collection(db, 'shops', shopId, 'auth_audit_logs'));
     const mergedMap = new Map<string, DriveReceiptRecord>();
     local.forEach(item => {
-      if (item && item.id) mergedMap.set(item.id, item);
+      if (item && isValidDriveReceiptDoc(item.id, item)) {
+        mergedMap.set(item.id, normalizeDriveReceiptRecord(item.id, item, shopId));
+      }
     });
 
     snap.forEach(d => {
       const data = d.data() as any;
-      if (data && (data.recordType === 'drive_receipt_vault' || String(d.id).startsWith('drv_'))) {
-        mergedMap.set(d.id, {
-          ...data,
-          id: d.id,
-          recordType: 'drive_receipt_vault'
-        } as DriveReceiptRecord);
+      if (isValidDriveReceiptDoc(d.id, data)) {
+        mergedMap.set(d.id, normalizeDriveReceiptRecord(d.id, data, shopId));
       }
     });
 

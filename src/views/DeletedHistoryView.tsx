@@ -139,7 +139,7 @@ export const DeletedHistoryView: React.FC = () => {
                         item.deleted_by === 'admin' ? 'bg-rose-600' : 'bg-slate-700'
                       }`}
                     >
-                      {item.deleted_by.toUpperCase()}
+                      {String(item.deleted_by || 'UNKNOWN').toUpperCase()}
                     </span>
                   </div>
 

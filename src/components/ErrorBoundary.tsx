@@ -40,6 +40,10 @@ export class ErrorBoundary extends Component<Props, State> {
       }
       localStorage.removeItem('taj_pos_user');
       localStorage.removeItem('taj_pos_shop');
+      localStorage.removeItem('_nh_sec_user_seal_v18');
+      try {
+        sessionStorage.removeItem('nh_pos_drive_vault_session_v1');
+      } catch {}
     } catch (e) {}
     window.location.reload();
   };

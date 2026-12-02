@@ -1,4 +1,4 @@
-# NH POS Shop — Security Constitution & Mandatory Version-Update Rules (`v18.5.1`)
+# NH POS Shop — Security Constitution & Mandatory Version-Update Rules (`v18.5.2`)
 
 > **MANDATORY PRE-RELEASE / VERSION-UPDATE GATE:**  
 > Whenever the owner requests a **Version Update** (or before launching/publishing any future code change), you **MUST** read this file first and verify that none of the 9 Hardened Security Rules or the Accounting Accuracy Rule below have been weakened, bypassed, or regressed.
@@ -62,7 +62,7 @@
   - `netlify.toml` `Content-Security-Policy` `script-src` must **never** include `'unsafe-inline'` or `'unsafe-eval'`, and must include `frame-ancestors` and `upgrade-insecure-requests`.
   - `index.html` must keep all startup logic in external `/public/pwa-bootstrap.js` with zero inline `<script>` blocks and zero inline `onclick="..."` attributes.
   - External links (such as WhatsApp sharing in `ReportModal.tsx` and `ledgerExport.ts`) must use `<a target="_blank" rel="noopener noreferrer">` instead of raw `window.open`.
-  - `bun audit` must report **0 vulnerabilities** (`@grpc/grpc-js` pinned to `^1.13.6` in `overrides`/`resolutions`).
+  - `bun audit` must report **0 vulnerabilities** (`@grpc/grpc-js` pinned to `^1.13.6`, `websocket-driver` pinned to `^0.8.1`, `ws` pinned to `^8.23.0` in `overrides`/`resolutions`).
 
 ---
 
@@ -95,3 +95,11 @@ Whenever the user asks to **update the version** (`version update kar deen`):
    - If `firestore.rules` changed, deploy via `fax.DeployRules`.
    - Run `bun audit` (must show `No vulnerabilities found`).
    - Run `compile_applet` (which also runs `scripts/ensure-pwa.js` to sync `sw.js` and `version.json` in `dist/` and `docs/`) and `lint_applet`.
+
+---
+
+## 4. Owner Authorization & Access Scope (Firebase & Repository Operations)
+
+- **Owner-Authorized Operations:** The project owner has explicitly granted standing permission to directly update and deploy Firebase Security Rules (`firestore.rules` via Firebase deployment tools), manage Firestore schema blueprints (`firebase-blueprint.json`), and maintain application source files, Netlify functions, security configurations, and version releases in this workspace/GitHub repository whenever needed for fixes or security hardening.
+- **Platform Boundary Note (Google Cloud Console APIs):** While Firebase rules deployment and workspace/code updates can be executed directly, enabling or disabling Google Cloud Platform enterprise APIs (such as `drive.googleapis.com` in Google Cloud Console) is not exposed to sandboxed development tools and requires a one-time click by the GCP project owner in Google Cloud Console.
+

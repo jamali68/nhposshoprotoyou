@@ -62,6 +62,8 @@ import {
   signOutFromDriveVault,
   getDriveAccessToken,
   getConnectedDriveEmailInMemory,
+  restoreDriveVaultSession,
+  updateDriveSessionQuota,
   fetchDriveStorageQuota,
   fetchDriveStorageQuotaWithDiagnostics,
   uploadReceiptToGoogleDrive,
@@ -175,12 +177,20 @@ export const GoogleDriveVaultView: React.FC = () => {
     } catch {}
   };
 
-  // Connected Google Drive OAuth State (in-memory token + live quota)
-  const [accessToken, setAccessToken] = useState<string | null>(() => null);
-  const [connectedEmail, setConnectedEmail] = useState<string | null>(() =>
-    getConnectedDriveEmailInMemory()
+  // Connected Google Drive OAuth State (restored across page refresh from tab-scoped sessionStorage)
+  const restoredSession = useMemo(
+    () => restoreDriveVaultSession(shopId, currentUsername),
+    [shopId, currentUsername]
   );
-  const [quotaInfo, setQuotaInfo] = useState<DriveStorageQuotaInfo | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(
+    () => restoredSession?.accessToken || null
+  );
+  const [connectedEmail, setConnectedEmail] = useState<string | null>(
+    () => restoredSession?.email || getConnectedDriveEmailInMemory(shopId, currentUsername)
+  );
+  const [quotaInfo, setQuotaInfo] = useState<DriveStorageQuotaInfo | null>(
+    () => restoredSession?.quota || null
+  );
   const [isConnectingGoogle, setIsConnectingGoogle] = useState(false);
   const [isRefreshingCloud, setIsRefreshingCloud] = useState(false);
 
@@ -223,13 +233,28 @@ export const GoogleDriveVaultView: React.FC = () => {
   const [feedbackBanner, setFeedbackBanner] = useState<{
     type: 'success' | 'error' | 'info';
     message: string;
+    actionUrl?: string;
+    actionLabel?: string;
+    sticky?: boolean;
   } | null>(null);
 
-  const showFeedback = (type: 'success' | 'error' | 'info', message: string) => {
-    setFeedbackBanner({ type, message });
-    setTimeout(() => {
-      setFeedbackBanner(prev => (prev?.message === message ? null : prev));
-    }, type === 'error' ? 12000 : 5500);
+  const showFeedback = (
+    type: 'success' | 'error' | 'info',
+    message: string,
+    options?: { actionUrl?: string; actionLabel?: string; sticky?: boolean }
+  ) => {
+    setFeedbackBanner({
+      type,
+      message,
+      actionUrl: options?.actionUrl,
+      actionLabel: options?.actionLabel,
+      sticky: options?.sticky
+    });
+    if (!options?.sticky) {
+      setTimeout(() => {
+        setFeedbackBanner(prev => (prev?.message === message ? null : prev));
+      }, type === 'error' ? 14000 : 5500);
+    }
   };
 
   // Register hardware back button handlers for modals
@@ -266,25 +291,49 @@ export const GoogleDriveVaultView: React.FC = () => {
         if (!isMounted) return;
         setAccessToken(token);
         setConnectedEmail((user.email || '').toLowerCase());
-        const q = await fetchDriveStorageQuota(token);
-        if (isMounted && q) {
-          setQuotaInfo(q);
+        const quotaRes = await fetchDriveStorageQuotaWithDiagnostics(token);
+        if (isMounted && quotaRes.quota) {
+          setQuotaInfo(quotaRes.quota);
+          updateDriveSessionQuota(quotaRes.quota);
         }
       },
       () => {
         if (!isMounted) return;
-        setAccessToken(null);
+        const tabSession = restoreDriveVaultSession(shopId, currentUsername);
+        if (!tabSession) {
+          setAccessToken(null);
+        }
       }
     );
 
-    // Check if an in-memory token is already active from this session
-    getDriveAccessToken().then(async token => {
-      if (!isMounted || !token) return;
-      setAccessToken(token);
-      setConnectedEmail(getConnectedDriveEmailInMemory());
-      const q = await fetchDriveStorageQuota(token);
-      if (isMounted && q) setQuotaInfo(q);
-    });
+    // Check if an in-memory or tab-restored token is already active from this session
+    const activeTabSession = restoreDriveVaultSession(shopId, currentUsername);
+    if (activeTabSession) {
+      setAccessToken(activeTabSession.accessToken);
+      setConnectedEmail(activeTabSession.email);
+      if (activeTabSession.quota) setQuotaInfo(activeTabSession.quota);
+      fetchDriveStorageQuotaWithDiagnostics(activeTabSession.accessToken).then(quotaRes => {
+        if (!isMounted) return;
+        if (quotaRes.quota) {
+          setQuotaInfo(quotaRes.quota);
+          updateDriveSessionQuota(quotaRes.quota);
+        } else if (quotaRes.errorCode === 'expired') {
+          setAccessToken(null);
+          setConnectedEmail(null);
+          setQuotaInfo(null);
+        } else if (quotaRes.errorCode === 'api_disabled' && quotaRes.errorMessage) {
+          showFeedback('error', quotaRes.errorMessage, {
+            actionUrl: quotaRes.apiEnableUrl,
+            actionLabel: 'Enable Google Drive API (Google Cloud Console)',
+            sticky: true
+          });
+        }
+      });
+    } else {
+      setAccessToken(null);
+      setConnectedEmail(null);
+      setQuotaInfo(null);
+    }
 
     // Load local + cloud receipts & connected staff accounts
     handleRefreshFromCloud(true);
@@ -293,7 +342,7 @@ export const GoogleDriveVaultView: React.FC = () => {
       isMounted = false;
       unsubscribe();
     };
-  }, [shopId]);
+  }, [shopId, currentUsername]);
 
   const handleRefreshFromCloud = async (silent = false) => {
     if (!silent) setIsRefreshingCloud(true);
@@ -305,11 +354,34 @@ export const GoogleDriveVaultView: React.FC = () => {
       setReceipts(cloudReceipts);
       setStaffAccounts(cloudAccounts);
 
-      if (accessToken) {
-        const q = await fetchDriveStorageQuota(accessToken);
-        if (q) setQuotaInfo(q);
-      }
-      if (!silent) {
+      const activeToken = accessToken || (await getDriveAccessToken(shopId, currentUsername));
+      if (activeToken) {
+        const quotaRes = await fetchDriveStorageQuotaWithDiagnostics(activeToken);
+        if (quotaRes.quota) {
+          setQuotaInfo(quotaRes.quota);
+          updateDriveSessionQuota(quotaRes.quota);
+          if (!silent) {
+            showFeedback('success', 'گوگل ڈرائیو والٹ اور تمام اسٹاف کی تصاویر تازہ ترین ریکارڈ کے مطابق اپڈیٹ ہو گئیں۔');
+          }
+        } else if (quotaRes.errorCode === 'api_disabled' && quotaRes.errorMessage) {
+          if (!silent) {
+            showFeedback('error', quotaRes.errorMessage, {
+              actionUrl: quotaRes.apiEnableUrl,
+              actionLabel: 'Enable Google Drive API (Google Cloud Console)',
+              sticky: true
+            });
+          }
+        } else if (quotaRes.errorCode === 'expired') {
+          setAccessToken(null);
+          setConnectedEmail(null);
+          setQuotaInfo(null);
+          if (!silent && quotaRes.errorMessage) {
+            showFeedback('error', quotaRes.errorMessage);
+          }
+        } else if (!silent) {
+          showFeedback('success', 'گوگل ڈرائیو والٹ اور تمام اسٹاف کی تصاویر تازہ ترین ریکارڈ کے مطابق اپڈیٹ ہو گئیں۔');
+        }
+      } else if (!silent) {
         showFeedback('success', 'گوگل ڈرائیو والٹ اور تمام اسٹاف کی تصاویر تازہ ترین ریکارڈ کے مطابق اپڈیٹ ہو گئیں۔');
       }
     } catch (err: any) {
@@ -328,7 +400,10 @@ export const GoogleDriveVaultView: React.FC = () => {
     setIsConnectingGoogle(true);
     setFeedbackBanner(null);
     try {
-      const res = await signInWithGoogleForDriveVault();
+      const res = await signInWithGoogleForDriveVault({
+        shopId,
+        posUserKey: currentUsername
+      });
       if (!res) return;
 
       setAccessToken(res.accessToken);
@@ -338,6 +413,7 @@ export const GoogleDriveVaultView: React.FC = () => {
       const quota = quotaRes.quota;
       if (quota) {
         setQuotaInfo(quota);
+        updateDriveSessionQuota(quota);
       }
 
       // Register this user's connected Gmail so Store Admin can see which Gmail each staff member connected
@@ -361,7 +437,14 @@ export const GoogleDriveVaultView: React.FC = () => {
         showFeedback(
           'error',
           quotaRes.errorMessage ||
-            'گوگل ڈرائیو API یا اجازت میں مسئلہ ہے۔ دوبارہ چیک کریں۔'
+            'گوگل ڈرائیو API یا اجازت میں مسئلہ ہے۔ دوبارہ چیک کریں۔',
+          quotaRes.errorCode === 'api_disabled'
+            ? {
+                actionUrl: quotaRes.apiEnableUrl,
+                actionLabel: 'Enable Google Drive API (Google Cloud Console)',
+                sticky: true
+              }
+            : undefined
         );
       } else {
         showFeedback(
@@ -416,14 +499,17 @@ export const GoogleDriveVaultView: React.FC = () => {
       return;
     }
 
-    let activeToken = accessToken || (await getDriveAccessToken());
-    let activeDriveEmail = connectedEmail || getConnectedDriveEmailInMemory();
+    let activeToken = accessToken || (await getDriveAccessToken(shopId, currentUsername));
+    let activeDriveEmail = connectedEmail || getConnectedDriveEmailInMemory(shopId, currentUsername);
 
     // If token expired or user hasn't signed in yet, trigger Google Account Chooser automatically
     if (!activeToken) {
       try {
         setIsConnectingGoogle(true);
-        const signRes = await signInWithGoogleForDriveVault();
+        const signRes = await signInWithGoogleForDriveVault({
+          shopId,
+          posUserKey: currentUsername
+        });
         if (!signRes) return;
         activeToken = signRes.accessToken;
         activeDriveEmail = signRes.email;
@@ -460,7 +546,10 @@ export const GoogleDriveVaultView: React.FC = () => {
 
       // Refresh storage quota & update connected account info
       const quota = await fetchDriveStorageQuota(activeToken);
-      if (quota) setQuotaInfo(quota);
+      if (quota) {
+        setQuotaInfo(quota);
+        updateDriveSessionQuota(quota);
+      }
 
       if (activeDriveEmail) {
         const updatedAccounts = await registerConnectedStaffDriveAccount(shopId, {
@@ -490,7 +579,22 @@ export const GoogleDriveVaultView: React.FC = () => {
         `✅ سکرین شاٹ "${record.title}" کامیابی کے ساتھ آپ کے 15GB Google Drive (${record.uploaderDriveEmail}) میں محفوظ ہو گیا!`
       );
     } catch (err: any) {
-      showFeedback('error', err?.message || 'گوگل ڈرائیو پر تصویر اپلوڈ کرنے میں مسئلہ پیش آیا۔');
+      if (err?.errorCode === 'expired') {
+        setAccessToken(null);
+        setConnectedEmail(null);
+        setQuotaInfo(null);
+      }
+      showFeedback(
+        'error',
+        err?.message || 'گوگل ڈرائیو پر تصویر اپلوڈ کرنے میں مسئلہ پیش آیا۔',
+        err?.errorCode === 'api_disabled' && err?.apiEnableUrl
+          ? {
+              actionUrl: err.apiEnableUrl,
+              actionLabel: 'Enable Google Drive API (Google Cloud Console)',
+              sticky: true
+            }
+          : undefined
+      );
     } finally {
       setIsUploading(false);
     }
@@ -771,10 +875,10 @@ export const GoogleDriveVaultView: React.FC = () => {
         </div>
       </div>
 
-      {/* Feedback Notification Banner */}
+      {/* Feedback Notification Banner (Mobile-safe wrapping + 1-Click API Enable Action) */}
       {feedbackBanner && (
         <div
-          className={`rounded-2xl p-3.5 border flex items-start justify-between gap-3 animate-in fade-in ${
+          className={`rounded-2xl p-3.5 border flex items-start justify-between gap-2.5 overflow-hidden animate-in fade-in ${
             feedbackBanner.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
               : feedbackBanner.type === 'error'
@@ -782,13 +886,36 @@ export const GoogleDriveVaultView: React.FC = () => {
               : 'bg-indigo-50 border-indigo-200 text-indigo-900'
           }`}
         >
-          <div className="flex items-center gap-2.5 text-xs font-bold leading-relaxed">
+          <div className="flex items-start gap-2.5 text-xs font-bold leading-relaxed min-w-0 flex-1">
             {feedbackBanner.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
             )}
-            <span>{feedbackBanner.message}</span>
+            <div className="min-w-0 flex-1 space-y-2.5">
+              <p className="break-words whitespace-pre-wrap">{feedbackBanner.message}</p>
+              {feedbackBanner.actionUrl && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={feedbackBanner.actionUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black shadow-sm transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    <span>{feedbackBanner.actionLabel || 'Open Google Cloud Console'}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => handleRefreshFromCloud(false)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 text-[11px] font-black transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingCloud ? 'animate-spin' : ''}`} />
+                    <span>Retry / Sync Now</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
           <button
             type="button"
@@ -1465,7 +1592,7 @@ export const GoogleDriveVaultView: React.FC = () => {
                     <span
                       className={`text-[9px] sm:text-[10px] px-2 py-0.5 rounded-md border font-black shadow-sm backdrop-blur-md bg-white/90 text-slate-800`}
                     >
-                      {isCompact3x ? receipt.category.toUpperCase() : catMeta.urduLabel}
+                      {isCompact3x ? String(receipt.category || 'other').toUpperCase() : catMeta.urduLabel}
                     </span>
                     {!isCompact3x && (
                       <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-900/80 text-white font-bold backdrop-blur-sm">
