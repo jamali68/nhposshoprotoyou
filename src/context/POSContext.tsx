@@ -773,6 +773,16 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   );
 
   const [activeView, setActiveViewState] = useState<ActiveView>(() => {
+    try {
+      const pendingDriveRaw = localStorage.getItem('nh_pos_drive_redirect_pending_v1');
+      if (pendingDriveRaw) {
+        const pending = JSON.parse(pendingDriveRaw);
+        if (pending && Date.now() - Number(pending.ts || 0) < 5 * 60 * 1000) {
+          return 'google_drive_vault';
+        }
+        localStorage.removeItem('nh_pos_drive_redirect_pending_v1');
+      }
+    } catch {}
     const restored = consumePendingViewAfterPwaUpdate();
     return (restored as ActiveView) || 'dashboard';
   });

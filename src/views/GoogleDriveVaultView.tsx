@@ -59,7 +59,10 @@ import {
   ConnectedStaffDriveAccount,
   initDriveVaultAuth,
   signInWithGoogleForDriveVault,
-  signOutFromDriveVault,
+  signInWithGoogleRedirectForDriveVault,
+  consumeDriveRedirectResult,
+  disconnectDriveVaultExplicitly,
+  persistPermanentDriveBinding,
   getDriveAccessToken,
   getConnectedDriveEmailInMemory,
   restoreDriveVaultSession,
@@ -235,19 +238,26 @@ export const GoogleDriveVaultView: React.FC = () => {
     message: string;
     actionUrl?: string;
     actionLabel?: string;
+    onActionClick?: () => void;
     sticky?: boolean;
   } | null>(null);
 
   const showFeedback = (
     type: 'success' | 'error' | 'info',
     message: string,
-    options?: { actionUrl?: string; actionLabel?: string; sticky?: boolean }
+    options?: {
+      actionUrl?: string;
+      actionLabel?: string;
+      onActionClick?: () => void;
+      sticky?: boolean;
+    }
   ) => {
     setFeedbackBanner({
       type,
       message,
       actionUrl: options?.actionUrl,
       actionLabel: options?.actionLabel,
+      onActionClick: options?.onActionClick,
       sticky: options?.sticky
     });
     if (!options?.sticky) {
@@ -282,60 +292,94 @@ export const GoogleDriveVaultView: React.FC = () => {
     });
   }, [receiptPendingDelete, isDeleting, registerBackHandler]);
 
-  // Initialize Google Drive Auth listener & load initial cloud data
+  // Initialize Google Drive Auth listener, handle Redirect sign-in completion & restore permanent cloud/local binding
   useEffect(() => {
     let isMounted = true;
 
-    const unsubscribe = initDriveVaultAuth(
-      async (user, token) => {
-        if (!isMounted) return;
-        setAccessToken(token);
-        setConnectedEmail((user.email || '').toLowerCase());
-        const quotaRes = await fetchDriveStorageQuotaWithDiagnostics(token);
-        if (isMounted && quotaRes.quota) {
-          setQuotaInfo(quotaRes.quota);
-          updateDriveSessionQuota(quotaRes.quota);
-        }
-      },
-      () => {
-        if (!isMounted) return;
-        const tabSession = restoreDriveVaultSession(shopId, currentUsername);
-        if (!tabSession) {
-          setAccessToken(null);
-        }
+    const unsubscribe = initDriveVaultAuth(async (user, token) => {
+      if (!isMounted) return;
+      const email = (user.email || '').toLowerCase().trim();
+      setAccessToken(token);
+      if (email) {
+        setConnectedEmail(email);
+        persistPermanentDriveBinding({
+          email,
+          shopId,
+          posUserKey: currentUsername,
+          accessToken: token
+        });
       }
-    );
+      const quotaRes = await fetchDriveStorageQuotaWithDiagnostics(token);
+      if (isMounted && quotaRes.quota) {
+        setQuotaInfo(quotaRes.quota);
+        updateDriveSessionQuota(quotaRes.quota, shopId, currentUsername);
+      }
+    });
 
-    // Check if an in-memory or tab-restored token is already active from this session
-    const activeTabSession = restoreDriveVaultSession(shopId, currentUsername);
-    if (activeTabSession) {
-      setAccessToken(activeTabSession.accessToken);
-      setConnectedEmail(activeTabSession.email);
-      if (activeTabSession.quota) setQuotaInfo(activeTabSession.quota);
-      fetchDriveStorageQuotaWithDiagnostics(activeTabSession.accessToken).then(quotaRes => {
-        if (!isMounted) return;
-        if (quotaRes.quota) {
-          setQuotaInfo(quotaRes.quota);
-          updateDriveSessionQuota(quotaRes.quota);
-        } else if (quotaRes.errorCode === 'expired') {
-          setAccessToken(null);
-          setConnectedEmail(null);
-          setQuotaInfo(null);
-        } else if (quotaRes.errorCode === 'api_disabled' && quotaRes.errorMessage) {
-          showFeedback('error', quotaRes.errorMessage, {
-            actionUrl: quotaRes.apiEnableUrl,
-            actionLabel: 'Enable Google Drive API (Google Cloud Console)',
-            sticky: true
-          });
-        }
-      });
+    // 1. Synchronously restore permanent local binding (survives PWA close/reopen & reboot!)
+    const activeBinding = restoreDriveVaultSession(shopId, currentUsername);
+    if (activeBinding) {
+      setConnectedEmail(activeBinding.email);
+      setAccessToken(activeBinding.accessToken);
+      if (activeBinding.quota) setQuotaInfo(activeBinding.quota);
+
+      if (activeBinding.accessToken) {
+        fetchDriveStorageQuotaWithDiagnostics(activeBinding.accessToken).then(quotaRes => {
+          if (!isMounted) return;
+          if (quotaRes.quota) {
+            setQuotaInfo(quotaRes.quota);
+            updateDriveSessionQuota(quotaRes.quota, shopId, currentUsername);
+          } else if (quotaRes.errorCode === 'expired') {
+            // Keep connectedEmail & quotaInfo PERMANENTLY intact; only mark token for refresh on next upload!
+            setAccessToken(null);
+          } else if (quotaRes.errorCode === 'api_disabled' && quotaRes.errorMessage) {
+            showFeedback('error', quotaRes.errorMessage, {
+              actionUrl: quotaRes.apiEnableUrl,
+              actionLabel: 'Enable Google Drive API (Google Cloud Console)',
+              sticky: true
+            });
+          }
+        });
+      }
     } else {
       setAccessToken(null);
       setConnectedEmail(null);
       setQuotaInfo(null);
     }
 
-    // Load local + cloud receipts & connected staff accounts
+    // 2. Check if returning from Direct Redirect Google Sign-In (Android PWA fallback)
+    consumeDriveRedirectResult({ shopId, posUserKey: currentUsername }).then(async res => {
+      if (!isMounted || !res) return;
+      setAccessToken(res.accessToken);
+      setConnectedEmail(res.email);
+      const quotaRes = await fetchDriveStorageQuotaWithDiagnostics(res.accessToken);
+      const quota = quotaRes.quota;
+      if (isMounted && quota) {
+        setQuotaInfo(quota);
+        updateDriveSessionQuota(quota, shopId, currentUsername);
+      }
+      const updatedAccounts = await registerConnectedStaffDriveAccount(shopId, {
+        userKey: currentUsername,
+        userName: currentDisplayName,
+        userRole: currentUserRole,
+        driveEmail: res.email,
+        driveDisplayName: quota?.displayName || res.user.displayName || currentDisplayName,
+        drivePhotoUrl: quota?.photoUrl || res.user.photoURL || undefined,
+        limitBytes: quota?.limitBytes,
+        usageBytes: quota?.usageBytes,
+        lastConnectedAt: new Date().toISOString(),
+        isActive: true
+      });
+      if (isMounted) {
+        setStaffAccounts(updatedAccounts);
+        showFeedback(
+          'success',
+          `✅ گوگل ڈرائیو (${res.email}) مستقل طور پر کنیکٹ ہو گیا! اب ایپ بند کرنے یا دوبارہ کھولنے پر بھی لاگ آؤٹ نہیں ہوگا۔`
+        );
+      }
+    });
+
+    // 3. Load cloud receipts + connected accounts (AND auto-restore permanent binding from Firestore even after app uninstall/reinstall!)
     handleRefreshFromCloud(true);
 
     return () => {
@@ -354,12 +398,47 @@ export const GoogleDriveVaultView: React.FC = () => {
       setReceipts(cloudReceipts);
       setStaffAccounts(cloudAccounts);
 
+      // PERMANENT CLOUD RECOVERY (Survives app uninstall/reinstall & new devices!):
+      // If local binding doesn't exist yet, restore this user's active cloud Gmail binding from Firestore!
+      const localBinding = restoreDriveVaultSession(shopId, currentUsername);
+      if (!localBinding) {
+        const cloudSelf = cloudAccounts.find(
+          a =>
+            a.userKey.toLowerCase() === currentUsername.toLowerCase() &&
+            a.isActive !== false &&
+            Boolean(a.driveEmail)
+        );
+        if (cloudSelf) {
+          const restoredQuota: DriveStorageQuotaInfo | null =
+            cloudSelf.limitBytes && cloudSelf.limitBytes > 0
+              ? {
+                  limitBytes: cloudSelf.limitBytes,
+                  usageBytes: cloudSelf.usageBytes || 0,
+                  usageInDriveBytes: cloudSelf.usageBytes || 0,
+                  usageInDriveTrashBytes: 0,
+                  connectedEmail: cloudSelf.driveEmail,
+                  displayName: cloudSelf.driveDisplayName || cloudSelf.userName || currentDisplayName,
+                  photoUrl: cloudSelf.drivePhotoUrl,
+                  updatedAt: cloudSelf.lastConnectedAt || new Date().toISOString()
+                }
+              : null;
+          setConnectedEmail(cloudSelf.driveEmail.toLowerCase().trim());
+          if (restoredQuota) setQuotaInfo(restoredQuota);
+          persistPermanentDriveBinding({
+            email: cloudSelf.driveEmail,
+            shopId,
+            posUserKey: currentUsername,
+            quota: restoredQuota
+          });
+        }
+      }
+
       const activeToken = accessToken || (await getDriveAccessToken(shopId, currentUsername));
       if (activeToken) {
         const quotaRes = await fetchDriveStorageQuotaWithDiagnostics(activeToken);
         if (quotaRes.quota) {
           setQuotaInfo(quotaRes.quota);
-          updateDriveSessionQuota(quotaRes.quota);
+          updateDriveSessionQuota(quotaRes.quota, shopId, currentUsername);
           if (!silent) {
             showFeedback('success', 'گوگل ڈرائیو والٹ اور تمام اسٹاف کی تصاویر تازہ ترین ریکارڈ کے مطابق اپڈیٹ ہو گئیں۔');
           }
@@ -372,11 +451,10 @@ export const GoogleDriveVaultView: React.FC = () => {
             });
           }
         } else if (quotaRes.errorCode === 'expired') {
+          // NEVER log out the user! Only clear the stale upload token silently.
           setAccessToken(null);
-          setConnectedEmail(null);
-          setQuotaInfo(null);
-          if (!silent && quotaRes.errorMessage) {
-            showFeedback('error', quotaRes.errorMessage);
+          if (!silent) {
+            showFeedback('success', 'تمام اسٹاف کی تصاویر اور ریکارڈز کلاؤڈ سے اپڈیٹ ہو گئے۔');
           }
         } else if (!silent) {
           showFeedback('success', 'گوگل ڈرائیو والٹ اور تمام اسٹاف کی تصاویر تازہ ترین ریکارڈ کے مطابق اپڈیٹ ہو گئیں۔');
@@ -394,15 +472,35 @@ export const GoogleDriveVaultView: React.FC = () => {
   };
 
   /**
+   * Direct Redirect Login (No Popup) — 100% reliable fallback on Android Chrome / Installed PWA
+   */
+  const handleDirectRedirectGoogleSignIn = async (forceAccountPicker = true) => {
+    setIsConnectingGoogle(true);
+    try {
+      await signInWithGoogleRedirectForDriveVault({
+        shopId,
+        posUserKey: currentUsername,
+        loginHint: !forceAccountPicker ? connectedEmail || undefined : undefined,
+        forceAccountPicker
+      });
+    } catch (err: any) {
+      setIsConnectingGoogle(false);
+      showFeedback('error', err?.message || 'گوگل ڈائریکٹ لاگ ان شروع کرنے میں مسئلہ پیش آیا۔');
+    }
+  };
+
+  /**
    * Opens Google Account Chooser so the current user (Admin or Staff) can pick their own Gmail
    */
-  const handleSignInWithGoogle = async () => {
+  const handleSignInWithGoogle = async (options?: { forceConsent?: boolean }) => {
     setIsConnectingGoogle(true);
     setFeedbackBanner(null);
     try {
       const res = await signInWithGoogleForDriveVault({
         shopId,
-        posUserKey: currentUsername
+        posUserKey: currentUsername,
+        forceAccountPicker: true,
+        forceConsent: options?.forceConsent
       });
       if (!res) return;
 
@@ -413,10 +511,10 @@ export const GoogleDriveVaultView: React.FC = () => {
       const quota = quotaRes.quota;
       if (quota) {
         setQuotaInfo(quota);
-        updateDriveSessionQuota(quota);
+        updateDriveSessionQuota(quota, shopId, currentUsername);
       }
 
-      // Register this user's connected Gmail so Store Admin can see which Gmail each staff member connected
+      // Register this user's connected Gmail permanently in Firestore so Admin ALWAYS sees it
       const updatedAccounts = await registerConnectedStaffDriveAccount(shopId, {
         userKey: currentUsername,
         userName: currentDisplayName,
@@ -426,7 +524,8 @@ export const GoogleDriveVaultView: React.FC = () => {
         drivePhotoUrl: quota?.photoUrl || res.user.photoURL || undefined,
         limitBytes: quota?.limitBytes,
         usageBytes: quota?.usageBytes,
-        lastConnectedAt: new Date().toISOString()
+        lastConnectedAt: new Date().toISOString(),
+        isActive: true
       });
       setStaffAccounts(updatedAccounts);
 
@@ -444,32 +543,60 @@ export const GoogleDriveVaultView: React.FC = () => {
                 actionLabel: 'Enable Google Drive API (Google Cloud Console)',
                 sticky: true
               }
+            : quotaRes.errorCode === 'missing_scope'
+            ? {
+                actionLabel: 'Allow Drive Permission Now',
+                onActionClick: () => handleSignInWithGoogle({ forceConsent: true }),
+                sticky: true
+              }
             : undefined
         );
       } else {
         showFeedback(
           'success',
-          `✅ گوگل ڈرائیو (${res.email}) کامیابی سے کنیکٹ ہو گیا! اب آپ کی اپلوڈ کردہ تصاویر براہ راست اس 15GB Google Drive میں محفوظ ہوں گی۔`
+          `✅ گوگل ڈرائیو (${res.email}) مستقل طور پر کنیکٹ ہو گیا! اب ایپ بند کرنے یا دوبارہ کھولنے پر بھی سیشن ختم نہیں ہوگا۔`
         );
       }
     } catch (err: any) {
+      const code = String(err?.code || '');
       const msg = String(err?.message || '');
-      if (msg.includes('popup-closed-by-user')) {
-        showFeedback('info', 'گوگل سائن ان ونڈو بند کر دی گئی۔ کنیکٹ کرنے کیلئے دوبارہ کلک کریں۔');
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        msg.includes('popup-closed-by-user') ||
+        msg.includes('cancelled-popup-request')
+      ) {
+        showFeedback(
+          'info',
+          'موبائل براؤزر نے گوگل پاپ اپ ونڈو بند کر دی ہے۔ بغیر پاپ اپ کے فوری لاگ ان کرنے کیلئے نیچے "Direct Google Login" بٹن پر کلک کریں۔',
+          {
+            actionLabel: 'Direct Google Login (بغیر پاپ اپ لاگ ان)',
+            onActionClick: () => handleDirectRedirectGoogleSignIn(true),
+            sticky: true
+          }
+        );
       } else {
-        showFeedback('error', err?.message || 'گوگل ڈرائیو سے کنیکٹ کرنے میں مسئلہ پیش آیا۔');
+        showFeedback('error', err?.message || 'گوگل ڈرائیو سے کنیکٹ کرنے میں مسئلہ پیش آیا۔', {
+          actionLabel: 'Direct Google Login (بغیر پاپ اپ)',
+          onActionClick: () => handleDirectRedirectGoogleSignIn(true),
+          sticky: true
+        });
       }
     } finally {
       setIsConnectingGoogle(false);
     }
   };
 
+  /**
+   * EXPLICIT LOGOUT ONLY — The ONLY place where the user's Google Drive session is disconnected!
+   * Never deletes uploaded receipts so Store Admin always retains visibility of staff screenshots.
+   */
   const handleDisconnectDrive = async () => {
-    await signOutFromDriveVault();
+    await disconnectDriveVaultExplicitly(shopId, currentUsername);
     setAccessToken(null);
     setConnectedEmail(null);
     setQuotaInfo(null);
-    showFeedback('info', 'گوگل ڈرائیو سیشن ڈس کنیکٹ کر دیا گیا ہے۔ آپ کسی بھی وقت نیا Gmail منتخب کر سکتے ہیں۔');
+    showFeedback('info', 'آپ نے خود Google Drive لاگ آؤٹ کر دیا ہے۔ آپ کسی بھی وقت دوبارہ اپنی یا نئی Gmail لاگ ان کر سکتے ہیں۔');
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -502,13 +629,16 @@ export const GoogleDriveVaultView: React.FC = () => {
     let activeToken = accessToken || (await getDriveAccessToken(shopId, currentUsername));
     let activeDriveEmail = connectedEmail || getConnectedDriveEmailInMemory(shopId, currentUsername);
 
-    // If token expired or user hasn't signed in yet, trigger Google Account Chooser automatically
+    // If Google's 60-min upload token expired after app close/reopen, transparently refresh ONLY the upload token
+    // for the ALREADY-BOUND Gmail (using loginHint so user stays permanently logged in without losing their Vault!)
     if (!activeToken) {
       try {
         setIsConnectingGoogle(true);
         const signRes = await signInWithGoogleForDriveVault({
           shopId,
-          posUserKey: currentUsername
+          posUserKey: currentUsername,
+          loginHint: activeDriveEmail || undefined,
+          forceAccountPicker: !activeDriveEmail
         });
         if (!signRes) return;
         activeToken = signRes.accessToken;
@@ -516,7 +646,20 @@ export const GoogleDriveVaultView: React.FC = () => {
         setAccessToken(activeToken);
         setConnectedEmail(activeDriveEmail);
       } catch (err: any) {
-        showFeedback('error', 'تصویر اپلوڈ کرنے کیلئے پہلے اپنے Gmail سے سائن ان کرنا ضروری ہے۔');
+        const code = String(err?.code || '');
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          showFeedback(
+            'info',
+            'اپلوڈ کی اجازت کیلئے گوگل ونڈو بند ہو گئی۔ نیچے "Direct Google Login" پر کلک کر کے فوری کنیکٹ کریں۔',
+            {
+              actionLabel: 'Direct Google Login (بغیر پاپ اپ)',
+              onActionClick: () => handleDirectRedirectGoogleSignIn(false),
+              sticky: true
+            }
+          );
+        } else {
+          showFeedback('error', 'تصویر گوگل ڈرائیو پر اپلوڈ کرنے کیلئے ایک لمحے کی گوگل تصدیق درکار ہے۔ دوبارہ کوشش کریں۔');
+        }
         return;
       } finally {
         setIsConnectingGoogle(false);
@@ -525,22 +668,46 @@ export const GoogleDriveVaultView: React.FC = () => {
 
     setIsUploading(true);
     try {
-      const record = await uploadReceiptToGoogleDrive({
-        shopId,
-        shopName,
-        file: selectedFile,
-        title: uploadTitle.trim() || 'Payment Receipt Screenshot',
-        category: uploadCategory,
-        amount: Number(uploadAmount) || 0,
-        transactionDate: uploadDate || new Date().toISOString().slice(0, 10),
-        referenceNote: uploadReferenceNote.trim(),
-        uploadedByUsername: currentUsername,
-        uploadedByName: currentDisplayName,
-        uploadedByRole: currentUserRole,
-        uploaderDriveEmail: activeDriveEmail || 'connected-gmail',
-        storeOwnerEmail: currentShop?.owner_email || null,
-        accessToken: activeToken
-      });
+      const executeUpload = async (tok: string, emailStr: string) =>
+        uploadReceiptToGoogleDrive({
+          shopId,
+          shopName,
+          file: selectedFile,
+          title: uploadTitle.trim() || 'Payment Receipt Screenshot',
+          category: uploadCategory,
+          amount: Number(uploadAmount) || 0,
+          transactionDate: uploadDate || new Date().toISOString().slice(0, 10),
+          referenceNote: uploadReferenceNote.trim(),
+          uploadedByUsername: currentUsername,
+          uploadedByName: currentDisplayName,
+          uploadedByRole: currentUserRole,
+          uploaderDriveEmail: emailStr || 'connected-gmail',
+          storeOwnerEmail: currentShop?.owner_email || null,
+          accessToken: tok
+        });
+
+      let record: DriveReceiptRecord;
+      try {
+        record = await executeUpload(activeToken, activeDriveEmail || 'connected-gmail');
+      } catch (uploadErr: any) {
+        // If token just expired on Google's side (HTTP 401), refresh token ONCE transparently and retry!
+        if (uploadErr?.errorCode === 'expired') {
+          const refreshed = await signInWithGoogleForDriveVault({
+            shopId,
+            posUserKey: currentUsername,
+            loginHint: activeDriveEmail || undefined,
+            forceAccountPicker: false
+          });
+          if (!refreshed) return;
+          activeToken = refreshed.accessToken;
+          activeDriveEmail = refreshed.email;
+          setAccessToken(activeToken);
+          setConnectedEmail(activeDriveEmail);
+          record = await executeUpload(activeToken, activeDriveEmail);
+        } else {
+          throw uploadErr;
+        }
+      }
 
       setReceipts(prev => [record, ...prev.filter(r => r.id !== record.id)]);
 
@@ -548,7 +715,7 @@ export const GoogleDriveVaultView: React.FC = () => {
       const quota = await fetchDriveStorageQuota(activeToken);
       if (quota) {
         setQuotaInfo(quota);
-        updateDriveSessionQuota(quota);
+        updateDriveSessionQuota(quota, shopId, currentUsername);
       }
 
       if (activeDriveEmail) {
@@ -561,7 +728,8 @@ export const GoogleDriveVaultView: React.FC = () => {
           drivePhotoUrl: quota?.photoUrl,
           limitBytes: quota?.limitBytes,
           usageBytes: quota?.usageBytes,
-          lastConnectedAt: new Date().toISOString()
+          lastConnectedAt: new Date().toISOString(),
+          isActive: true
         });
         setStaffAccounts(updatedAccounts);
       }
@@ -579,10 +747,9 @@ export const GoogleDriveVaultView: React.FC = () => {
         `✅ سکرین شاٹ "${record.title}" کامیابی کے ساتھ آپ کے 15GB Google Drive (${record.uploaderDriveEmail}) میں محفوظ ہو گیا!`
       );
     } catch (err: any) {
+      // NEVER log out connectedEmail on upload error — keep Vault permanently logged in!
       if (err?.errorCode === 'expired') {
         setAccessToken(null);
-        setConnectedEmail(null);
-        setQuotaInfo(null);
       }
       showFeedback(
         'error',
@@ -591,6 +758,12 @@ export const GoogleDriveVaultView: React.FC = () => {
           ? {
               actionUrl: err.apiEnableUrl,
               actionLabel: 'Enable Google Drive API (Google Cloud Console)',
+              sticky: true
+            }
+          : err?.errorCode === 'missing_scope'
+          ? {
+              actionLabel: 'Allow Drive Permission Now',
+              onActionClick: () => handleSignInWithGoogle({ forceConsent: true }),
               sticky: true
             }
           : undefined
@@ -794,7 +967,9 @@ export const GoogleDriveVaultView: React.FC = () => {
     );
   }
 
-  const isDriveConnected = Boolean(accessToken && connectedEmail);
+  // PERMANENT LOGIN STATE: stays connected across PWA close/reopen, reboot, & reinstall
+  // until the user explicitly clicks the red "Logout Gmail" button!
+  const isDriveConnected = Boolean(connectedEmail);
 
   const quotaPercent = quotaInfo && quotaInfo.limitBytes > 0
     ? Math.min(100, Math.max(1, Math.round((quotaInfo.usageBytes / quotaInfo.limitBytes) * 100)))
@@ -894,25 +1069,38 @@ export const GoogleDriveVaultView: React.FC = () => {
             )}
             <div className="min-w-0 flex-1 space-y-2.5">
               <p className="break-words whitespace-pre-wrap">{feedbackBanner.message}</p>
-              {feedbackBanner.actionUrl && (
+              {(feedbackBanner.actionUrl || feedbackBanner.onActionClick) && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={feedbackBanner.actionUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black shadow-sm transition-colors"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                    <span>{feedbackBanner.actionLabel || 'Open Google Cloud Console'}</span>
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => handleRefreshFromCloud(false)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 text-[11px] font-black transition-colors cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingCloud ? 'animate-spin' : ''}`} />
-                    <span>Retry / Sync Now</span>
-                  </button>
+                  {feedbackBanner.actionUrl ? (
+                    <a
+                      href={feedbackBanner.actionUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black shadow-sm transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                      <span>{feedbackBanner.actionLabel || 'Open Google Cloud Console'}</span>
+                    </a>
+                  ) : feedbackBanner.onActionClick ? (
+                    <button
+                      type="button"
+                      onClick={feedbackBanner.onActionClick}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black shadow-sm transition-colors cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span>{feedbackBanner.actionLabel || 'Continue'}</span>
+                    </button>
+                  ) : null}
+                  {feedbackBanner.actionUrl && (
+                    <button
+                      type="button"
+                      onClick={() => handleRefreshFromCloud(false)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 text-[11px] font-black transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingCloud ? 'animate-spin' : ''}`} />
+                      <span>Retry / Sync Now</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -958,11 +1146,11 @@ export const GoogleDriveVaultView: React.FC = () => {
             </p>
           </div>
 
-          {/* Prominent Primary Sign In with Google CTA */}
-          <div className="pt-1">
+          {/* Prominent Primary Sign In with Google CTA + Android Direct Redirect Backup */}
+          <div className="pt-1 flex flex-col items-center gap-2.5">
             <button
               type="button"
-              onClick={handleSignInWithGoogle}
+              onClick={() => handleSignInWithGoogle()}
               disabled={isConnectingGoogle}
               className="w-full sm:w-auto min-w-[270px] inline-flex items-center justify-center gap-3 px-7 py-4 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white border-2 border-slate-900 shadow-xl shadow-slate-900/15 font-black text-sm sm:text-base transition-all cursor-pointer active:scale-95 disabled:opacity-60"
             >
@@ -991,6 +1179,15 @@ export const GoogleDriveVaultView: React.FC = () => {
                   ? 'گوگل اکاؤنٹ ونڈو کھل رہی ہے...'
                   : 'Sign in with Google (اپنی Gmail لاگ ان کریں)'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleDirectRedirectGoogleSignIn(true)}
+              disabled={isConnectingGoogle}
+              className="text-[11px] font-bold text-indigo-700 hover:text-indigo-900 underline underline-offset-2 cursor-pointer disabled:opacity-50"
+            >
+              اگر پاپ اپ ونڈو بند ہو جائے تو یہاں کلک کریں (Direct Login — No Popup)
             </button>
           </div>
 
@@ -1101,7 +1298,7 @@ export const GoogleDriveVaultView: React.FC = () => {
 
                 <button
                   type="button"
-                  onClick={handleSignInWithGoogle}
+                  onClick={() => handleSignInWithGoogle()}
                   disabled={isConnectingGoogle}
                   className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 font-black text-xs transition-all cursor-pointer active:scale-95 disabled:opacity-60"
                 >

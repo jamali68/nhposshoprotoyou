@@ -18,9 +18,12 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
   initializeAuth,
-  inMemoryPersistence,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
   browserPopupRedirectResolver,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   User as FirebaseUser
@@ -73,6 +76,8 @@ export interface ConnectedStaffDriveAccount {
   usageBytes?: number;
   totalUploadsCount?: number;
   lastConnectedAt: string;
+  isActive?: boolean; // Remains true permanently across app close/reinstall until user clicks Logout Gmail
+  disconnectedAt?: string | null;
 }
 
 export interface DriveReceiptRecord {
@@ -116,7 +121,7 @@ const driveFirebaseApp =
 const driveAuth = (() => {
   try {
     return initializeAuth(driveFirebaseApp, {
-      persistence: inMemoryPersistence,
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
       popupRedirectResolver: browserPopupRedirectResolver
     });
   } catch {
@@ -124,19 +129,28 @@ const driveAuth = (() => {
   }
 })();
 
-const createDriveAuthProvider = (): GoogleAuthProvider => {
+const createDriveAuthProvider = (options?: {
+  loginHint?: string;
+  forceAccountPicker?: boolean;
+  forceConsent?: boolean;
+}): GoogleAuthProvider => {
   const provider = new GoogleAuthProvider();
   SCOPES.forEach(scope => provider.addScope(scope));
-  // Request explicit account picker + consent so Google ALWAYS grants the `drive.file` permission scope
-  provider.setCustomParameters({
-    prompt: 'select_account consent',
+  const customParams: Record<string, string> = {
     include_granted_scopes: 'true'
-  });
+  };
+  if (options?.forceConsent) {
+    customParams.prompt = 'select_account consent';
+  } else if (options?.loginHint && !options?.forceAccountPicker) {
+    customParams.login_hint = options.loginHint;
+  } else {
+    customParams.prompt = 'select_account';
+  }
+  provider.setCustomParameters(customParams);
   return provider;
 };
 
-// In-memory + tab-scoped sessionStorage cache so page refresh NEVER signs out Google Drive Vault
-// (Automatically cleared on tab close, Logout Gmail, POS Logout, or 50-minute token expiry)
+// In-memory + permanent localStorage Drive binding so closing/reopening installed PWA NEVER logs out
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
 let cachedDriveUserEmail: string | null = null;
@@ -144,8 +158,9 @@ let cachedFolderIdByEmail: Record<string, string> = {};
 
 const LOCAL_RECEIPTS_KEY_PREFIX = 'taj_pos_drive_vault_receipts_';
 const LOCAL_ACCOUNTS_KEY_PREFIX = 'taj_pos_drive_vault_accounts_';
-const DRIVE_SESSION_STORAGE_KEY = 'nh_pos_drive_vault_session_v1';
-const DRIVE_SESSION_TTL_MS = 50 * 60 * 1000; // 50 minutes (Google OAuth access tokens live ~60 min)
+const DRIVE_BINDING_KEY_PREFIX = 'nh_pos_drive_vault_binding_v2_';
+const DRIVE_REDIRECT_PENDING_KEY = 'nh_pos_drive_redirect_pending_v1';
+const DRIVE_TOKEN_TTL_MS = 55 * 60 * 1000; // Google OAuth access tokens live ~60 min
 
 const VALID_RECEIPT_CATEGORIES: ReceiptCategory[] = [
   'sending',
@@ -156,81 +171,156 @@ const VALID_RECEIPT_CATEGORIES: ReceiptCategory[] = [
 ];
 
 export interface RestoredDriveSession {
-  accessToken: string;
+  accessToken: string | null; // Null only if >55 min elapsed (binding stays logged in permanently!)
   email: string;
   expiresAt: number;
   shopId?: string;
   posUserKey?: string;
   quota?: DriveStorageQuotaInfo | null;
+  connectedAt?: string;
 }
 
-function persistDriveSessionToTab(session: RestoredDriveSession): void {
-  try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.setItem(DRIVE_SESSION_STORAGE_KEY, JSON.stringify(session));
-    }
-  } catch {}
+function getBindingStorageKey(shopId?: string, posUserKey?: string): string {
+  const safeShop = (shopId || 'default_shop').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeUser = (posUserKey || 'default_user').toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  return `${DRIVE_BINDING_KEY_PREFIX}${safeShop}_${safeUser}`;
 }
 
-function clearDriveSessionFromTab(): void {
+export function persistPermanentDriveBinding(session: {
+  email: string;
+  shopId: string;
+  posUserKey: string;
+  accessToken?: string | null;
+  expiresAt?: number;
+  quota?: DriveStorageQuotaInfo | null;
+}): void {
   try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.removeItem(DRIVE_SESSION_STORAGE_KEY);
-    }
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const key = getBindingStorageKey(session.shopId, session.posUserKey);
+    let existing: Partial<RestoredDriveSession> = {};
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (raw) existing = JSON.parse(raw);
+    } catch {}
+    const payload: RestoredDriveSession = {
+      email: session.email.toLowerCase().trim(),
+      shopId: session.shopId,
+      posUserKey: session.posUserKey,
+      accessToken:
+        session.accessToken !== undefined ? session.accessToken : existing.accessToken || null,
+      expiresAt:
+        session.expiresAt !== undefined ? session.expiresAt : existing.expiresAt || 0,
+      quota: session.quota !== undefined ? session.quota : existing.quota || null,
+      connectedAt: existing.connectedAt || new Date().toISOString()
+    };
+    window.localStorage.setItem(key, JSON.stringify(payload));
   } catch {}
 }
 
 /**
- * Restores an active Google Drive OAuth session from tab-scoped sessionStorage so refreshing
- * the browser (F5 / pull-to-refresh) keeps the user seamlessly logged into Google Drive.
- * Enforces shopId & posUserKey isolation so switching POS accounts never leaks another session.
+ * Clears ONLY the expired OAuth token while keeping the permanent Gmail binding intact
+ * so the user NEVER gets logged out of their Vault UI on expiry.
+ */
+function clearExpiredDriveTokenOnly(shopId?: string, posUserKey?: string): void {
+  cachedAccessToken = null;
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (shopId && posUserKey) {
+      const key = getBindingStorageKey(shopId, posUserKey);
+      const raw = window.localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw) as RestoredDriveSession;
+        parsed.accessToken = null;
+        parsed.expiresAt = 0;
+        window.localStorage.setItem(key, JSON.stringify(parsed));
+      }
+      return;
+    }
+    // Clear expired tokens across any local bindings without deleting email bindings
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(DRIVE_BINDING_KEY_PREFIX)) {
+        try {
+          const parsed = JSON.parse(window.localStorage.getItem(k) || '') as RestoredDriveSession;
+          if (parsed && parsed.email) {
+            parsed.accessToken = null;
+            parsed.expiresAt = 0;
+            window.localStorage.setItem(k, JSON.stringify(parsed));
+          }
+        } catch {}
+      }
+    }
+  } catch {}
+}
+
+function removeLocalDriveBinding(shopId?: string, posUserKey?: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (shopId && posUserKey) {
+      window.localStorage.removeItem(getBindingStorageKey(shopId, posUserKey));
+    }
+    try {
+      window.sessionStorage?.removeItem('nh_pos_drive_vault_session_v1');
+    } catch {}
+  } catch {}
+}
+
+/**
+ * Permanently restores the user's connected Google Drive Vault binding across:
+ * - Page refresh (F5 / pull-to-refresh)
+ * - Installed PWA close & reopen (unlimited times)
+ * - Device reboot
+ * Never logs out automatically! Only cleared when the user explicitly clicks "Logout Gmail".
  */
 export function restoreDriveVaultSession(
   shopId?: string,
   posUserKey?: string
 ): RestoredDriveSession | null {
   try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return null;
-    const raw = window.sessionStorage.getItem(DRIVE_SESSION_STORAGE_KEY);
+    if (typeof window === 'undefined' || !window.localStorage || !shopId || !posUserKey) {
+      return null;
+    }
+    const key = getBindingStorageKey(shopId, posUserKey);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as RestoredDriveSession;
-    if (!parsed || !parsed.accessToken || !parsed.email || !parsed.expiresAt) {
-      clearDriveSessionFromTab();
+    if (!parsed || !parsed.email) {
       return null;
     }
-    if (Date.now() >= Number(parsed.expiresAt)) {
-      clearDriveSessionFromTab();
-      return null;
-    }
-    if (shopId && parsed.shopId && parsed.shopId !== shopId) {
-      return null;
-    }
-    if (
-      posUserKey &&
-      parsed.posUserKey &&
-      parsed.posUserKey.toLowerCase() !== posUserKey.toLowerCase()
-    ) {
-      return null;
-    }
-    // Hydrate in-memory cache immediately so all Drive API calls work right after refresh
-    cachedAccessToken = parsed.accessToken;
+    const isTokenFresh = Boolean(
+      parsed.accessToken && parsed.expiresAt && Date.now() < Number(parsed.expiresAt)
+    );
+    const activeToken = isTokenFresh ? parsed.accessToken : null;
     cachedDriveUserEmail = parsed.email.toLowerCase().trim();
-    return parsed;
+    if (activeToken) {
+      cachedAccessToken = activeToken;
+    }
+    return {
+      ...parsed,
+      email: parsed.email.toLowerCase().trim(),
+      accessToken: activeToken
+    };
   } catch {
     return null;
   }
 }
 
-export function updateDriveSessionQuota(quota: DriveStorageQuotaInfo | null): void {
+export function updateDriveSessionQuota(
+  quota: DriveStorageQuotaInfo | null,
+  shopId?: string,
+  posUserKey?: string
+): void {
   if (!quota) return;
   try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return;
-    const raw = window.sessionStorage.getItem(DRIVE_SESSION_STORAGE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as RestoredDriveSession;
-    if (parsed && parsed.accessToken) {
-      parsed.quota = quota;
-      window.sessionStorage.setItem(DRIVE_SESSION_STORAGE_KEY, JSON.stringify(parsed));
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (shopId && posUserKey) {
+      const key = getBindingStorageKey(shopId, posUserKey);
+      const raw = window.localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw) as RestoredDriveSession;
+        parsed.quota = quota;
+        window.localStorage.setItem(key, JSON.stringify(parsed));
+      }
     }
   } catch {}
 }
@@ -321,12 +411,11 @@ async function parseGoogleDriveApiError(
   const lower = `${reason} ${rawMessage}`.toLowerCase();
 
   if (res.status === 401 || lower.includes('invalid credentials') || lower.includes('unauthenticated')) {
-    cachedAccessToken = null;
-    clearDriveSessionFromTab();
+    clearExpiredDriveTokenOnly();
     return {
       code: 'expired',
       message:
-        'گوگل ڈرائیو سیشن ختم ہو چکا ہے۔ براہ کرم دوبارہ "Sign in with Google" پر کلک کریں۔ (Google Drive session expired — please sign in again)'
+        'گوگل ڈرائیو اپلوڈ ٹوکن ریفریش ہو رہا ہے۔ (Refreshing Google Drive upload token)'
     };
   }
 
@@ -356,12 +445,11 @@ async function parseGoogleDriveApiError(
     lower.includes('insufficient authentication scopes') ||
     lower.includes('permission_denied')
   ) {
-    cachedAccessToken = null;
-    clearDriveSessionFromTab();
+    clearExpiredDriveTokenOnly();
     return {
       code: 'missing_scope',
       message:
-        'گوگل ڈرائیو کی اجازت (Permission Checkbox) ٹک نہیں کی گئی۔ براہ کرم دوبارہ "Sign in with Google" کریں اور Google Drive فائل کی اجازت کو Allow/Continue کریں۔ (Missing drive.file permission)'
+        'گوگل ڈرائیو کی اجازت (Permission Checkbox) ٹک نہیں کی گئی۔ براہ کرم دوبارہ "Switch Gmail" یا "Sign in with Google" کریں اور Google Drive فائل کی اجازت کو Allow/Continue کریں۔ (Missing drive.file permission)'
     };
   }
 
@@ -375,22 +463,15 @@ async function parseGoogleDriveApiError(
 
 /**
  * Initialize auth state listener for Google Drive Vault (STRICTLY isolated to `driveAuth` only).
- * Never touches `primaryAuth` or the active POS shop session, and respects restored tab sessions.
+ * Never touches `primaryAuth` or the active POS shop session, and NEVER logs out a bound account.
  */
 export const initDriveVaultAuth = (
-  onAuthSuccess?: (user: FirebaseUser, token: string) => void,
-  onAuthFailure?: () => void
+  onAuthSuccess?: (user: FirebaseUser, token: string) => void
 ) => {
   const unsubSecondary = onAuthStateChanged(driveAuth, (user: FirebaseUser | null) => {
     if (user && cachedAccessToken) {
       cachedDriveUserEmail = (user.email || cachedDriveUserEmail || '').toLowerCase().trim();
       if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
-    } else if (!user && !cachedAccessToken && !isSigningIn) {
-      // Only trigger disconnect if there is ALSO no valid restored tab session
-      const restored = restoreDriveVaultSession();
-      if (!restored && onAuthFailure) {
-        onAuthFailure();
-      }
     }
   });
 
@@ -400,11 +481,43 @@ export const initDriveVaultAuth = (
 };
 
 /**
- * Opens the Google account chooser popup strictly on the isolated `driveAuth` instance
- * (`inMemoryPersistence`) so ANY POS user (Super Admin, Store Admin, Manager, Cashier, Salesman)
- * can pick ANY Gmail for their 15GB Google Drive Vault without EVER affecting POS login or creating a new shop.
+ * Direct Redirect Sign-In fallback for Android Installed PWAs where Chrome Custom Tabs
+ * intermittently close the popup window (`auth/popup-closed-by-user` / `auth/popup-blocked`).
  */
-export const signInWithGoogleForDriveVault = async (context?: {
+export const signInWithGoogleRedirectForDriveVault = async (context?: {
+  shopId?: string;
+  posUserKey?: string;
+  loginHint?: string;
+  forceAccountPicker?: boolean;
+  forceConsent?: boolean;
+}): Promise<void> => {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(
+        DRIVE_REDIRECT_PENDING_KEY,
+        JSON.stringify({
+          shopId: context?.shopId || '',
+          posUserKey: context?.posUserKey || '',
+          ts: Date.now()
+        })
+      );
+    }
+  } catch {}
+  await signInWithRedirect(
+    driveAuth,
+    createDriveAuthProvider({
+      loginHint: context?.loginHint,
+      forceAccountPicker: context?.forceAccountPicker,
+      forceConsent: context?.forceConsent
+    }),
+    browserPopupRedirectResolver
+  );
+};
+
+/**
+ * Consumes any pending `signInWithRedirect` OAuth result when returning from Google on Android PWA.
+ */
+export const consumeDriveRedirectResult = async (context?: {
   shopId?: string;
   posUserKey?: string;
 }): Promise<{
@@ -413,10 +526,68 @@ export const signInWithGoogleForDriveVault = async (context?: {
   email: string;
 } | null> => {
   try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(DRIVE_REDIRECT_PENDING_KEY);
+    }
+    const result = await getRedirectResult(driveAuth, browserPopupRedirectResolver);
+    if (!result) return null;
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    const token = credential?.accessToken;
+    const userEmail = (result.user.email || '').toLowerCase().trim();
+    if (!token || !userEmail) return null;
+
+    cachedAccessToken = token;
+    cachedDriveUserEmail = userEmail;
+    if (context?.shopId && context?.posUserKey) {
+      persistPermanentDriveBinding({
+        email: userEmail,
+        shopId: context.shopId,
+        posUserKey: context.posUserKey,
+        accessToken: token,
+        expiresAt: Date.now() + DRIVE_TOKEN_TTL_MS
+      });
+    }
+    Object.keys(cachedFolderIdByEmail).forEach(k => {
+      if (k.startsWith(`${userEmail}_`)) delete cachedFolderIdByEmail[k];
+    });
+    return {
+      user: result.user,
+      accessToken: token,
+      email: userEmail
+    };
+  } catch (err) {
+    console.warn('consumeDriveRedirectResult notice:', err);
+    return null;
+  }
+};
+
+/**
+ * Opens the Google sign-in flow strictly on the isolated `driveAuth` instance
+ * so ANY POS user (Super Admin, Store Admin, Manager, Cashier, Salesman)
+ * can bind ANY Gmail permanently to their 15GB Google Drive Vault without EVER affecting POS login.
+ * Automatically falls back to Direct Redirect if popup is blocked on mobile PWA.
+ */
+export const signInWithGoogleForDriveVault = async (context?: {
+  shopId?: string;
+  posUserKey?: string;
+  loginHint?: string;
+  forceAccountPicker?: boolean;
+  forceConsent?: boolean;
+}): Promise<{
+  user: FirebaseUser;
+  accessToken: string;
+  email: string;
+} | null> => {
+  if (isSigningIn) return null;
+  try {
     isSigningIn = true;
     const result = await signInWithPopup(
       driveAuth,
-      createDriveAuthProvider(),
+      createDriveAuthProvider({
+        loginHint: context?.loginHint,
+        forceAccountPicker: context?.forceAccountPicker,
+        forceConsent: context?.forceConsent
+      }),
       browserPopupRedirectResolver
     );
 
@@ -431,13 +602,15 @@ export const signInWithGoogleForDriveVault = async (context?: {
     const userEmail = (result.user.email || '').toLowerCase().trim();
     cachedAccessToken = token;
     cachedDriveUserEmail = userEmail;
-    persistDriveSessionToTab({
-      accessToken: token,
-      email: userEmail,
-      expiresAt: Date.now() + DRIVE_SESSION_TTL_MS,
-      shopId: context?.shopId,
-      posUserKey: context?.posUserKey
-    });
+    if (context?.shopId && context?.posUserKey) {
+      persistPermanentDriveBinding({
+        email: userEmail,
+        shopId: context.shopId,
+        posUserKey: context.posUserKey,
+        accessToken: token,
+        expiresAt: Date.now() + DRIVE_TOKEN_TTL_MS
+      });
+    }
     // Clear folder cache for this email on fresh login so folder ID is cleanly verified
     Object.keys(cachedFolderIdByEmail).forEach(k => {
       if (k.startsWith(`${userEmail}_`)) delete cachedFolderIdByEmail[k];
@@ -450,10 +623,13 @@ export const signInWithGoogleForDriveVault = async (context?: {
     };
   } catch (error: any) {
     const code = String(error?.code || '');
-    if (code === 'auth/popup-blocked') {
-      throw new Error(
-        'براؤزر نے گوگل سائن ان پاپ اپ بلاک کر دیا ہے۔ براہ کرم براؤزر سیٹنگ میں Pop-ups Allow کر کے دوبارہ کلک کریں۔ (Popup blocked by browser)'
-      );
+    // Automatic seamless redirect fallback if popup is blocked or unsupported in PWA container
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithGoogleRedirectForDriveVault(context);
+      return null;
     }
     console.error('Google Drive sign-in error:', error);
     throw error;
@@ -482,7 +658,26 @@ export const getConnectedDriveEmailInMemory = (
   return cachedDriveUserEmail;
 };
 
+/**
+ * Called on POS `Logout System`: clears ONLY active in-memory OAuth token without deleting
+ * the user's permanent Firestore Drive binding or uploaded receipts (so Admin ALWAYS sees all staff SS
+ * and the user stays bound when logging back in).
+ */
 export const signOutFromDriveVault = async (): Promise<void> => {
+  cachedAccessToken = null;
+  cachedDriveUserEmail = null;
+  cachedFolderIdByEmail = {};
+};
+
+/**
+ * Called ONLY when the user explicitly clicks the red "Logout Gmail" button inside Google Drive Vault.
+ * Disconnects the Gmail binding locally & marks `isActive: false` in Firestore WITHOUT ever deleting
+ * any already uploaded receipts (so Store Admin never loses historical staff screenshots).
+ */
+export const disconnectDriveVaultExplicitly = async (
+  shopId: string,
+  posUserKey: string
+): Promise<void> => {
   try {
     await driveAuth.signOut();
   } catch {
@@ -491,7 +686,23 @@ export const signOutFromDriveVault = async (): Promise<void> => {
     cachedAccessToken = null;
     cachedDriveUserEmail = null;
     cachedFolderIdByEmail = {};
-    clearDriveSessionFromTab();
+    removeLocalDriveBinding(shopId, posUserKey);
+  }
+
+  if (shopId && posUserKey && (typeof navigator === 'undefined' || navigator.onLine)) {
+    try {
+      const docId = `drv_acc_${posUserKey.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}`;
+      await setDoc(
+        doc(db, 'shops', shopId, 'auth_audit_logs', docId),
+        {
+          isActive: false,
+          disconnectedAt: new Date().toISOString()
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('disconnectDriveVaultExplicitly cloud note:', err);
+    }
   }
 };
 
@@ -1077,21 +1288,26 @@ export async function registerConnectedStaffDriveAccount(
   account: ConnectedStaffDriveAccount
 ): Promise<ConnectedStaffDriveAccount[]> {
   if (!shopId) return [];
+  const enrichedAccount: ConnectedStaffDriveAccount = {
+    ...account,
+    isActive: true,
+    disconnectedAt: null
+  };
   const current = loadConnectedStaffDriveAccounts(shopId).filter(
-    a => a.userKey.toLowerCase() !== account.userKey.toLowerCase()
+    a => a.userKey.toLowerCase() !== enrichedAccount.userKey.toLowerCase()
   );
-  const next = [account, ...current];
+  const next = [enrichedAccount, ...current];
   try {
     localStorage.setItem(`${LOCAL_ACCOUNTS_KEY_PREFIX}${shopId}`, JSON.stringify(next));
   } catch {}
 
   if (typeof navigator === 'undefined' || navigator.onLine) {
     try {
-      const docId = `drv_acc_${account.userKey.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}`;
+      const docId = `drv_acc_${enrichedAccount.userKey.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}`;
       await setDoc(
         doc(db, 'shops', shopId, 'auth_audit_logs', docId),
         {
-          ...account,
+          ...enrichedAccount,
           recordType: 'drive_connected_account'
         },
         { merge: true }
@@ -1131,7 +1347,9 @@ export async function syncConnectedStaffDriveAccountsFromCloud(
             drivePhotoUrl: data.drivePhotoUrl,
             limitBytes: data.limitBytes,
             usageBytes: data.usageBytes,
-            lastConnectedAt: data.lastConnectedAt || new Date().toISOString()
+            lastConnectedAt: data.lastConnectedAt || new Date().toISOString(),
+            isActive: data.isActive !== false,
+            disconnectedAt: data.disconnectedAt || null
           });
         }
       }
