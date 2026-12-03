@@ -50,6 +50,10 @@ const CONTACT_DISPLAY = '0334-6800959';
 const CONTACT_RAW = '03346800959';
 const CONTACT_WA_INTL = '923346800959';
 
+const CONTACT_DISPLAY_2 = '+92 300 1516637';
+const CONTACT_RAW_2 = '+923001516637';
+const CONTACT_WA_INTL_2 = '923001516637';
+
 export interface LandingPageViewProps {
   onOpenAuth: (tab?: 'login' | 'signup' | 'staff_login' | 'demo_store') => void;
 }
@@ -340,7 +344,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
   const [moduleConfig, setModuleConfig] = useState(() => superAdminService.getModuleControlConfig());
   const [activeCategory, setActiveCategory] = useState<'all' | 'cash_billing' | 'ledgers_stock' | 'cloud_team'>('all');
   const [matrixFilter, setMatrixFilter] = useState<'all' | 'free_only' | 'paid_extras'>('all');
-  const [copiedPhone, setCopiedPhone] = useState(false);
+  const [copiedPhone, setCopiedPhone] = useState<'primary' | 'secondary' | null>(null);
   const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [isLaunchingDemo, setIsLaunchingDemo] = useState(false);
 
@@ -351,7 +355,10 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
   const [leadPlan, setLeadPlan] = useState<'free' | 'trial' | 'basic' | 'pro'>('basic');
   const [leadNote, setLeadNote] = useState('');
   const [leadError, setLeadError] = useState('');
-  const [leadSubmittedUrl, setLeadSubmittedUrl] = useState<string | null>(null);
+  const [leadSubmittedUrls, setLeadSubmittedUrls] = useState<{
+    primary: string;
+    secondary: string;
+  } | null>(null);
 
   useEffect(() => {
     return superAdminService.subscribeModuleControlFromCloud(cfg => {
@@ -431,14 +438,15 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
     return moduleRows;
   }, [packageCards, matrixFilter]);
 
-  const handleCopyPhone = async () => {
+  const handleCopyPhone = async (which: 'primary' | 'secondary' = 'primary') => {
+    const rawNumber = which === 'secondary' ? CONTACT_RAW_2 : CONTACT_RAW;
     try {
-      await navigator.clipboard.writeText(CONTACT_RAW);
-      setCopiedPhone(true);
-      setTimeout(() => setCopiedPhone(false), 2200);
+      await navigator.clipboard.writeText(rawNumber);
+      setCopiedPhone(which);
+      setTimeout(() => setCopiedPhone(prev => (prev === which ? null : prev)), 2200);
     } catch {
-      setCopiedPhone(true);
-      setTimeout(() => setCopiedPhone(false), 2200);
+      setCopiedPhone(which);
+      setTimeout(() => setCopiedPhone(prev => (prev === which ? null : prev)), 2200);
     }
   };
 
@@ -452,13 +460,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
     }
   };
 
-  const buildWhatsAppLink = (customMessage: string) =>
-    `https://wa.me/${CONTACT_WA_INTL}?text=${encodeURIComponent(customMessage)}`;
+  const buildWhatsAppLink = (customMessage: string, waIntl: string = CONTACT_WA_INTL) =>
+    `https://wa.me/${waIntl}?text=${encodeURIComponent(customMessage)}`;
 
   const handleLeadSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setLeadError('');
-    setLeadSubmittedUrl(null);
+    setLeadSubmittedUrls(null);
 
     const cleanShop = leadShopName.trim();
     const cleanOwner = leadOwnerName.trim();
@@ -485,15 +493,18 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
     };
 
     const msgLines = [
-      'Assalam o Alaikum! I would like to activate NH POS Shop for my business.',
+      `Hi NH POS Team, I need to activate the ${planNames[leadPlan]} on NH POS Shop for my business.`,
       `Shop Name: ${cleanShop}`,
       `Owner Name: ${cleanOwner}`,
       `Contact Number: ${cleanPhone}`,
-      `Requested Plan: ${planNames[leadPlan]}`,
+      `Requested Package: ${planNames[leadPlan]}`,
       ...(leadNote.trim() ? [`Details: ${leadNote.trim()}`] : [])
     ];
-    const waUrl = buildWhatsAppLink(msgLines.join('\n'));
-    setLeadSubmittedUrl(waUrl);
+    const messageText = msgLines.join('\n');
+    setLeadSubmittedUrls({
+      primary: buildWhatsAppLink(messageText, CONTACT_WA_INTL),
+      secondary: buildWhatsAppLink(messageText, CONTACT_WA_INTL_2)
+    });
   };
 
   return (
@@ -626,17 +637,36 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 </div>
 
                 {/* Direct Contact Line + Optional PWA Install Action */}
-                <div className="pt-2 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600 border-t border-slate-200/80">
-                  <a
-                    href={buildWhatsAppLink('Assalam o Alaikum! I visited NH POS Shop website and want details about packages.')}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 font-semibold text-slate-800 hover:text-[#1E5631] transition-colors"
-                  >
-                    <MessageCircle className="w-4 h-4 text-[#1E5631]" />
-                    <span>WhatsApp Support:</span>
-                    <span className="font-landing-mono font-bold text-slate-950">{CONTACT_DISPLAY}</span>
-                  </a>
+                <div className="pt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600 border-t border-slate-200/80">
+                  <div className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                      <MessageCircle className="w-4 h-4 text-[#1E5631]" />
+                      <span>WhatsApp Support:</span>
+                    </span>
+                    <a
+                      href={buildWhatsAppLink(
+                        'Hi NH POS Team, I need details about NH POS Shop packages, 7-Day Free Trial, and package activation.',
+                        CONTACT_WA_INTL
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-landing-mono font-bold text-slate-950 hover:text-[#1E5631] transition-colors"
+                    >
+                      {CONTACT_DISPLAY}
+                    </a>
+                    <span className="text-slate-300">|</span>
+                    <a
+                      href={buildWhatsAppLink(
+                        'Hi NH POS Team, I need details about NH POS Shop packages, 7-Day Free Trial, and package activation.',
+                        CONTACT_WA_INTL_2
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-landing-mono font-bold text-slate-950 hover:text-[#1E5631] transition-colors"
+                    >
+                      {CONTACT_DISPLAY_2}
+                    </a>
+                  </div>
                   {!isAppInstalled && (
                     <button
                       type="button"
@@ -1123,7 +1153,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                     </div>
 
                     {/* Package Action Button */}
-                    <div className="pt-2">
+                    <div className="pt-2 space-y-2">
                       {pkg.tier === 'free' ? (
                         <button
                           type="button"
@@ -1133,21 +1163,36 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                           Start Free Shop Account
                         </button>
                       ) : (
-                        <a
-                          href={buildWhatsAppLink(
-                            `Assalam o Alaikum! I want to activate the ${pkg.label} (PKR ${pkg.effectivePrice.toLocaleString()}/month) or a 7-Day Trial on NH POS Shop.`
-                          )}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className={`w-full py-3 px-4 rounded-lg text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap ${
-                            isPro
-                              ? 'bg-[#1E5631] hover:bg-[#15803D] text-white'
-                              : 'bg-[#1E5631] hover:bg-[#164225] text-white'
-                          }`}
-                        >
-                          <MessageCircle className="w-4 h-4" />
-                          <span>Activate {pkg.label} on WhatsApp</span>
-                        </a>
+                        <>
+                          <a
+                            href={buildWhatsAppLink(
+                              `Hi NH POS Team, I need to activate the ${pkg.label} (PKR ${pkg.effectivePrice.toLocaleString()}/month) or a 7-Day Free Trial on NH POS Shop.`,
+                              CONTACT_WA_INTL
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`w-full py-3 px-4 rounded-lg text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap ${
+                              isPro
+                                ? 'bg-[#1E5631] hover:bg-[#15803D] text-white'
+                                : 'bg-[#1E5631] hover:bg-[#164225] text-white'
+                            }`}
+                          >
+                            <MessageCircle className="w-4 h-4" />
+                            <span>Activate {pkg.label} ({CONTACT_DISPLAY})</span>
+                          </a>
+                          <a
+                            href={buildWhatsAppLink(
+                              `Hi NH POS Team, I need to activate the ${pkg.label} (PKR ${pkg.effectivePrice.toLocaleString()}/month) or a 7-Day Free Trial on NH POS Shop.`,
+                              CONTACT_WA_INTL_2
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full py-2.5 px-4 rounded-lg text-xs sm:text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap bg-emerald-50 hover:bg-emerald-100 text-[#1E5631] border border-emerald-200"
+                          >
+                            <MessageCircle className="w-4 h-4" />
+                            <span>WhatsApp {CONTACT_DISPLAY_2}</span>
+                          </a>
+                        </>
                       )}
                     </div>
                   </div>
@@ -1342,54 +1387,121 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
                   <div className="space-y-1">
                     <p className="text-xs font-semibold text-slate-500">
-                      Official Contact &amp; WhatsApp Number
-                    </p>
-                    <p className="text-2xl sm:text-3xl font-extrabold font-landing-mono text-slate-950 tracking-tight">
-                      {CONTACT_DISPLAY}
+                      Official Contact &amp; WhatsApp Numbers
                     </p>
                     <p className="text-xs text-slate-600 font-urdu pt-0.5" dir="rtl">
                       پیکج ایکٹیویشن، ٹرائل اور سپورٹ کے لیے براہِ راست واٹس ایپ یا کال کریں۔
                     </p>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row gap-2.5">
+                  {/* Primary WhatsApp Number */}
+                  <div className="space-y-2.5">
                     <a
                       href={buildWhatsAppLink(
-                        'Assalam o Alaikum! I would like to get started with NH POS Shop.'
+                        'Hi NH POS Team, I need help with NH POS Shop setup, 7-Day Free Trial, or package activation.',
+                        CONTACT_WA_INTL
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex-1 py-3 px-4 bg-[#1E5631] hover:bg-[#164225] text-white text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                      className="block text-2xl sm:text-3xl font-extrabold font-landing-mono text-slate-950 hover:text-[#1E5631] tracking-tight transition-colors"
                     >
-                      <MessageCircle className="w-4 h-4" />
-                      <span>WhatsApp Chat</span>
+                      {CONTACT_DISPLAY}
                     </a>
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <a
+                        href={buildWhatsAppLink(
+                          'Hi NH POS Team, I need help with NH POS Shop setup, 7-Day Free Trial, or package activation.',
+                          CONTACT_WA_INTL
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 py-2.5 px-4 bg-[#1E5631] hover:bg-[#164225] text-white text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        <span>WhatsApp Chat</span>
+                      </a>
 
+                      <a
+                        href={`tel:+${CONTACT_WA_INTL}`}
+                        className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                      >
+                        <Phone className="w-4 h-4 text-[#1E5631]" />
+                        <span>Call Now</span>
+                      </a>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopyPhone('primary')}
+                        className="py-2.5 px-3.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        {copiedPhone === 'primary' ? (
+                          <>
+                            <Check className="w-4 h-4 text-[#1E5631]" />
+                            <span className="text-[#1E5631]">Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-4 h-4" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Secondary WhatsApp Number */}
+                  <div className="pt-4 border-t border-slate-200/80 space-y-2.5">
                     <a
-                      href={`tel:+${CONTACT_WA_INTL}`}
-                      className="py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
-                    >
-                      <Phone className="w-4 h-4 text-[#1E5631]" />
-                      <span>Call Now</span>
-                    </a>
-
-                    <button
-                      type="button"
-                      onClick={handleCopyPhone}
-                      className="py-3 px-3.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
-                    >
-                      {copiedPhone ? (
-                        <>
-                          <Check className="w-4 h-4 text-[#1E5631]" />
-                          <span className="text-[#1E5631]">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-4 h-4" />
-                          <span>Copy</span>
-                        </>
+                      href={buildWhatsAppLink(
+                        'Hi NH POS Team, I need help with NH POS Shop setup, 7-Day Free Trial, or package activation.',
+                        CONTACT_WA_INTL_2
                       )}
-                    </button>
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block text-2xl sm:text-3xl font-extrabold font-landing-mono text-slate-950 hover:text-[#1E5631] tracking-tight transition-colors"
+                    >
+                      {CONTACT_DISPLAY_2}
+                    </a>
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <a
+                        href={buildWhatsAppLink(
+                          'Hi NH POS Team, I need help with NH POS Shop setup, 7-Day Free Trial, or package activation.',
+                          CONTACT_WA_INTL_2
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 py-2.5 px-4 bg-[#1E5631] hover:bg-[#164225] text-white text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        <span>WhatsApp Chat</span>
+                      </a>
+
+                      <a
+                        href={`tel:+${CONTACT_WA_INTL_2}`}
+                        className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                      >
+                        <Phone className="w-4 h-4 text-[#1E5631]" />
+                        <span>Call Now</span>
+                      </a>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopyPhone('secondary')}
+                        className="py-2.5 px-3.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        {copiedPhone === 'secondary' ? (
+                          <>
+                            <Check className="w-4 h-4 text-[#1E5631]" />
+                            <span className="text-[#1E5631]">Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-4 h-4" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -1420,7 +1532,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                   </h3>
                   <p className="text-xs sm:text-sm text-slate-600">
                     Fill in your shop details below to generate a pre-filled WhatsApp request directly to{' '}
-                    <span className="font-landing-mono font-semibold text-slate-900">{CONTACT_DISPLAY}</span>.
+                    <span className="font-landing-mono font-semibold text-slate-900">{CONTACT_DISPLAY}</span> or{' '}
+                    <span className="font-landing-mono font-semibold text-slate-900">{CONTACT_DISPLAY_2}</span>.
                   </p>
                 </div>
 
@@ -1515,20 +1628,31 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                     </div>
                   )}
 
-                  {leadSubmittedUrl && (
+                  {leadSubmittedUrls && (
                     <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2.5">
                       <p className="text-xs sm:text-sm font-bold text-[#1E5631]">
-                        Request ready! Click below to send your details directly on WhatsApp ({CONTACT_DISPLAY}):
+                        Request ready! Click below to send your details directly on WhatsApp:
                       </p>
-                      <a
-                        href={leadSubmittedUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#1E5631] hover:bg-[#164225] text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors"
-                      >
-                        <MessageCircle className="w-4 h-4" />
-                        <span>Send Request on WhatsApp</span>
-                      </a>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <a
+                          href={leadSubmittedUrls.primary}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#1E5631] hover:bg-[#164225] text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                          <span>Send on WhatsApp ({CONTACT_DISPLAY})</span>
+                        </a>
+                        <a
+                          href={leadSubmittedUrls.secondary}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-emerald-100 text-[#1E5631] border border-emerald-300 text-xs sm:text-sm font-semibold rounded-lg transition-colors"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                          <span>Send on WhatsApp ({CONTACT_DISPLAY_2})</span>
+                        </a>
+                      </div>
                     </div>
                   )}
 
@@ -1573,12 +1697,27 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
             <p className="text-xs text-slate-500">
               Cloud POS, Daily Cash Book, Khata &amp; Google Drive Receipt Vault · WhatsApp &amp; Support:{' '}
               <a
-                href={buildWhatsAppLink('Assalam o Alaikum! I need help with NH POS Shop.')}
+                href={buildWhatsAppLink(
+                  'Hi NH POS Team, I need help with NH POS Shop packages, 7-Day Free Trial, or package activation.',
+                  CONTACT_WA_INTL
+                )}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-landing-mono font-semibold text-slate-700 hover:text-[#1E5631]"
               >
                 {CONTACT_DISPLAY}
+              </a>
+              {' · '}
+              <a
+                href={buildWhatsAppLink(
+                  'Hi NH POS Team, I need help with NH POS Shop packages, 7-Day Free Trial, or package activation.',
+                  CONTACT_WA_INTL_2
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-landing-mono font-semibold text-slate-700 hover:text-[#1E5631]"
+              >
+                {CONTACT_DISPLAY_2}
               </a>
             </p>
           </div>

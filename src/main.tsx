@@ -4,11 +4,13 @@ import './index.css';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { initSmartPwaUpdater } from './utils/pwaUpdater';
 
-createRoot(document.getElementById('root')!).render(
-  <ErrorBoundary>
-    <App />
-  </ErrorBoundary>
-);
+if (!(window as any).__NH_POS_AUTO_OPEN_BLOCKED__) {
+  createRoot(document.getElementById('root')!).render(
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
+  );
 
-// Initialize Smart Background PWA Updater (silent pre-download + seamless apply on page switch/refresh/reopen)
-initSmartPwaUpdater();
+  // Initialize Smart Background PWA Updater (silent pre-download + seamless apply on page switch/refresh/reopen)
+  initSmartPwaUpdater();
+}

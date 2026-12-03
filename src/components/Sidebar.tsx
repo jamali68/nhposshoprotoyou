@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Home,
   Wallet,
@@ -36,7 +36,10 @@ import {
   Lock,
   Monitor,
   Bell,
-  Megaphone
+  Megaphone,
+  Copy,
+  Check,
+  X
 } from 'lucide-react';
 import { useAppVersion, refreshAppVersion } from '../utils/version';
 import { usePOS, ActiveView } from '../context/POSContext';
@@ -59,7 +62,52 @@ function detectIsDesktopComputer(): boolean {
   if (/android|iphone|ipad|ipod|iemobile|opera mini|mobile/.test(ua)) {
     return false;
   }
+  // Exclude modern iPadOS Safari which reports Macintosh UA with multi-touch
+  if (/macintosh/.test(ua) && navigator.maxTouchPoints > 1) {
+    return false;
+  }
   return true;
+}
+
+function detectDesktopEnvironment(): {
+  os: 'windows' | 'mac' | 'chromeos' | 'linux';
+  browserAppsUrl: string;
+  browserLabel: string;
+} {
+  if (typeof navigator === 'undefined') {
+    return { os: 'windows', browserAppsUrl: 'chrome://apps', browserLabel: 'Chrome' };
+  }
+  const ua = (navigator.userAgent || '').toLowerCase();
+  const os: 'windows' | 'mac' | 'chromeos' | 'linux' = /cros/.test(ua)
+    ? 'chromeos'
+    : /win/.test(ua)
+    ? 'windows'
+    : /mac/.test(ua)
+    ? 'mac'
+    : 'linux';
+  const isEdge = /edg\//.test(ua);
+  const isBrave = Boolean((navigator as any).brave);
+  return {
+    os,
+    browserAppsUrl: isEdge ? 'edge://apps' : 'chrome://apps',
+    browserLabel: isEdge ? 'Edge' : isBrave ? 'Brave' : 'Chrome'
+  };
+}
+
+function buildSafeWindowsStartupCommand(enable: boolean): string {
+  const startupShortcutPath =
+    '%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\NH POS Shop.url';
+  if (!enable) {
+    return `cmd /c del /f /q "${startupShortcutPath}"`;
+  }
+  let safeOrigin = 'https://nhposshop.netlify.app';
+  try {
+    const rawOrigin = window.location.origin;
+    if (/^https?:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(rawOrigin)) {
+      safeOrigin = rawOrigin;
+    }
+  } catch {}
+  return `cmd /c "(echo [InternetShortcut]&echo URL=${safeOrigin}/?autostart=1)>"${startupShortcutPath}""`;
 }
 
 interface SidebarProps {
@@ -116,6 +164,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
 
   // PC / Laptop / Chromebook-only Auto-Open Toggle (Default: ON)
   const [isDesktopComputer] = useState<boolean>(() => detectIsDesktopComputer());
+  const [desktopEnv] = useState(() => detectDesktopEnvironment());
   const [pcAutoOpenEnabled, setPcAutoOpenEnabled] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(PC_AUTO_OPEN_KEY);
@@ -129,6 +178,45 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     }
   });
   const [pcAutoOpenNotice, setPcAutoOpenNotice] = useState<string | null>(null);
+  const [showPcAutoSetup, setShowPcAutoSetup] = useState<boolean>(false);
+  const [copiedPcKey, setCopiedPcKey] = useState<'apps' | 'win' | null>(null);
+  const pcNoticeTimerRef = useRef<number | null>(null);
+  const pcCopyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isDesktopComputer) return;
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.key === PC_AUTO_OPEN_KEY && e.newValue !== null) {
+        setPcAutoOpenEnabled(e.newValue !== 'false');
+      }
+    };
+    window.addEventListener('storage', handleStorageSync);
+    return () => {
+      window.removeEventListener('storage', handleStorageSync);
+      if (pcNoticeTimerRef.current !== null) window.clearTimeout(pcNoticeTimerRef.current);
+      if (pcCopyTimerRef.current !== null) window.clearTimeout(pcCopyTimerRef.current);
+    };
+  }, [isDesktopComputer]);
+
+  const copyPcSetupText = async (text: string, key: 'apps' | 'win') => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedPcKey(key);
+      if (pcCopyTimerRef.current !== null) window.clearTimeout(pcCopyTimerRef.current);
+      pcCopyTimerRef.current = window.setTimeout(() => setCopiedPcKey(null), 2500);
+    } catch {}
+  };
 
   const handleTogglePcAutoOpen = () => {
     const nextState = !pcAutoOpenEnabled;
@@ -136,12 +224,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     try {
       localStorage.setItem(PC_AUTO_OPEN_KEY, nextState ? 'true' : 'false');
     } catch {}
+    setShowPcAutoSetup(true);
     setPcAutoOpenNotice(
       nextState
-        ? '✓ کمپیوٹر آٹو اوپن آن (ON) کر دیا گیا ہے'
-        : '✓ کمپیوٹر آٹو اوپن آف (OFF) کر دیا گیا ہے — اب پی سی آن ہونے پر ایپ خودکار اوپن نہیں ہوگی'
+        ? '✓ PC Auto-Open ON کر دیا گیا — کمپیوٹر پر مستقل آن کرنے کیلئے نیچے 1-کلک سیٹ اپ کریں'
+        : '✓ PC Auto-Open OFF کر دیا گیا — اب آٹو اسٹارٹ بلاک رہے گا (نیچے سے Windows/Browser سے بھی بند کر سکتے ہیں)'
     );
-    setTimeout(() => setPcAutoOpenNotice(null), 4500);
+    if (pcNoticeTimerRef.current !== null) window.clearTimeout(pcNoticeTimerRef.current);
+    pcNoticeTimerRef.current = window.setTimeout(() => setPcAutoOpenNotice(null), 5500);
   };
 
   useEffect(() => {
@@ -876,7 +966,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
 
           {/* PC / Laptop / Chromebook-Only Auto-Open ON/OFF Toggle (Default: ON, Hidden on Mobile) */}
           {isDesktopComputer && (
-            <div className="px-3 py-2.5 bg-slate-800/75 rounded-xl border border-slate-700/80 space-y-1.5">
+            <div className="px-3 py-2.5 bg-slate-800/75 rounded-xl border border-slate-700/80 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Monitor className={`w-4 h-4 shrink-0 ${pcAutoOpenEnabled ? 'text-emerald-400' : 'text-slate-400'}`} />
@@ -895,17 +985,28 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                         {pcAutoOpenEnabled ? 'ON' : 'OFF'}
                       </span>
                     </div>
-                    <span className="text-[10px] text-slate-400 block truncate">
-                      {pcAutoOpenEnabled
-                        ? 'کمپیوٹر آن ہونے پر آٹو اوپن: آن'
-                        : 'کمپیوٹر آن ہونے پر آٹو اوپن: آف'}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-slate-400 truncate">
+                        {pcAutoOpenEnabled
+                          ? 'کمپیوٹر آن ہونے پر آٹو اوپن: آن'
+                          : 'کمپیوٹر آن ہونے پر آٹو اوپن: آف'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowPcAutoSetup(prev => !prev)}
+                        className="text-[10px] font-bold text-emerald-300 hover:text-emerald-200 underline underline-offset-2 shrink-0 cursor-pointer"
+                      >
+                        {showPcAutoSetup ? 'بند' : 'سیٹ اپ'}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
                 {/* ON / OFF Toggle Switch */}
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={pcAutoOpenEnabled}
                   onClick={handleTogglePcAutoOpen}
                   title={
                     pcAutoOpenEnabled
@@ -926,8 +1027,106 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
               </div>
 
               {pcAutoOpenNotice && (
-                <div className="py-1 px-2 bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 rounded-lg text-[10px] text-center font-bold animate-in fade-in">
+                <div
+                  className={`py-1.5 px-2 rounded-lg text-[10px] text-center font-bold border animate-in fade-in ${
+                    pcAutoOpenEnabled
+                      ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200'
+                      : 'bg-amber-500/15 border-amber-500/35 text-amber-200'
+                  }`}
+                >
                   {pcAutoOpenNotice}
+                </div>
+              )}
+
+              {showPcAutoSetup && (
+                <div className="p-2.5 bg-slate-900/90 border border-slate-700/90 rounded-lg space-y-2 text-[10px] text-slate-300 animate-in fade-in">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-100">
+                      {pcAutoOpenEnabled
+                        ? 'PC پر Auto-Open چالو (ON) کرنے کا طریقہ:'
+                        : 'PC پر Auto-Open بند (OFF) کرنے کا طریقہ:'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowPcAutoSetup(false)}
+                      className="p-0.5 text-slate-400 hover:text-white cursor-pointer"
+                      aria-label="Close PC Auto-Open setup"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {!isAppInstalled && pcAutoOpenEnabled && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await installApp();
+                        if (!ok) setShowInstallGuideModal(true);
+                      }}
+                      className="w-full py-1.5 px-2 bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-200 border border-emerald-500/40 rounded-md font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>1. پہلے PC App انسٹال کریں</span>
+                    </button>
+                  )}
+
+                  {/* Option 1: Chrome / Edge Native App Startup */}
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => copyPcSetupText(desktopEnv.browserAppsUrl, 'apps')}
+                      className="w-full py-1.5 px-2 bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-200 border border-indigo-400/35 rounded-md font-bold flex items-center justify-between gap-1.5 cursor-pointer"
+                    >
+                      <span className="truncate">
+                        {copiedPcKey === 'apps'
+                          ? `✓ ${desktopEnv.browserAppsUrl} کاپی ہو گیا!`
+                          : `Copy ${desktopEnv.browserAppsUrl} (${desktopEnv.browserLabel})`}
+                      </span>
+                      {copiedPcKey === 'apps' ? (
+                        <Check className="w-3 h-3 text-emerald-300 shrink-0" />
+                      ) : (
+                        <Copy className="w-3 h-3 shrink-0" />
+                      )}
+                    </button>
+                    <p className="text-[9.5px] leading-relaxed text-slate-400">
+                      {pcAutoOpenEnabled
+                        ? `ایڈریس بار میں پیسٹ کریں ← NH POS Shop پر رائٹ کلک کریں ← "Start app when you sign in" آن (ON) کریں۔`
+                        : `ایڈریس بار میں پیسٹ کریں ← NH POS Shop پر رائٹ کلک کریں ← "Start app when you sign in" آف (OFF) کریں۔`}
+                    </p>
+                  </div>
+
+                  {/* Option 2: Windows 1-Click Startup Sync Command */}
+                  {desktopEnv.os === 'windows' && (
+                    <div className="pt-1.5 border-t border-slate-700/70 space-y-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyPcSetupText(buildSafeWindowsStartupCommand(pcAutoOpenEnabled), 'win')
+                        }
+                        className={`w-full py-1.5 px-2 rounded-md font-bold border flex items-center justify-between gap-1.5 cursor-pointer ${
+                          pcAutoOpenEnabled
+                            ? 'bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-200 border-emerald-500/35'
+                            : 'bg-rose-600/20 hover:bg-rose-600/35 text-rose-200 border-rose-500/35'
+                        }`}
+                      >
+                        <span className="truncate">
+                          {copiedPcKey === 'win'
+                            ? '✓ Windows کمانڈ کاپی ہو گئی!'
+                            : pcAutoOpenEnabled
+                            ? 'Windows Startup ON کمانڈ کاپی کریں'
+                            : 'Windows Startup OFF کمانڈ کاپی کریں'}
+                        </span>
+                        {copiedPcKey === 'win' ? (
+                          <Check className="w-3 h-3 text-emerald-300 shrink-0" />
+                        ) : (
+                          <Copy className="w-3 h-3 shrink-0" />
+                        )}
+                      </button>
+                      <p className="text-[9.5px] leading-relaxed text-slate-400">
+                        کی بورڈ سے <strong className="text-slate-200">Win + R</strong> دبائیں ← پیسٹ کریں ← <strong className="text-slate-200">Enter</strong> دبائیں۔
+                      </p>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
