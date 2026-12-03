@@ -46,8 +46,8 @@ const HERO_IMG_PATH = heroRetailImg;
 const VAULT_IMG_PATH = vaultCloudImg;
 const TEAM_IMG_PATH = teamWorkflowImg;
 
-const CONTACT_DISPLAY = '0334-6800959';
-const CONTACT_RAW = '03346800959';
+const CONTACT_DISPLAY = '+92 334 6800959';
+const CONTACT_RAW = '+923346800959';
 const CONTACT_WA_INTL = '923346800959';
 
 const CONTACT_DISPLAY_2 = '+92 300 1516637';
@@ -637,35 +637,37 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 </div>
 
                 {/* Direct Contact Line + Optional PWA Install Action */}
-                <div className="pt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600 border-t border-slate-200/80">
-                  <div className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
-                      <MessageCircle className="w-4 h-4 text-[#1E5631]" />
-                      <span>WhatsApp Support:</span>
-                    </span>
-                    <a
-                      href={buildWhatsAppLink(
-                        'Hi NH POS Team, I need details about NH POS Shop packages, 7-Day Free Trial, and package activation.',
-                        CONTACT_WA_INTL
-                      )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-landing-mono font-bold text-slate-950 hover:text-[#1E5631] transition-colors"
-                    >
-                      {CONTACT_DISPLAY}
-                    </a>
-                    <span className="text-slate-300">|</span>
-                    <a
-                      href={buildWhatsAppLink(
-                        'Hi NH POS Team, I need details about NH POS Shop packages, 7-Day Free Trial, and package activation.',
-                        CONTACT_WA_INTL_2
-                      )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-landing-mono font-bold text-slate-950 hover:text-[#1E5631] transition-colors"
-                    >
-                      {CONTACT_DISPLAY_2}
-                    </a>
+                <div className="pt-2 flex flex-wrap items-start sm:items-center gap-x-4 gap-y-2 text-xs text-slate-600 border-t border-slate-200/80">
+                  <div className="inline-flex items-start sm:items-center gap-1.5">
+                    <MessageCircle className="w-4 h-4 text-[#1E5631] shrink-0 mt-0.5 sm:mt-0" />
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-2.5 gap-y-0.5">
+                      <span className="font-semibold text-slate-800 whitespace-nowrap">WhatsApp Support:</span>
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-x-2 gap-y-0.5">
+                        <a
+                          href={buildWhatsAppLink(
+                            'Hi NH POS Team, I need details about NH POS Shop packages, 7-Day Free Trial, and package activation.',
+                            CONTACT_WA_INTL
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-landing-mono font-bold text-slate-950 hover:text-[#1E5631] transition-colors whitespace-nowrap"
+                        >
+                          {CONTACT_DISPLAY}
+                        </a>
+                        <span className="hidden sm:inline text-slate-300">|</span>
+                        <a
+                          href={buildWhatsAppLink(
+                            'Hi NH POS Team, I need details about NH POS Shop packages, 7-Day Free Trial, and package activation.',
+                            CONTACT_WA_INTL_2
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-landing-mono font-bold text-slate-950 hover:text-[#1E5631] transition-colors whitespace-nowrap"
+                        >
+                          {CONTACT_DISPLAY_2}
+                        </a>
+                      </div>
+                    </div>
                   </div>
                   {!isAppInstalled && (
                     <button
@@ -1403,7 +1405,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="block text-2xl sm:text-3xl font-extrabold font-landing-mono text-slate-950 hover:text-[#1E5631] tracking-tight transition-colors"
+                      className="block text-2xl sm:text-3xl font-extrabold font-landing-mono text-slate-950 hover:text-[#1E5631] tracking-tight transition-colors whitespace-nowrap"
                     >
                       {CONTACT_DISPLAY}
                     </a>
@@ -1458,7 +1460,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="block text-2xl sm:text-3xl font-extrabold font-landing-mono text-slate-950 hover:text-[#1E5631] tracking-tight transition-colors"
+                      className="block text-2xl sm:text-3xl font-extrabold font-landing-mono text-slate-950 hover:text-[#1E5631] tracking-tight transition-colors whitespace-nowrap"
                     >
                       {CONTACT_DISPLAY_2}
                     </a>
@@ -1531,9 +1533,14 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                     Request Package Activation or 7-Day Trial
                   </h3>
                   <p className="text-xs sm:text-sm text-slate-600">
-                    Fill in your shop details below to generate a pre-filled WhatsApp request directly to{' '}
-                    <span className="font-landing-mono font-semibold text-slate-900">{CONTACT_DISPLAY}</span> or{' '}
-                    <span className="font-landing-mono font-semibold text-slate-900">{CONTACT_DISPLAY_2}</span>.
+                    Fill in your shop details below to generate a pre-filled WhatsApp request directly to
+                    <span className="hidden sm:inline"> </span>
+                    <span className="mt-1 flex flex-col sm:inline-flex sm:flex-row sm:items-center sm:mt-0 gap-y-0.5 sm:gap-x-1.5">
+                      <span className="font-landing-mono font-semibold text-slate-900 whitespace-nowrap">{CONTACT_DISPLAY}</span>
+                      <span className="hidden sm:inline text-slate-600">or</span>
+                      <span className="font-landing-mono font-semibold text-slate-900 whitespace-nowrap">{CONTACT_DISPLAY_2}</span>
+                      <span className="hidden sm:inline">.</span>
+                    </span>
                   </p>
                 </div>
 
@@ -1633,23 +1640,23 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                       <p className="text-xs sm:text-sm font-bold text-[#1E5631]">
                         Request ready! Click below to send your details directly on WhatsApp:
                       </p>
-                      <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
                         <a
                           href={leadSubmittedUrls.primary}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#1E5631] hover:bg-[#164225] text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors"
+                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#1E5631] hover:bg-[#164225] text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
                         >
-                          <MessageCircle className="w-4 h-4" />
+                          <MessageCircle className="w-4 h-4 shrink-0" />
                           <span>Send on WhatsApp ({CONTACT_DISPLAY})</span>
                         </a>
                         <a
                           href={leadSubmittedUrls.secondary}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-emerald-100 text-[#1E5631] border border-emerald-300 text-xs sm:text-sm font-semibold rounded-lg transition-colors"
+                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-emerald-100 text-[#1E5631] border border-emerald-300 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
                         >
-                          <MessageCircle className="w-4 h-4" />
+                          <MessageCircle className="w-4 h-4 shrink-0" />
                           <span>Send on WhatsApp ({CONTACT_DISPLAY_2})</span>
                         </a>
                       </div>
@@ -1695,30 +1702,32 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
               <span>NH POS Shop</span>
             </div>
             <p className="text-xs text-slate-500">
-              Cloud POS, Daily Cash Book, Khata &amp; Google Drive Receipt Vault · WhatsApp &amp; Support:{' '}
-              <a
-                href={buildWhatsAppLink(
-                  'Hi NH POS Team, I need help with NH POS Shop packages, 7-Day Free Trial, or package activation.',
-                  CONTACT_WA_INTL
-                )}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-landing-mono font-semibold text-slate-700 hover:text-[#1E5631]"
-              >
-                {CONTACT_DISPLAY}
-              </a>
-              {' · '}
-              <a
-                href={buildWhatsAppLink(
-                  'Hi NH POS Team, I need help with NH POS Shop packages, 7-Day Free Trial, or package activation.',
-                  CONTACT_WA_INTL_2
-                )}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-landing-mono font-semibold text-slate-700 hover:text-[#1E5631]"
-              >
-                {CONTACT_DISPLAY_2}
-              </a>
+              <span>Cloud POS, Daily Cash Book, Khata &amp; Google Drive Receipt Vault · WhatsApp &amp; Support:</span>
+              <span className="mt-1 flex flex-col sm:inline-flex sm:flex-row sm:items-center sm:mt-0 sm:ml-1.5 gap-y-0.5 sm:gap-x-1.5">
+                <a
+                  href={buildWhatsAppLink(
+                    'Hi NH POS Team, I need help with NH POS Shop packages, 7-Day Free Trial, or package activation.',
+                    CONTACT_WA_INTL
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-landing-mono font-semibold text-slate-700 hover:text-[#1E5631] whitespace-nowrap w-fit"
+                >
+                  {CONTACT_DISPLAY}
+                </a>
+                <span className="hidden sm:inline">·</span>
+                <a
+                  href={buildWhatsAppLink(
+                    'Hi NH POS Team, I need help with NH POS Shop packages, 7-Day Free Trial, or package activation.',
+                    CONTACT_WA_INTL_2
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-landing-mono font-semibold text-slate-700 hover:text-[#1E5631] whitespace-nowrap w-fit"
+                >
+                  {CONTACT_DISPLAY_2}
+                </a>
+              </span>
             </p>
           </div>
 
