@@ -195,3 +195,22 @@ export interface ShopStaffPermissionsConfig {
   updatedBy?: string;
 }
 
+export type MaintenanceTargetMode = 'all' | 'package' | 'shops';
+export type MaintenanceTargetRoleScope = 'all' | 'staff_only' | 'admin_only';
+
+export interface MaintenanceConfig {
+  enabled: boolean;
+  targetMode: MaintenanceTargetMode;
+  targetPackages: ShopPackageType[];
+  targetShopIds: string[];
+  excludedShopIds: string[];
+  targetRoles: MaintenanceTargetRoleScope;
+  includeTrialOnly?: boolean;
+  notice: string;
+  durationMinutes: number; // 0 = indefinite until turned off
+  startedAt: string | null;
+  endsAt: string | null;
+  updatedAt: string;
+  updatedBy: string;
+}
+

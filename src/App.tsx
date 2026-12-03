@@ -512,7 +512,14 @@ const MainAppContent: React.FC = () => {
                     onClick={async () => {
                       setIsVerifyingDemoAuth(true);
                       try {
-                        const authRes = await signInWithPopup(auth, googleProvider);
+                        const preferred = (currentUser?.email || '').toLowerCase().trim();
+                        const freshProvider = googleProvider;
+                        if (preferred && superAdminService.isMasterAdminEmail(preferred)) {
+                          freshProvider.setCustomParameters({ prompt: 'select_account', login_hint: preferred });
+                        } else {
+                          freshProvider.setCustomParameters({ prompt: 'select_account' });
+                        }
+                        const authRes = await signInWithPopup(auth, freshProvider);
                         const signedEmail = authRes.user?.email?.toLowerCase() || '';
                         if (superAdminService.isMasterAdminEmail(signedEmail)) {
                           const retry = await saveCurrentAsDemoTemplate();
@@ -535,10 +542,14 @@ const MainAppContent: React.FC = () => {
                             needsGoogleAuth: true
                           });
                         }
-                      } catch {
+                      } catch (err: any) {
+                        const code = String(err?.code || '');
                         setDemoPublishFeedback({
                           ok: false,
-                          text: 'Google sign-in popup was closed or blocked. Please try again.',
+                          text:
+                            code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request'
+                              ? 'Google sign-in popup was closed. Please click again and select your Master Gmail.'
+                              : 'Google sign-in popup was blocked or interrupted. Please allow popups and try again.',
                           needsGoogleAuth: true
                         });
                       } finally {

@@ -120,7 +120,7 @@ import {
 import { authApi, isBannedDefaultPassword } from '../services/authApi';
 import { showAppAlert } from '../components/AppDialogHost';
 import { superAdminService, MASTER_SUPER_ADMIN_EMAILS } from '../superadmin/superAdminService';
-import { StaffPermissionActionId } from '../superadmin/types';
+import { StaffPermissionActionId, MaintenanceConfig } from '../superadmin/types';
 import {
   DEFAULT_DEMO_RESET_MINUTES,
   DemoTemplatePayload,
@@ -245,9 +245,16 @@ interface POSContextType {
 
   // Maintenance & Independence Mode
   isMaintenanceMode: boolean;
+  isMaintenanceActiveForUser: boolean;
+  maintenanceMatchReason: string;
+  maintenanceConfig: MaintenanceConfig;
+  maintenanceCloudStatus: 'idle' | 'saving' | 'synced' | 'error';
   maintenanceNotice: string;
   setMaintenanceNotice: (msg: string) => void;
   toggleMaintenanceMode: () => void;
+  updateMaintenanceConfig: (
+    updater: Partial<MaintenanceConfig> | ((prev: MaintenanceConfig) => MaintenanceConfig)
+  ) => Promise<boolean>;
   showIndependenceModal: boolean;
   setShowIndependenceModal: (show: boolean) => void;
   showWhatsNewModal: boolean;
@@ -860,12 +867,13 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [executeTopBackHandler, stepBackView]);
   const [filterDate, setFilterDate] = useState<string>(getTodayDateString());
   const [isPrivacyOn, setIsPrivacyOn] = useState<boolean>(true);
-  const [isMaintenanceMode, setIsMaintenanceMode] = useState<boolean>(() => {
-    return localStorage.getItem('taj_pos_maintenance_mode') === 'true';
-  });
-  const [maintenanceNotice, setMaintenanceNotice] = useState<string>(() => {
-    return localStorage.getItem('taj_pos_maintenance_notice') || 'System is under maintenance. Please do not upload any data or sync to live systems.';
-  });
+  const [maintenanceConfig, setMaintenanceConfig] = useState<MaintenanceConfig>(() =>
+    superAdminService.getMaintenanceConfig()
+  );
+  const [maintenanceCloudStatus, setMaintenanceCloudStatus] = useState<'idle' | 'saving' | 'synced' | 'error'>('idle');
+  const [maintenanceEvalTick, setMaintenanceEvalTick] = useState<number>(0);
+  const isMaintenanceMode = maintenanceConfig.enabled;
+  const maintenanceNotice = maintenanceConfig.notice;
   const [showIndependenceModal, setShowIndependenceModal] = useState<boolean>(false);
   const [showWhatsNewModal, setShowWhatsNewModal] = useState<boolean>(false);
 
@@ -1922,6 +1930,22 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       unsubscribe();
     };
   }, [isDemoMode, currentUser?.shopId]);
+
+  // Real-time 1-Document Targeted System Maintenance Listener (`system_settings/maintenance`)
+  // Evaluates per-shop, package-wise, and role-wise targeting on client devices while ALWAYS exempting Super Admin.
+  useEffect(() => {
+    const unsubMaintenance = superAdminService.subscribeMaintenanceFromCloud(cfg => {
+      setMaintenanceConfig(cfg);
+    });
+    const handlePolicyTick = () => {
+      setMaintenanceEvalTick(t => t + 1);
+    };
+    window.addEventListener('taj_module_control_updated', handlePolicyTick);
+    return () => {
+      unsubMaintenance();
+      window.removeEventListener('taj_module_control_updated', handlePolicyTick);
+    };
+  }, []);
 
   // Real-time 1-Document Cross-Device Sync Pulse Listener:
   // Listens ONLY to doc(db, 'shops', currentShopId) (1 single doc, 0 collection scans).
@@ -6636,38 +6660,104 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [isDemoMode, isSuperAdminDemoEditor, demoResetIntervalMinutes, resetDemoData]);
 
   const togglePrivacy = () => setIsPrivacyOn(prev => !prev);
-  const toggleMaintenanceMode = () => {
+
+  const isCallerMasterAdmin = (): boolean => {
     const callerEmail = (currentUser?.email || auth.currentUser?.email || '').toLowerCase().trim();
-    const isMasterAdminCaller = MASTER_SUPER_ADMIN_EMAILS.includes(callerEmail);
-    if (!isMasterAdminCaller) return;
-    setIsMaintenanceMode(prev => {
-      const next = !prev;
-      localStorage.setItem('taj_pos_maintenance_mode', String(next));
-      // Sync to cloud (protected by Firestore Super Admin rules)
-      try {
-        setDoc(doc(db, 'system_settings', 'maintenance'), {
-          isMaintenanceMode: next,
-          notice: maintenanceNotice,
-          updated_at: new Date().toISOString()
-        }, { merge: true }).catch(() => {});
-      } catch {}
-      return next;
-    });
+    return Boolean(
+      (currentUser?.role === 'super_admin' && MASTER_SUPER_ADMIN_EMAILS.includes(callerEmail)) ||
+      MASTER_SUPER_ADMIN_EMAILS.includes(callerEmail)
+    );
+  };
+
+  const updateMaintenanceConfig = useCallback(
+    async (
+      updater: Partial<MaintenanceConfig> | ((prev: MaintenanceConfig) => MaintenanceConfig)
+    ): Promise<boolean> => {
+      const callerEmail = (currentUser?.email || auth.currentUser?.email || '').toLowerCase().trim();
+      const allowed = Boolean(
+        (currentUser?.role === 'super_admin' && MASTER_SUPER_ADMIN_EMAILS.includes(callerEmail)) ||
+        MASTER_SUPER_ADMIN_EMAILS.includes(callerEmail)
+      );
+      if (!allowed) return false;
+
+      const prevCfg = maintenanceConfig;
+      const rawNext =
+        typeof updater === 'function' ? updater(prevCfg) : { ...prevCfg, ...updater };
+
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      let startedAt = rawNext.startedAt;
+      let endsAt = rawNext.endsAt;
+
+      const enabledJustTurnedOn = !prevCfg.enabled && rawNext.enabled;
+      const enabledTurnedOff = !rawNext.enabled;
+      const durationChangedWhileOn =
+        rawNext.enabled &&
+        typeof updater !== 'function' &&
+        updater.durationMinutes !== undefined &&
+        updater.durationMinutes !== prevCfg.durationMinutes;
+
+      if (enabledTurnedOff) {
+        startedAt = null;
+        endsAt = null;
+      } else if (enabledJustTurnedOn || durationChangedWhileOn) {
+        startedAt = startedAt || nowIso;
+        endsAt =
+          rawNext.durationMinutes > 0
+            ? new Date(nowMs + rawNext.durationMinutes * 60000).toISOString()
+            : null;
+      } else if (rawNext.enabled && !startedAt) {
+        startedAt = nowIso;
+        if (!endsAt && rawNext.durationMinutes > 0) {
+          endsAt = new Date(nowMs + rawNext.durationMinutes * 60000).toISOString();
+        }
+      }
+
+      const normalizedNext = superAdminService.normalizeMaintenanceConfig({
+        ...rawNext,
+        startedAt,
+        endsAt,
+        updatedAt: nowIso,
+        updatedBy: callerEmail || MASTER_SUPER_ADMIN_EMAILS[0]
+      });
+
+      setMaintenanceConfig(normalizedNext);
+      setMaintenanceCloudStatus('saving');
+      const ok = await superAdminService.saveMaintenanceConfig(normalizedNext);
+      setMaintenanceCloudStatus(ok ? 'synced' : 'error');
+      return ok;
+    },
+    [currentUser?.email, currentUser?.role, maintenanceConfig]
+  );
+
+  const toggleMaintenanceMode = () => {
+    if (!isCallerMasterAdmin()) return;
+    void updateMaintenanceConfig(prev => ({
+      ...prev,
+      enabled: !prev.enabled
+    }));
   };
 
   const updateMaintenanceNotice = (msg: string) => {
-    const callerEmail = (currentUser?.email || auth.currentUser?.email || '').toLowerCase().trim();
-    const isMasterAdminCaller = MASTER_SUPER_ADMIN_EMAILS.includes(callerEmail);
-    if (!isMasterAdminCaller) return;
-    setMaintenanceNotice(msg);
-    localStorage.setItem('taj_pos_maintenance_notice', msg);
-    try {
-      setDoc(doc(db, 'system_settings', 'maintenance'), {
-        notice: msg,
-        updated_at: new Date().toISOString()
-      }, { merge: true }).catch(() => {});
-    } catch {}
+    if (!isCallerMasterAdmin()) return;
+    void updateMaintenanceConfig({ notice: msg });
   };
+
+  // Evaluate whether the CURRENT logged-in user is targeted by active maintenance.
+  // Super Admin is strictly exempt (`isMaintenanceActiveForUser` is ALWAYS false for Super Admin).
+  void maintenanceEvalTick;
+  const maintenanceEvaluation = superAdminService.evaluateMaintenanceForUser(maintenanceConfig, {
+    currentUser,
+    currentShop,
+    isAuthorizedSuperAdmin: Boolean(
+      currentUser?.role === 'super_admin' &&
+      superAdminService.isMasterAdminEmail(currentUser?.email)
+    ),
+    isSuperAdminDemoEditor,
+    isDemoMode
+  });
+  const isMaintenanceActiveForUser = maintenanceEvaluation.isBlocked;
+  const maintenanceMatchReason = maintenanceEvaluation.matchReason;
 
   // --- CALCULATORS ---
   const getShopCashStats = (date: string) => {
@@ -8633,9 +8723,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         isPrivacyOn,
         togglePrivacy,
         isMaintenanceMode,
+        isMaintenanceActiveForUser,
+        maintenanceMatchReason,
+        maintenanceConfig,
+        maintenanceCloudStatus,
         maintenanceNotice,
         setMaintenanceNotice: updateMaintenanceNotice,
         toggleMaintenanceMode,
+        updateMaintenanceConfig,
         showIndependenceModal,
         setShowIndependenceModal,
         showWhatsNewModal,

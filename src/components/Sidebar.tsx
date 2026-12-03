@@ -48,7 +48,12 @@ import { TajLogo } from './TajLogo';
 import { PWAInstallGuideModal } from './PWAInstallGuideModal';
 import { SqlImportModal } from './SqlImportModal';
 import { showAppAlert } from './AppDialogHost';
-import { superAdminService } from '../superadmin/superAdminService';
+import {
+  superAdminService,
+  MAINTENANCE_NOTICE_PRESETS,
+  MAINTENANCE_DURATION_PRESETS
+} from '../superadmin/superAdminService';
+import { TenantShopInfo, ShopPackageType } from '../superadmin/types';
 import { getOsNotificationPermission, requestOsNotificationPermission } from '../utils/pushNotifications';
 
 const PC_AUTO_OPEN_KEY = 'taj_pos_pc_auto_open';
@@ -127,8 +132,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     setShowIndependenceModal,
     toggleMaintenanceMode,
     isMaintenanceMode,
-    maintenanceNotice,
-    setMaintenanceNotice,
+    maintenanceConfig,
+    maintenanceCloudStatus,
+    updateMaintenanceConfig,
     exportDataJSON,
     importDataJSON,
     isFirebaseConnected,
@@ -233,6 +239,38 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     if (pcNoticeTimerRef.current !== null) window.clearTimeout(pcNoticeTimerRef.current);
     pcNoticeTimerRef.current = window.setTimeout(() => setPcAutoOpenNotice(null), 5500);
   };
+
+  const [showMaintConfig, setShowMaintConfig] = useState(false);
+  const [maintNoticeDraft, setMaintNoticeDraft] = useState(maintenanceConfig.notice);
+  const [maintShops, setMaintShops] = useState<TenantShopInfo[]>([]);
+  const [maintShopSearch, setMaintShopSearch] = useState('');
+  const [isLoadingMaintShops, setIsLoadingMaintShops] = useState(false);
+  const [maintSaveFeedback, setMaintSaveFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMaintNoticeDraft(maintenanceConfig.notice);
+  }, [maintenanceConfig.notice]);
+
+  useEffect(() => {
+    if (currentUser?.role !== 'super_admin') return;
+    if (!isOpen && !showMaintConfig && !isMaintenanceMode) return;
+    let active = true;
+    setIsLoadingMaintShops(true);
+    superAdminService
+      .fetchAllShops()
+      .then(list => {
+        if (active && Array.isArray(list)) {
+          setMaintShops(list);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsLoadingMaintShops(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUser?.role, isOpen, showMaintConfig, isMaintenanceMode]);
 
   useEffect(() => {
     const handleModuleUpdate = () => {
@@ -874,54 +912,340 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">View</span>
               </button>
 
-              {/* System Maintenance with ON/OFF Toggle Switch & Broadcast Control */}
+              {/* System Maintenance with ON/OFF Toggle Switch & Targeted Broadcast Control */}
               <div className="px-3.5 py-2.5 bg-slate-800/40 rounded-xl border border-slate-700/50 space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
                     <Wrench className="w-4 h-4 text-orange-400 shrink-0" />
-                    <div>
+                    <div className="min-w-0">
                       <span className="text-xs font-semibold text-slate-200 block leading-tight">
                         System Maintenance
                       </span>
-                      <span className="text-[10px] text-slate-400 block">
-                        {isMaintenanceMode ? 'Lockdown active on all accounts' : 'Normal operations'}
+                      <span className="text-[10px] text-slate-400 block truncate">
+                        {isMaintenanceMode
+                          ? maintenanceConfig.targetMode === 'package'
+                            ? `Active: ${maintenanceConfig.targetPackages.map(p => p.toUpperCase()).join(', ') || '0 pkgs'}`
+                            : maintenanceConfig.targetMode === 'shops'
+                            ? `Active: ${maintenanceConfig.targetShopIds.length} shop(s)`
+                            : 'Active: All User Shops'
+                          : 'OFF — Users Normal'}
                       </span>
                     </div>
                   </div>
 
-                  {/* Compact ON / OFF Toggle Switch */}
-                  <button
-                    type="button"
-                    onClick={() => toggleMaintenanceMode()}
-                    title={isMaintenanceMode ? "Turn Maintenance Mode OFF" : "Turn Maintenance Mode ON"}
-                    className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                      isMaintenanceMode ? 'bg-orange-600' : 'bg-slate-700'
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                        isMaintenanceMode ? 'translate-x-5' : 'translate-x-0'
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowMaintConfig(prev => !prev)}
+                      className={`text-[9px] font-bold px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                        showMaintConfig || isMaintenanceMode
+                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                          : 'bg-slate-700/60 text-slate-300 border-slate-600/60 hover:text-white'
                       }`}
-                    />
-                  </button>
+                    >
+                      {showMaintConfig ? 'Hide' : 'Target'}
+                    </button>
+                    {/* Compact ON / OFF Toggle Switch */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isMaintenanceMode) {
+                          setShowMaintConfig(true);
+                        }
+                        toggleMaintenanceMode();
+                      }}
+                      title={isMaintenanceMode ? 'Turn Maintenance Mode OFF' : 'Turn Maintenance Mode ON'}
+                      className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        isMaintenanceMode ? 'bg-orange-600' : 'bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                          isMaintenanceMode ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
 
-                {isMaintenanceMode && (
-                  <div className="pt-1.5 border-t border-slate-700/50">
-                    <label className="text-[10px] text-amber-300 font-medium block mb-1">
-                      Maintenance Notice (Broadcasted):
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={maintenanceNotice}
-                      onChange={(e) => setMaintenanceNotice(e.target.value)}
-                      placeholder="Enter maintenance message for all users..."
-                      className="w-full text-[11px] p-2 bg-[#0d1b2a] border border-amber-500/40 rounded-lg text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-400 resize-none"
-                    />
-                    <div className="flex items-center justify-between mt-1 text-[9px] text-emerald-400">
-                      <span>✓ PWA offline mode safe</span>
-                      <span>Live sync paused</span>
+                {/* Super Admin Always Exempt Confirmation */}
+                <div className="flex items-center justify-between text-[9px] px-2 py-1 rounded-lg bg-emerald-950/40 border border-emerald-500/30 text-emerald-300">
+                  <span>✓ Super Admin Always Exempt</span>
+                  <span>
+                    {maintenanceCloudStatus === 'saving'
+                      ? 'Syncing...'
+                      : maintenanceCloudStatus === 'error'
+                      ? 'Local Only'
+                      : 'Users Only'}
+                  </span>
+                </div>
+
+                {(isMaintenanceMode || showMaintConfig) && (
+                  <div className="pt-2 border-t border-slate-700/50 space-y-2.5">
+                    {/* Target Mode Pills */}
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-300 block mb-1">
+                        Target Scope (Kis par lagana hai?):
+                      </span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            { id: 'all', label: 'All Shops' },
+                            { id: 'package', label: 'Package' },
+                            { id: 'shops', label: 'Pick Shops' }
+                          ] as const
+                        ).map(opt => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => void updateMaintenanceConfig({ targetMode: opt.id })}
+                            className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
+                              maintenanceConfig.targetMode === opt.id
+                                ? 'bg-orange-600 text-white border-orange-500'
+                                : 'bg-[#0d1b2a] text-slate-300 border-slate-700 hover:border-slate-500'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Package-Wise Picker */}
+                    {maintenanceConfig.targetMode === 'package' && (
+                      <div className="space-y-1.5">
+                        <span className="text-[10px] text-amber-300 font-semibold block">
+                          Select Packages:
+                        </span>
+                        <div className="grid grid-cols-3 gap-1">
+                          {(['free', 'basic', 'pro'] as ShopPackageType[]).map(pkg => {
+                            const selected = maintenanceConfig.targetPackages.includes(pkg);
+                            const count = maintShops.filter(
+                              s =>
+                                (superAdminService.getShopPackageSubscriptionStatus(s.id)
+                                  .effectivePackageType ||
+                                  s.package_type ||
+                                  'free') === pkg
+                            ).length;
+                            return (
+                              <button
+                                key={pkg}
+                                type="button"
+                                onClick={() => {
+                                  const nextPkgs = selected
+                                    ? maintenanceConfig.targetPackages.filter(p => p !== pkg)
+                                    : [...maintenanceConfig.targetPackages, pkg];
+                                  void updateMaintenanceConfig({ targetPackages: nextPkgs });
+                                }}
+                                className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border text-center cursor-pointer ${
+                                  selected
+                                    ? 'bg-amber-500/25 text-amber-200 border-amber-400'
+                                    : 'bg-[#0d1b2a] text-slate-400 border-slate-700'
+                                }`}
+                              >
+                                <span className="uppercase block">{pkg}</span>
+                                <span className="text-[8px] opacity-80">{count} shops</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <label className="flex items-center gap-1.5 text-[10px] text-slate-300 cursor-pointer pt-0.5">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(maintenanceConfig.includeTrialOnly)}
+                            onChange={e =>
+                              void updateMaintenanceConfig({ includeTrialOnly: e.target.checked })
+                            }
+                            className="rounded border-slate-600 bg-slate-900 text-orange-500"
+                          />
+                          <span>Only Trial Accounts inside selected package</span>
+                        </label>
+                      </div>
+                    )}
+
+                    {/* Single / Multiple Shop Picker */}
+                    {maintenanceConfig.targetMode === 'shops' && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] text-amber-300 font-semibold">
+                            Selected: {maintenanceConfig.targetShopIds.length} shop(s)
+                          </span>
+                          {maintenanceConfig.targetShopIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => void updateMaintenanceConfig({ targetShopIds: [] })}
+                              className="text-[9px] text-rose-300 hover:text-rose-200 underline cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          value={maintShopSearch}
+                          onChange={e => setMaintShopSearch(e.target.value)}
+                          placeholder="Search shop name or owner..."
+                          className="w-full text-[10px] px-2 py-1 bg-[#0d1b2a] border border-slate-700 rounded-lg text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                        />
+                        <div className="max-h-28 overflow-y-auto space-y-1 pr-0.5">
+                          {isLoadingMaintShops && maintShops.length === 0 ? (
+                            <p className="text-[10px] text-slate-400 py-1">Loading shops...</p>
+                          ) : (
+                            maintShops
+                              .filter(s => {
+                                const q = maintShopSearch.trim().toLowerCase();
+                                if (!q) return true;
+                                return (
+                                  s.shop_name.toLowerCase().includes(q) ||
+                                  s.owner_name.toLowerCase().includes(q) ||
+                                  (s.city || '').toLowerCase().includes(q)
+                                );
+                              })
+                              .map(s => {
+                                const checked = maintenanceConfig.targetShopIds.includes(s.id);
+                                const effPkg =
+                                  superAdminService.getShopPackageSubscriptionStatus(s.id)
+                                    .effectivePackageType ||
+                                  s.package_type ||
+                                  'free';
+                                return (
+                                  <button
+                                    key={s.id}
+                                    type="button"
+                                    onClick={() => {
+                                      const nextIds = checked
+                                        ? maintenanceConfig.targetShopIds.filter(id => id !== s.id)
+                                        : [...maintenanceConfig.targetShopIds, s.id];
+                                      void updateMaintenanceConfig({ targetShopIds: nextIds });
+                                    }}
+                                    className={`w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg border text-left text-[10px] cursor-pointer ${
+                                      checked
+                                        ? 'bg-orange-600/25 border-orange-500/60 text-white'
+                                        : 'bg-[#0d1b2a] border-slate-700/80 text-slate-300 hover:border-slate-500'
+                                    }`}
+                                  >
+                                    <span className="truncate flex-1 font-medium">
+                                      {checked ? '☑ ' : '☐ '}
+                                      {s.shop_name}
+                                    </span>
+                                    <span className="text-[8px] uppercase px-1 py-0.5 rounded bg-slate-800 text-amber-300 shrink-0">
+                                      {effPkg}
+                                    </span>
+                                  </button>
+                                );
+                              })
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Role Target & Duration */}
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div>
+                        <span className="text-[9px] text-slate-400 block mb-0.5">Users Scope:</span>
+                        <select
+                          value={maintenanceConfig.targetRoles}
+                          onChange={e =>
+                            void updateMaintenanceConfig({
+                              targetRoles: e.target.value as 'all' | 'staff_only' | 'admin_only'
+                            })
+                          }
+                          className="w-full text-[10px] px-1.5 py-1 bg-[#0d1b2a] border border-slate-700 rounded-lg text-slate-200 focus:outline-none"
+                        >
+                          <option value="all">Admin + Staff</option>
+                          <option value="staff_only">Staff Only</option>
+                          <option value="admin_only">Admins Only</option>
+                        </select>
+                      </div>
+                      <div>
+                        <span className="text-[9px] text-slate-400 block mb-0.5">Duration:</span>
+                        <select
+                          value={maintenanceConfig.durationMinutes}
+                          onChange={e =>
+                            void updateMaintenanceConfig({
+                              durationMinutes: Number(e.target.value)
+                            })
+                          }
+                          className="w-full text-[10px] px-1.5 py-1 bg-[#0d1b2a] border border-slate-700 rounded-lg text-slate-200 focus:outline-none"
+                        >
+                          {MAINTENANCE_DURATION_PRESETS.map(d => (
+                            <option key={d.minutes} value={d.minutes}>
+                              {d.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Notice Presets + Custom Message */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[10px] text-amber-300 font-medium">
+                          Notice Message:
+                        </label>
+                        <select
+                          value=""
+                          onChange={e => {
+                            const preset = MAINTENANCE_NOTICE_PRESETS.find(p => p.id === e.target.value);
+                            if (preset) {
+                              setMaintNoticeDraft(preset.notice);
+                              void updateMaintenanceConfig({ notice: preset.notice });
+                            }
+                          }}
+                          className="text-[9px] px-1.5 py-0.5 bg-[#0d1b2a] border border-slate-700 rounded text-amber-300 focus:outline-none"
+                        >
+                          <option value="">+ Quick Template</option>
+                          {MAINTENANCE_NOTICE_PRESETS.map(p => (
+                            <option key={p.id} value={p.id}>
+                              {p.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={maintNoticeDraft}
+                        onChange={e => setMaintNoticeDraft(e.target.value)}
+                        placeholder="Enter maintenance message for targeted users..."
+                        className="w-full text-[11px] p-2 bg-[#0d1b2a] border border-amber-500/40 rounded-lg text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-400 resize-none"
+                      />
+                      <div className="flex items-center gap-1.5 mt-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await updateMaintenanceConfig({ notice: maintNoticeDraft });
+                            setMaintSaveFeedback(
+                              ok
+                                ? '✓ Notice & Targets Cloud par update ho gaye!'
+                                : 'Saved locally — Verify Master Google in Portal for Cloud sync'
+                            );
+                            setTimeout(() => setMaintSaveFeedback(null), 3500);
+                          }}
+                          className="flex-1 py-1 px-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-[10px] cursor-pointer"
+                        >
+                          Save &amp; Broadcast
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            try {
+                              sessionStorage.setItem('nh_superadmin_initial_tab', 'security');
+                            } catch {}
+                            window.dispatchEvent(
+                              new CustomEvent('nh_superadmin_open_tab', { detail: 'security' })
+                            );
+                            setActiveView('super_admin');
+                            onClose();
+                          }}
+                          className="py-1 px-2 rounded-lg bg-indigo-600/80 hover:bg-indigo-600 text-white font-bold text-[10px] cursor-pointer"
+                        >
+                          Full Studio →
+                        </button>
+                      </div>
+                      {maintSaveFeedback && (
+                        <p className="text-[9px] text-emerald-300 mt-1">{maintSaveFeedback}</p>
+                      )}
                     </div>
                   </div>
                 )}

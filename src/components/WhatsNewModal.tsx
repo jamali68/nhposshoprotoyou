@@ -41,6 +41,12 @@ export const WhatsNewModal: React.FC = () => {
             </p>
             <ul className="text-xs text-slate-700 space-y-3 list-disc pl-4 leading-relaxed">
               <li>
+                <span className="font-bold text-slate-900">Targeted System Maintenance Studio (Super Admin Always Exempt):</span> Maintenance mode now applies strictly to targeted user accounts and never locks out the Super Admin screen. Target All Shops (with VIP exclusions), Package-Wise (Free / Basic / Pro / 7-Day Trial), or Single/Multiple Shops, with role scopes, live countdown timers, and Urdu/English notice templates synced in real time.
+              </li>
+              <li>
+                <span className="font-bold text-slate-900">Google Drive Offline Pending Queue &amp; Sticky Header Stability:</span> Bill &amp; receipt uploads queued while offline now appear in an interactive Pending Upload Queue banner and automatically sync to Google Drive upon reconnect, alongside ultra-smooth zero-jitter sticky header scrolling and improved PC Auto-Open setup.
+              </li>
+              <li>
                 <span className="font-bold text-slate-900">15GB Google Drive Vault Stability, Refresh Persistence &amp; Crash Fix:</span> Fixed the `toUpperCase` crash caused by connected staff Gmail metadata mixing into receipt lists, preserved active Google Drive Vault logins across browser page refreshes via shop-scoped tab session caching, and added mobile-safe error wrapping with 1-click Google Drive API diagnostics.
               </li>
               <li>

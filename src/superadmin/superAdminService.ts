@@ -8,6 +8,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import { withTimeout, patchFirestoreDocDirect, getFirestoreDocDirect } from '../utils/bgSyncStore';
 import { authApi } from '../services/authApi';
 import { generateSecurityRequestHeaders } from '../utils/securityShield';
+import { handleFirestoreError, OperationType } from '../firestoreErrorHandler';
 
 /**
  * Resilient Firestore document write for Super Admin settings/policies:
@@ -87,7 +88,10 @@ import {
   ShopPackagePolicy,
   ShopCustomSyncOverrides,
   ShopDailyBypassState,
-  ShopPackageSubscriptionStatus
+  ShopPackageSubscriptionStatus,
+  MaintenanceConfig,
+  MaintenanceTargetMode,
+  MaintenanceTargetRoleScope
 } from './types';
 
 export const MASTER_EMAILS = [
@@ -98,6 +102,63 @@ export const MASTER_SUPER_ADMIN_EMAILS = MASTER_EMAILS;
 export const MASTER_EMAIL = MASTER_EMAILS[0];
 const SESSION_STORAGE_KEY = 'taj_super_admin_session';
 const MODULE_CONTROL_STORAGE_KEY = 'taj_super_admin_module_control';
+export const MAINTENANCE_STORAGE_KEY = 'taj_pos_maintenance_config';
+export const MAINTENANCE_UPDATED_EVENT = 'taj_maintenance_updated';
+
+export const DEFAULT_MAINTENANCE_NOTICE =
+  'System is under maintenance. Please do not upload any data or sync to live systems.';
+
+export const DEFAULT_MAINTENANCE_CONFIG: MaintenanceConfig = {
+  enabled: false,
+  targetMode: 'all',
+  targetPackages: ['free', 'basic', 'pro'],
+  targetShopIds: [],
+  excludedShopIds: [],
+  targetRoles: 'all',
+  includeTrialOnly: false,
+  notice: DEFAULT_MAINTENANCE_NOTICE,
+  durationMinutes: 60,
+  startedAt: null,
+  endsAt: null,
+  updatedAt: '',
+  updatedBy: MASTER_EMAIL
+};
+
+export const MAINTENANCE_NOTICE_PRESETS: Array<{ id: string; label: string; notice: string }> = [
+  {
+    id: 'server_update',
+    label: 'Server & Cloud Upgrade',
+    notice:
+      'System is under scheduled server upgrade & database optimization. Your offline data is safe — live sync will resume shortly.'
+  },
+  {
+    id: 'package_sync',
+    label: 'Package / Sync Maintenance',
+    notice:
+      'Package sync & billing servers are being updated. Please pause cloud uploads until maintenance completes.'
+  },
+  {
+    id: 'urgent_fix',
+    label: 'Urgent Security / Bug Fix',
+    notice:
+      'Important system security & stability update is in progress. Normal billing operations will resume shortly.'
+  },
+  {
+    id: 'urdu_notice',
+    label: 'Urdu + English Notice',
+    notice:
+      'سسٹم میں اہم اپڈیٹ اور مرمت (Maintenance) جاری ہے۔ برائے مہربانی تھوڑی دیر انتظار کریں، آپ کا تمام ڈیٹا محفوظ ہے۔'
+  }
+];
+
+export const MAINTENANCE_DURATION_PRESETS: Array<{ minutes: number; label: string }> = [
+  { minutes: 15, label: '15 Min' },
+  { minutes: 30, label: '30 Min' },
+  { minutes: 60, label: '1 Hour' },
+  { minutes: 120, label: '2 Hours' },
+  { minutes: 240, label: '4 Hours' },
+  { minutes: 0, label: 'Manual Off' }
+];
 
 export const ALL_CONTROLLABLE_MODULES: Array<{
   id: ControllableModuleId;
@@ -2574,5 +2635,385 @@ export const superAdminService = {
     });
 
     return results;
+  },
+
+  // =========================================================================
+  // ADVANCED TARGETED SYSTEM MAINTENANCE ENGINE (USERS / SHOPS / PACKAGES)
+  // =========================================================================
+
+  normalizeMaintenanceConfig(
+    raw?: Partial<MaintenanceConfig> & { isMaintenanceMode?: boolean; updated_at?: string }
+  ): MaintenanceConfig {
+    const validPackages: ShopPackageType[] = ['free', 'basic', 'pro'];
+    const targetMode: MaintenanceTargetMode =
+      raw?.targetMode === 'package' || raw?.targetMode === 'shops' ? raw.targetMode : 'all';
+    const targetRoles: MaintenanceTargetRoleScope =
+      raw?.targetRoles === 'staff_only' || raw?.targetRoles === 'admin_only'
+        ? raw.targetRoles
+        : 'all';
+
+    const rawPackages = Array.isArray(raw?.targetPackages)
+      ? raw.targetPackages.filter((p): p is ShopPackageType => validPackages.includes(p))
+      : DEFAULT_MAINTENANCE_CONFIG.targetPackages;
+
+    const targetShopIds = Array.isArray(raw?.targetShopIds)
+      ? Array.from(new Set(raw.targetShopIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)))
+      : [];
+
+    const excludedShopIds = Array.isArray(raw?.excludedShopIds)
+      ? Array.from(new Set(raw.excludedShopIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)))
+      : [];
+
+    const enabled =
+      typeof raw?.enabled === 'boolean'
+        ? raw.enabled
+        : typeof raw?.isMaintenanceMode === 'boolean'
+        ? raw.isMaintenanceMode
+        : false;
+
+    const durationMinutes =
+      typeof raw?.durationMinutes === 'number' && Number.isFinite(raw.durationMinutes) && raw.durationMinutes >= 0
+        ? Math.min(1440, Math.round(raw.durationMinutes))
+        : 60;
+
+    return {
+      enabled,
+      targetMode,
+      targetPackages: rawPackages,
+      targetShopIds,
+      excludedShopIds,
+      targetRoles,
+      includeTrialOnly: Boolean(raw?.includeTrialOnly),
+      notice:
+        typeof raw?.notice === 'string' && raw.notice.trim().length > 0
+          ? raw.notice
+          : DEFAULT_MAINTENANCE_NOTICE,
+      durationMinutes,
+      startedAt: typeof raw?.startedAt === 'string' ? raw.startedAt : null,
+      endsAt: typeof raw?.endsAt === 'string' ? raw.endsAt : null,
+      updatedAt:
+        typeof raw?.updatedAt === 'string'
+          ? raw.updatedAt
+          : typeof raw?.updated_at === 'string'
+          ? raw.updated_at
+          : '',
+      updatedBy:
+        typeof raw?.updatedBy === 'string' && raw.updatedBy.trim().length > 0
+          ? raw.updatedBy
+          : MASTER_EMAIL
+    };
+  },
+
+  getMaintenanceConfig(): MaintenanceConfig {
+    try {
+      const raw = localStorage.getItem(MAINTENANCE_STORAGE_KEY);
+      if (raw) {
+        return this.normalizeMaintenanceConfig(JSON.parse(raw));
+      }
+      // Graceful migration from legacy simple boolean/notice keys
+      const legacyEnabled = localStorage.getItem('taj_pos_maintenance_mode') === 'true';
+      const legacyNotice = localStorage.getItem('taj_pos_maintenance_notice') || DEFAULT_MAINTENANCE_NOTICE;
+      return this.normalizeMaintenanceConfig({
+        enabled: legacyEnabled,
+        notice: legacyNotice
+      });
+    } catch {
+      return { ...DEFAULT_MAINTENANCE_CONFIG };
+    }
+  },
+
+  applyCloudMaintenanceConfig(cloudData: Record<string, any>): MaintenanceConfig {
+    const normalized = this.normalizeMaintenanceConfig(cloudData);
+    try {
+      const prevRaw = localStorage.getItem(MAINTENANCE_STORAGE_KEY);
+      const nextRaw = JSON.stringify(normalized);
+      localStorage.setItem('taj_pos_maintenance_mode', String(normalized.enabled));
+      localStorage.setItem('taj_pos_maintenance_notice', normalized.notice);
+      if (prevRaw !== nextRaw) {
+        localStorage.setItem(MAINTENANCE_STORAGE_KEY, nextRaw);
+        window.dispatchEvent(new CustomEvent(MAINTENANCE_UPDATED_EVENT, { detail: normalized }));
+      }
+    } catch {}
+    return normalized;
+  },
+
+  async saveMaintenanceConfig(config: MaintenanceConfig): Promise<boolean> {
+    const nowIso = new Date().toISOString();
+    const normalized = this.normalizeMaintenanceConfig({
+      ...config,
+      updatedAt: nowIso
+    });
+
+    try {
+      localStorage.setItem(MAINTENANCE_STORAGE_KEY, JSON.stringify(normalized));
+      localStorage.setItem('taj_pos_maintenance_mode', String(normalized.enabled));
+      localStorage.setItem('taj_pos_maintenance_notice', normalized.notice);
+      window.dispatchEvent(new CustomEvent(MAINTENANCE_UPDATED_EVENT, { detail: normalized }));
+    } catch {}
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return false;
+    }
+
+    // Firestore payload strictly <= 15 keys (well under isValidPayload(40) limit)
+    const firestorePayload: Record<string, any> = {
+      enabled: normalized.enabled,
+      isMaintenanceMode: normalized.enabled,
+      targetMode: normalized.targetMode,
+      targetPackages: normalized.targetPackages,
+      targetShopIds: normalized.targetShopIds,
+      excludedShopIds: normalized.excludedShopIds,
+      targetRoles: normalized.targetRoles,
+      includeTrialOnly: Boolean(normalized.includeTrialOnly),
+      notice: normalized.notice.slice(0, 1000),
+      durationMinutes: normalized.durationMinutes,
+      startedAt: normalized.startedAt,
+      endsAt: normalized.endsAt,
+      updatedAt: normalized.updatedAt,
+      updated_at: normalized.updatedAt,
+      updatedBy: normalized.updatedBy
+    };
+
+    try {
+      return await writeAdminDocResilient('system_settings', 'maintenance', firestorePayload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'system_settings/maintenance');
+      return false;
+    }
+  },
+
+  async syncMaintenanceFromCloud(force: boolean = false): Promise<MaintenanceConfig> {
+    const local = this.getMaintenanceConfig();
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return local;
+    try {
+      if (!force) {
+        const lastRaw = sessionStorage.getItem('taj_maintenance_last_sync_at');
+        const lastAt = lastRaw ? Number(lastRaw) : 0;
+        if (lastAt > 0 && Date.now() - lastAt < 60 * 1000) {
+          return local;
+        }
+      }
+    } catch {}
+
+    try {
+      const snap = await withTimeout(
+        getDoc(doc(db, 'system_settings', 'maintenance')),
+        4500,
+        'getDoc:system_settings/maintenance'
+      );
+      try {
+        sessionStorage.setItem('taj_maintenance_last_sync_at', String(Date.now()));
+      } catch {}
+      if (snap && snap.exists()) {
+        return this.applyCloudMaintenanceConfig(snap.data() as Record<string, any>);
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, 'system_settings/maintenance');
+      // Fallback via direct Firestore REST API so unauthenticated/mobile devices still sync even on flaky WebChannels
+      try {
+        const restRes = await getFirestoreDocDirect(
+          {
+            projectId: firebaseConfig.projectId,
+            databaseId: firebaseConfig.firestoreDatabaseId || '(default)',
+            apiKey: firebaseConfig.apiKey
+          },
+          'system_settings/maintenance',
+          5000
+        );
+        if (restRes.ok && restRes.exists && restRes.data) {
+          return this.applyCloudMaintenanceConfig(restRes.data);
+        }
+      } catch {}
+    }
+    return local;
+  },
+
+  subscribeMaintenanceFromCloud(onUpdate: (config: MaintenanceConfig) => void): () => void {
+    onUpdate(this.getMaintenanceConfig());
+
+    let unsubscribed = false;
+
+    this.syncMaintenanceFromCloud(true)
+      .then(fresh => {
+        if (!unsubscribed && fresh) {
+          onUpdate(fresh);
+        }
+      })
+      .catch(() => {});
+
+    let unsubFirestore: (() => void) | null = null;
+    try {
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        unsubFirestore = onSnapshot(
+          doc(db, 'system_settings', 'maintenance'),
+          snap => {
+            if (unsubscribed || !snap.exists()) return;
+            const updated = this.applyCloudMaintenanceConfig(snap.data() as Record<string, any>);
+            try {
+              sessionStorage.setItem('taj_maintenance_last_sync_at', String(Date.now()));
+            } catch {}
+            onUpdate(updated);
+          },
+          error => {
+            handleFirestoreError(error, OperationType.GET, 'system_settings/maintenance');
+          }
+        );
+      }
+    } catch {
+      unsubFirestore = null;
+    }
+
+    const handleLocalEvent = () => {
+      if (!unsubscribed) {
+        onUpdate(this.getMaintenanceConfig());
+      }
+    };
+    const handleStorageEvent = (e: StorageEvent) => {
+      if (!unsubscribed && (e.key === MAINTENANCE_STORAGE_KEY || e.key === 'taj_pos_maintenance_mode')) {
+        onUpdate(this.getMaintenanceConfig());
+      }
+    };
+
+    window.addEventListener(MAINTENANCE_UPDATED_EVENT, handleLocalEvent);
+    window.addEventListener('storage', handleStorageEvent);
+
+    return () => {
+      unsubscribed = true;
+      if (unsubFirestore) {
+        try {
+          unsubFirestore();
+        } catch {}
+      }
+      window.removeEventListener(MAINTENANCE_UPDATED_EVENT, handleLocalEvent);
+      window.removeEventListener('storage', handleStorageEvent);
+    };
+  },
+
+  doesShopMatchMaintenance(
+    config: MaintenanceConfig,
+    shop: { id: string; package_type?: ShopPackageType }
+  ): boolean {
+    if (!shop?.id) return false;
+    if (config.excludedShopIds.includes(shop.id)) return false;
+
+    if (config.targetMode === 'all') {
+      return true;
+    }
+    if (config.targetMode === 'shops') {
+      return config.targetShopIds.includes(shop.id);
+    }
+    if (config.targetMode === 'package') {
+      const sub = this.getShopPackageSubscriptionStatus(shop.id);
+      const effectivePkg: ShopPackageType = sub.effectivePackageType || shop.package_type || 'free';
+      if (!config.targetPackages.includes(effectivePkg)) return false;
+      if (config.includeTrialOnly && !sub.isTrial) return false;
+      return true;
+    }
+    return false;
+  },
+
+  evaluateMaintenanceForUser(
+    config: MaintenanceConfig,
+    params: {
+      currentUser: {
+        role?: string;
+        email?: string;
+        shopId?: string;
+        isGoogleUser?: boolean;
+      } | null;
+      currentShop: { id?: string; package_type?: ShopPackageType } | null;
+      isAuthorizedSuperAdmin?: boolean;
+      isSuperAdminDemoEditor?: boolean;
+      isDemoMode?: boolean;
+    }
+  ): {
+    isBlocked: boolean;
+    matchReason: string;
+    shopPackage: ShopPackageType;
+    isTrial: boolean;
+  } {
+    const userEmail = (params.currentUser?.email || auth.currentUser?.email || '').toLowerCase().trim();
+    const isSuperAdminAccount = Boolean(
+      params.isAuthorizedSuperAdmin ||
+      params.isSuperAdminDemoEditor ||
+      params.currentUser?.role === 'super_admin' ||
+      (userEmail && this.isMasterAdminEmail(userEmail))
+    );
+
+    const shopId = params.currentShop?.id || params.currentUser?.shopId || '';
+    const subStatus = shopId ? this.getShopPackageSubscriptionStatus(shopId) : null;
+    const shopPackage: ShopPackageType =
+      subStatus?.effectivePackageType || params.currentShop?.package_type || 'free';
+    const isTrial = Boolean(subStatus?.isTrial);
+
+    // 1. SUPER ADMIN ALWAYS EXEMPT (Super Admin never gets locked out by user maintenance!)
+    if (isSuperAdminAccount) {
+      return { isBlocked: false, matchReason: 'Super Admin Exempt', shopPackage, isTrial };
+    }
+
+    // 2. If Maintenance is OFF or user is not signed in yet, never block
+    if (!config.enabled || !params.currentUser) {
+      return { isBlocked: false, matchReason: '', shopPackage, isTrial };
+    }
+
+    // 3. Do not lock out Live Demo visitors unless Demo shop ID was explicitly targeted
+    if (params.isDemoMode && config.targetMode !== 'shops') {
+      return { isBlocked: false, matchReason: '', shopPackage, isTrial };
+    }
+
+    // 4. Role Scope check
+    const isStoreAdmin = Boolean(params.currentUser.isGoogleUser || params.currentUser.role === 'admin');
+    if (config.targetRoles === 'staff_only' && isStoreAdmin) {
+      return { isBlocked: false, matchReason: '', shopPackage, isTrial };
+    }
+    if (config.targetRoles === 'admin_only' && !isStoreAdmin) {
+      return { isBlocked: false, matchReason: '', shopPackage, isTrial };
+    }
+
+    // 5. Exclusion list check
+    if (shopId && config.excludedShopIds.includes(shopId)) {
+      return { isBlocked: false, matchReason: '', shopPackage, isTrial };
+    }
+
+    // 6. Target Mode evaluation
+    if (config.targetMode === 'all') {
+      return {
+        isBlocked: true,
+        matchReason:
+          config.targetRoles === 'staff_only'
+            ? 'Global Staff Maintenance'
+            : config.targetRoles === 'admin_only'
+            ? 'Global Admin Maintenance'
+            : 'Global Store Maintenance',
+        shopPackage,
+        isTrial
+      };
+    }
+
+    if (config.targetMode === 'shops') {
+      const matched = Boolean(shopId && config.targetShopIds.includes(shopId));
+      return {
+        isBlocked: matched,
+        matchReason: matched ? 'Targeted Shop Maintenance' : '',
+        shopPackage,
+        isTrial
+      };
+    }
+
+    if (config.targetMode === 'package') {
+      const pkgMatched = config.targetPackages.includes(shopPackage);
+      const trialMatched = !config.includeTrialOnly || isTrial;
+      const matched = pkgMatched && trialMatched;
+      return {
+        isBlocked: matched,
+        matchReason: matched
+          ? `${shopPackage.toUpperCase()}${isTrial ? ' Trial' : ''} Package Maintenance`
+          : '',
+        shopPackage,
+        isTrial
+      };
+    }
+
+    return { isBlocked: false, matchReason: '', shopPackage, isTrial };
   }
 };

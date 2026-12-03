@@ -84,7 +84,7 @@
     },
     "PlatformSetting": {
       "title": "PlatformSetting",
-      "description": "Super Admin controlled global settings such as module_control, demo_template, and shop_directory_index",
+      "description": "Super Admin controlled global settings such as module_control, demo_template, maintenance, and shop_directory_index",
       "type": "object",
       "properties": {
         "version": { "type": "number" },
@@ -94,7 +94,19 @@
         "resetIntervalMinutes": { "type": "number" },
         "autoShiftDatesToToday": { "type": "boolean" },
         "hasCustomTemplate": { "type": "boolean" },
-        "payloadJson": { "type": "string" }
+        "payloadJson": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "isMaintenanceMode": { "type": "boolean" },
+        "targetMode": { "type": "string", "enum": ["all", "package", "shops"] },
+        "targetPackages": { "type": "array" },
+        "targetShopIds": { "type": "array" },
+        "excludedShopIds": { "type": "array" },
+        "targetRoles": { "type": "string", "enum": ["all", "staff_only", "admin_only"] },
+        "includeTrialOnly": { "type": "boolean" },
+        "notice": { "type": "string", "maxLength": 1000 },
+        "durationMinutes": { "type": "number" },
+        "startedAt": { "type": "string", "maxLength": 64 },
+        "endsAt": { "type": "string", "maxLength": 64 }
       }
     }
   },
