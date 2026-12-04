@@ -178,7 +178,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Exclude dev environments and Vite modules
+  // Exclude dev environments, Vite modules, and crawler/verification files
   if (
     url.hostname === 'localhost' ||
     url.hostname === '127.0.0.1' ||
@@ -190,7 +190,10 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('/sw.js') ||
     url.pathname === '/sw.js' ||
     url.pathname.endsWith('/version.json') ||
-    url.pathname === '/version.json'
+    url.pathname === '/version.json' ||
+    url.pathname.endsWith('/sitemap.xml') ||
+    url.pathname.endsWith('/robots.txt') ||
+    /\/google[a-f0-9]+\.html$/i.test(url.pathname)
   ) {
     return;
   }

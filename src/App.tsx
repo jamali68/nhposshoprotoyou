@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Menu, Zap, Download, RefreshCw, CheckCircle2, AlertCircle, Cloud, Clock, Lock, Bell } from 'lucide-react';
 import { POSProvider, usePOS } from './context/POSContext';
 import { formatTime12h, formatRelativeTime } from './utils/syncTime';
+import { syncPageSeoMetadata } from './utils/seo';
 import { Sidebar } from './components/Sidebar';
 import { TajLogo } from './components/TajLogo';
 import { WhatsNewModal } from './components/WhatsNewModal';
@@ -258,6 +259,17 @@ const MainAppContent: React.FC = () => {
       if (exitToastTimerRef.current) clearTimeout(exitToastTimerRef.current);
     };
   }, [activeView, executeTopBackHandler, stepBackView]);
+
+  // Dynamic SPA SEO synchronization (canonical, og:url, og:image, page title & robots directive)
+  useEffect(() => {
+    if (!currentUser) {
+      const forceLoginScreen = Boolean(isOtpVerificationRequired || authRedirectError);
+      const screen = unauthScreen === 'landing' && !forceLoginScreen ? 'landing' : 'login';
+      syncPageSeoMetadata({ screen });
+      return;
+    }
+    syncPageSeoMetadata({ screen: 'app', activeView });
+  }, [currentUser, unauthScreen, isOtpVerificationRequired, authRedirectError, activeView]);
 
   if (!currentUser) {
     const forceLoginScreen = Boolean(isOtpVerificationRequired || authRedirectError);

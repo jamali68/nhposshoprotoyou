@@ -4,3 +4,5 @@ Disallow: /.netlify/
 Disallow: /api/
 Disallow: /.env
 Disallow: /.git/
+
+Sitemap: https://nhposshop.netlify.app/sitemap.xml
