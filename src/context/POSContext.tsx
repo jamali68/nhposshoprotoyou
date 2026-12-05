@@ -6110,8 +6110,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       } else if (!hasFreshCache) {
         try {
-          const dirDoc = await getDoc(doc(db, 'staff_directory', cleanKey));
-          if (dirDoc.exists()) {
+          const checkPromise = getDoc(doc(db, 'staff_directory', cleanKey));
+          const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500));
+          const dirDoc = await Promise.race([checkPromise, timeoutPromise]);
+          if (dirDoc && dirDoc.exists()) {
             const dirData = dirDoc.data() as any;
             staffUsernameCacheRef.current.set(cleanKey, {
               available: false,

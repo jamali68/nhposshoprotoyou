@@ -26,29 +26,42 @@ const hexToBytes = (hex: string): Uint8Array => {
   return out;
 };
 
-async function deriveShopAdminVaultKey(shopId: string): Promise<CryptoKey> {
-  const enc = new TextEncoder();
-  const normalizedShop = (shopId || 'default_shop').trim();
-  const baseKey = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(`${VAULT_DOMAIN_PEPPER}::${normalizedShop}`),
-    { name: 'PBKDF2' },
-    false,
-    ['deriveKey']
-  );
+const vaultKeyPromiseCache = new Map<string, Promise<CryptoKey>>();
 
-  return crypto.subtle.deriveKey(
-    {
-      name: 'PBKDF2',
-      salt: enc.encode(`nh-pos-shop-vault-salt::${normalizedShop}`),
-      iterations: 25000,
-      hash: 'SHA-256'
-    },
-    baseKey,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt']
-  );
+function deriveShopAdminVaultKey(shopId: string): Promise<CryptoKey> {
+  const normalizedShop = (shopId || 'default_shop').trim();
+  const cached = vaultKeyPromiseCache.get(normalizedShop);
+  if (cached) return cached;
+
+  const keyPromise = (async () => {
+    const enc = new TextEncoder();
+    const baseKey = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(`${VAULT_DOMAIN_PEPPER}::${normalizedShop}`),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveKey']
+    );
+
+    return crypto.subtle.deriveKey(
+      {
+        name: 'PBKDF2',
+        salt: enc.encode(`nh-pos-shop-vault-salt::${normalizedShop}`),
+        iterations: 25000,
+        hash: 'SHA-256'
+      },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  })().catch((err) => {
+    vaultKeyPromiseCache.delete(normalizedShop);
+    throw err;
+  });
+
+  vaultKeyPromiseCache.set(normalizedShop, keyPromise);
+  return keyPromise;
 }
 
 /**

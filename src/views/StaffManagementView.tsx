@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Users,
   UserPlus,
@@ -63,8 +63,15 @@ export const StaffManagementView: React.FC = () => {
   } = usePOS();
 
   const shopId = currentShop?.id || currentUser?.shopId || 'default';
-  const staffAccounts = rawStaffAccounts.filter(
-    acc => acc && (!acc.shop_id || acc.shop_id === shopId)
+  const staffAccounts = useMemo(
+    () => rawStaffAccounts.filter(acc => acc && (!acc.shop_id || acc.shop_id === shopId)),
+    [rawStaffAccounts, shopId]
+  );
+  const staffAccountsRef = useRef(staffAccounts);
+  staffAccountsRef.current = staffAccounts;
+  const staffUsernamesSignature = useMemo(
+    () => staffAccounts.map(a => `${a.id}:${(a.username || '').toLowerCase()}`).join('|'),
+    [staffAccounts]
   );
   const isStoreAdmin = Boolean(currentUser?.isGoogleUser || currentUser?.role === 'admin' || currentUser?.role === 'super_admin');
 
@@ -437,7 +444,7 @@ export const StaffManagementView: React.FC = () => {
   // Decrypt Shop-Admin-only AES-256-GCM passwordCipher in memory for authenticated Store Admin
   useEffect(() => {
     if (!isStoreAdmin) {
-      setDecryptedPasswords({});
+      setDecryptedPasswords(prev => (Object.keys(prev).length === 0 ? prev : {}));
       return;
     }
     let cancelled = false;
@@ -455,7 +462,17 @@ export const StaffManagementView: React.FC = () => {
         }
       }
       if (!cancelled) {
-        setDecryptedPasswords(nextMap);
+        setDecryptedPasswords(prev => {
+          const prevKeys = Object.keys(prev);
+          const nextKeys = Object.keys(nextMap);
+          if (
+            prevKeys.length === nextKeys.length &&
+            nextKeys.every(k => prev[k] === nextMap[k])
+          ) {
+            return prev;
+          }
+          return nextMap;
+        });
       }
     })();
     return () => {
@@ -562,9 +579,10 @@ export const StaffManagementView: React.FC = () => {
     setShowAddModal(true);
   };
 
-  // Smart Request-Saving Username Uniqueness Check:
+  // Smart Request-Saving Username Uniqueness Check (Stable, Non-Looping, Watchdog Protected):
   // 1) Instant 0ms local duplicate check (0 Firestore Reads!)
-  // 2) Smart 1100ms debounce + min 3 characters before single Firestore Read (cached for 5m so Submit uses 0 extra reads!)
+  // 2) Smart 500ms debounce + min 3 characters before single Firestore Read (cached for 5m so Submit uses 0 extra reads!)
+  // 3) Hard 3.5s watchdog timeout guarantees the spinner can NEVER hang on slow or stalled networks.
   useEffect(() => {
     if (checkTimeoutRef.current) {
       clearTimeout(checkTimeoutRef.current);
@@ -572,6 +590,7 @@ export const StaffManagementView: React.FC = () => {
     }
 
     if (!showAddModal) {
+      setIsCheckingAvailability(false);
       return;
     }
 
@@ -579,7 +598,7 @@ export const StaffManagementView: React.FC = () => {
     if (!clean || clean.length < 2) {
       lastCheckedKeyRef.current = '';
       checkSeqRef.current += 1;
-      setAvailabilityStatus({ checked: false });
+      setAvailabilityStatus(prev => (prev.checked ? { checked: false } : prev));
       setIsCheckingAvailability(false);
       return;
     }
@@ -600,7 +619,7 @@ export const StaffManagementView: React.FC = () => {
 
     // Instant 0ms local shop duplicate guard (0 Firestore Reads!)
     const fullLower = `nh-${clean.toLowerCase()}`;
-    const localDup = staffAccounts.find(
+    const localDup = staffAccountsRef.current.find(
       a => a.username.toLowerCase() === fullLower && a.id !== editingAccount?.id
     );
     if (localDup) {
@@ -618,24 +637,30 @@ export const StaffManagementView: React.FC = () => {
 
     // Already checked this exact username — keep current Green Tick / Red Taken locked without re-checking
     if (lastCheckedKeyRef.current === checkKey) {
+      setIsCheckingAvailability(false);
       return;
     }
 
     // Avoid firing premature Firestore reads for 2-letter partial typing (still checked automatically on Submit if needed)
     if (clean.length < 3) {
-      setAvailabilityStatus({ checked: false });
+      setAvailabilityStatus(prev => (prev.checked ? { checked: false } : prev));
       setIsCheckingAvailability(false);
       return;
     }
 
-    // New username typed — wait 1100ms after typing completely stops before 1 single cached cloud check
+    // New username typed — wait 500ms after typing stops before 1 single cached cloud check
     const seq = ++checkSeqRef.current;
-    setAvailabilityStatus({ checked: false });
+    setAvailabilityStatus(prev => (prev.checked ? { checked: false } : prev));
     setIsCheckingAvailability(true);
 
     checkTimeoutRef.current = setTimeout(async () => {
       try {
-        const result = await checkUsernameRef.current(clean, editingAccount?.id);
+        const result = await Promise.race([
+          checkUsernameRef.current(clean, editingAccount?.id),
+          new Promise<{ available: boolean; reason?: string; suggested?: string }>((resolve) =>
+            setTimeout(() => resolve({ available: true }), 3500)
+          )
+        ]);
         // Ignore stale response if user kept typing
         if (checkSeqRef.current !== seq) return;
         lastCheckedKeyRef.current = checkKey;
@@ -654,7 +679,7 @@ export const StaffManagementView: React.FC = () => {
           setIsCheckingAvailability(false);
         }
       }
-    }, 1100);
+    }, 500);
 
     return () => {
       if (checkTimeoutRef.current) {
@@ -662,7 +687,7 @@ export const StaffManagementView: React.FC = () => {
         checkTimeoutRef.current = null;
       }
     };
-  }, [showAddModal, usernameSuffix, editingAccount?.id, editingAccount?.username, staffAccounts]);
+  }, [showAddModal, usernameSuffix, editingAccount?.id, editingAccount?.username, staffUsernamesSignature]);
 
   // Quick generator for guaranteed unique suffix (e.g. ali284)
   const generateUniqueSuggestion = (baseName?: string) => {
@@ -724,52 +749,62 @@ export const StaffManagementView: React.FC = () => {
     }
 
     const fullUsername = `NH-${cleanSuffix}`;
+    if (checkTimeoutRef.current) {
+      clearTimeout(checkTimeoutRef.current);
+      checkTimeoutRef.current = null;
+    }
+    checkSeqRef.current += 1;
+    setIsCheckingAvailability(false);
     setIsSubmitting(true);
 
-    if (editingAccount) {
-      const res = await updateStaffAccount({
-        ...editingAccount,
-        name: cleanName,
-        username: fullUsername,
-        password: cleanPass || undefined,
-        role,
-        phone: phone.trim() || undefined
-      });
-      setIsSubmitting(false);
+    try {
+      if (editingAccount) {
+        const res = await updateStaffAccount({
+          ...editingAccount,
+          name: cleanName,
+          username: fullUsername,
+          password: cleanPass || undefined,
+          role,
+          phone: phone.trim() || undefined
+        });
 
-      if (res && !res.success) {
-        setFormError(res.error || 'Failed to update account.');
-        const fallback = `${cleanSuffix}${Math.floor(10 + Math.random() * 90)}`;
-        setSuggestedSuffix(fallback);
+        if (res && !res.success) {
+          setFormError(res.error || 'Failed to update account.');
+          const fallback = `${cleanSuffix}${Math.floor(10 + Math.random() * 90)}`;
+          setSuggestedSuffix(fallback);
+        } else {
+          if (cleanPass && cleanPass !== initialEditPassword) {
+            setOneTimeCredentials({ name: cleanName, username: fullUsername, password: cleanPass, role });
+            setCopiedOneTime(false);
+          }
+          setShowAddModal(false);
+          resetForm();
+        }
       } else {
-        if (cleanPass && cleanPass !== initialEditPassword) {
+        const res = await addStaffAccount({
+          name: cleanName,
+          username: fullUsername,
+          password: cleanPass,
+          role,
+          phone: phone.trim() || undefined,
+          is_active: true
+        });
+
+        if (res && !res.success) {
+          setFormError(res.error || 'Failed to create account.');
+          const fallback = `${cleanSuffix}${Math.floor(10 + Math.random() * 90)}`;
+          setSuggestedSuffix(fallback);
+        } else {
           setOneTimeCredentials({ name: cleanName, username: fullUsername, password: cleanPass, role });
           setCopiedOneTime(false);
+          setShowAddModal(false);
+          resetForm();
         }
-        setShowAddModal(false);
-        resetForm();
       }
-    } else {
-      const res = await addStaffAccount({
-        name: cleanName,
-        username: fullUsername,
-        password: cleanPass,
-        role,
-        phone: phone.trim() || undefined,
-        is_active: true
-      });
+    } catch (submitErr: any) {
+      setFormError(submitErr?.message || 'اکاؤنٹ محفوظ کرنے میں مسئلہ آیا۔ براہ کرم دوبارہ کوشش کریں۔');
+    } finally {
       setIsSubmitting(false);
-
-      if (res && !res.success) {
-        setFormError(res.error || 'Failed to create account.');
-        const fallback = `${cleanSuffix}${Math.floor(10 + Math.random() * 90)}`;
-        setSuggestedSuffix(fallback);
-      } else {
-        setOneTimeCredentials({ name: cleanName, username: fullUsername, password: cleanPass, role });
-        setCopiedOneTime(false);
-        setShowAddModal(false);
-        resetForm();
-      }
     }
   };
 
@@ -1758,7 +1793,7 @@ export const StaffManagementView: React.FC = () => {
                       ? initialEditPassword
                         ? '• Click the Eye icon (👁) to view current password, or type a new password to change it'
                         : '• Enter password once (or let staff log in once) so Admin can view it anytime via Eye icon'
-                      : '• Saved with 120k PBKDF2-SHA256 + Admin AES-256-GCM Vault (min 6 characters)'}
+                      : 'Min 6 characters'}
                   </p>
                 </div>
               </div>
@@ -1809,7 +1844,7 @@ export const StaffManagementView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting || isCheckingAvailability || (availabilityStatus.checked && !availabilityStatus.available)}
+                  disabled={isSubmitting || (availabilityStatus.checked && !availabilityStatus.available)}
                   className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold rounded-xl shadow-md transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
                 >
                   {isSubmitting && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}

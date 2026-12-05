@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-const BASE_TITLE = 'NH POS Shop – Cloud POS, Cash Book & Khata System';
+const BASE_TITLE = 'NH POS Shop – Free Karyana POS, JazzCash & Load Software';
 const BASE_DESCRIPTION =
-  'Manage your karyana, mobile, or wholesale shop with NH POS Shop: offline-first POS billing, daily cash book, khata ledger & Google Drive backup.';
+  'NH POS Shop: free Karyana POS, inventory, JazzCash sending & receiving, Jazz/Zong/Ufone/Telenor load register, daily cash book & khata software app.';
 
 const VIEW_TITLE_MAP: Record<string, string> = {
   dashboard: 'Dashboard – NH POS Shop',

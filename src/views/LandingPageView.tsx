@@ -582,28 +582,28 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
               {/* Left Copy & Conversion Anchor */}
               <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-[#1E5631]">
-                  <span>Cloud Retail POS</span>
+                  <span>NH POS Shop</span>
                   <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span>Daily Cash &amp; Khata</span>
+                  <span>Karyana POS &amp; Inventory</span>
                   <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span>Google Drive Vault</span>
+                  <span>JazzCash Send &amp; Receive</span>
                   <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span>Role Permissions</span>
+                  <span>Jazz, Zong, Ufone &amp; Telenor Load</span>
                 </div>
 
                 <h1
                   className="font-extrabold text-slate-950 tracking-tight leading-[1.08] text-balance"
                   style={{ fontSize: 'clamp(2.25rem, 4vw, 3.5rem)' }}
                 >
-                  Complete Cloud POS &amp; Khata System for Modern Shops
+                  NH POS: Free Karyana POS, JazzCash &amp; Mobile Load Software App
                 </h1>
 
                 <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl">
-                  Manage daily cash books, counter billing, customer and wholesaler ledgers, bottle stock, Easyload accounts, team reminders, and Google Drive receipt backups from one fast offline-ready platform.
+                  NH POS Shop is a free offline-ready POS and inventory management software app built for Karyana stores, JazzCash sending &amp; receiving shops, and Jazz, Zong, Ufone &amp; Telenor EasyLoad registers — with daily cash book, customer &amp; wholesaler khata, stock control, and Google Drive receipt backup.
                 </p>
 
                 <p className="text-sm sm:text-base text-slate-700 font-urdu leading-loose max-w-xl" dir="rtl">
-                  اپنی دکان کا روزنامچہ، بیک کیش، کسٹمر اور ہول سیلر کھاتہ، ایزی لوڈ، پی او ایس بلنگ، اسٹاف پرمیشنز اور گوگل ڈرائیو رسید بیک اپ ایک ہی محفوظ سسٹم سے چلائیں۔
+                  کریانہ اسٹور، جیز کیش سینڈنگ و ریسیونگ اور جیز، زونگ، یوفون، ٹیلی نار ایزی لوڈ دکانداروں کے لیے مکمل فری پی او ایس، انوینٹری، روزنامچہ، بیک کیش، کسٹمر و ہول سیلر کھاتہ اور گوگل ڈرائیو رسید بیک اپ سافٹ ویئر۔
                 </p>
 
                 {/* Primary CTA + Clean Secondary Links */}
