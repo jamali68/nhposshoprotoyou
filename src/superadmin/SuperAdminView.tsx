@@ -30,9 +30,13 @@ import {
   Copy,
   MessageCircle,
   Bell,
-  MapPin
+  MapPin,
+  Phone,
+  Calendar,
+  Send
 } from 'lucide-react';
 import { SuperAdminPushPanel } from './SuperAdminPushPanel';
+import { sendSuperAdminPushBroadcast } from '../utils/pushNotifications';
 import { formatShopLocationLine } from '../data/pakistanLocations';
 import {
   auth,
@@ -712,12 +716,89 @@ export const SuperAdminView: React.FC = () => {
 
   // Store Inspection & Password Reset Modals
   const [inspectShop, setInspectShop] = useState<TenantShopInfo | null>(null);
+  const [inspectReminderTitle, setInspectReminderTitle] = useState<string>('Package & Account Reminder');
+  const [inspectReminderMessage, setInspectReminderMessage] = useState<string>('');
+  const [isSendingInspectReminder, setIsSendingInspectReminder] = useState<boolean>(false);
+  const [inspectReminderFeedback, setInspectReminderFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [resetPassShop, setResetPassShop] = useState<TenantShopInfo | null>(null);
   const [newOwnerPassword, setNewOwnerPassword] = useState<string>('');
   const [lastSavedPassword, setLastSavedPassword] = useState<string>('');
   const [copiedResetCreds, setCopiedResetCreds] = useState<boolean>(false);
   const [resetPassFeedback, setResetPassFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isResettingPass, setIsResettingPass] = useState<boolean>(false);
+
+  useEffect(() => {
+    setInspectReminderTitle('Package & Account Reminder');
+    setInspectReminderMessage('');
+    setInspectReminderFeedback(null);
+  }, [inspectShop?.id]);
+
+  const formatWhatsAppNumber = (rawPhone?: string): string => {
+    const digits = String(rawPhone || '').replace(/[^0-9]/g, '');
+    if (!digits || digits.length < 10) return '';
+    if (digits.startsWith('00')) return digits.slice(2);
+    if (digits.startsWith('0')) return `92${digits.slice(1)}`;
+    if (digits.length === 10 && digits.startsWith('3')) return `92${digits}`;
+    return digits;
+  };
+
+  const handleSendInspectReminder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inspectShop) return;
+    setInspectReminderFeedback(null);
+
+    if (!isFirebaseMasterVerified) {
+      setInspectReminderFeedback({
+        type: 'error',
+        text: 'Pehle "Verify Master Gmail" par click karein taake app reminder notification bheja ja sake.'
+      });
+      return;
+    }
+
+    const cleanTitle = inspectReminderTitle.trim() || 'Reminder';
+    const cleanBody = inspectReminderMessage.trim();
+    if (!cleanBody) {
+      setInspectReminderFeedback({
+        type: 'error',
+        text: 'Please write a reminder message first.'
+      });
+      return;
+    }
+
+    setIsSendingInspectReminder(true);
+    try {
+      const res = await sendSuperAdminPushBroadcast({
+        title: cleanTitle,
+        body: cleanBody,
+        eventTag: 'Reminder',
+        targetType: 'SPECIFIC_SHOP',
+        targetShopId: inspectShop.id,
+        targetShopName: inspectShop.shop_name,
+        targetRole: 'all',
+        senderEmail: currentUser?.email || MASTER_EMAIL,
+        senderName: currentUser?.name || 'Super Admin'
+      });
+
+      if (!res.success) {
+        setInspectReminderFeedback({
+          type: 'error',
+          text: res.error || 'Reminder message bhejne mein masla aaya.'
+        });
+        return;
+      }
+
+      setInspectReminderMessage('');
+      setInspectReminderFeedback({
+        type: 'success',
+        text: `Reminder message "${inspectShop.shop_name}" ko bhej diya gaya hai!`
+      });
+    } finally {
+      setIsSendingInspectReminder(false);
+    }
+  };
 
   // Load Data on Mount
   const loadData = async () => {
@@ -5416,75 +5497,370 @@ export const SuperAdminView: React.FC = () => {
       )}
 
       {/* Store Inspection Modal */}
-      {inspectShop && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl w-full max-w-lg p-5 shadow-2xl border border-slate-100 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-indigo-600" />
-                <h3 className="font-black text-base text-slate-900">{inspectShop.shop_name}</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setInspectShop(null)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {inspectShop && (() => {
+        const sub = superAdminService.getShopPackageSubscriptionStatus(inspectShop.id);
+        const policy = superAdminService.getShopEffectiveSyncPolicy(inspectShop.id);
+        const pkgLabel =
+          sub.configuredPackageType === 'pro'
+            ? 'PRO'
+            : sub.configuredPackageType === 'basic'
+            ? 'BASIC'
+            : 'FREE';
+        const formattedCreatedAt = (() => {
+          if (!inspectShop.created_at) return 'Not available';
+          const parsed = new Date(inspectShop.created_at);
+          if (Number.isNaN(parsed.getTime())) return inspectShop.created_at;
+          return (
+            parsed.toLocaleDateString('en-GB', {
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric'
+            }) +
+            ' · ' +
+            parsed.toLocaleTimeString('en-US', {
+              hour: '2-digit',
+              minute: '2-digit',
+              hour12: true
+            })
+          );
+        })();
+        const packageStartText = sub.activatedAt
+          ? sub.formattedActivatedAt
+          : sub.configuredPackageType === 'free'
+          ? 'Default (Free)'
+          : 'Not set';
+        const packageEndText = sub.expiresAt
+          ? sub.formattedExpiresAt
+          : sub.configuredPackageType === 'free'
+          ? 'Free Forever'
+          : 'Unlimited / No Expiry';
+        const remainingBadge =
+          sub.expiresAt && sub.remainingDays !== null
+            ? sub.isExpired
+              ? `Expired (${Math.abs(sub.remainingDays)}d ago)`
+              : sub.remainingDays === 0
+              ? 'Ends Today'
+              : `${sub.remainingDays} days left`
+            : null;
 
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="p-3 bg-slate-50 rounded-xl">
-                <span className="text-[10px] text-slate-400 font-bold uppercase block">Owner Name</span>
-                <span className="font-bold text-slate-800">{inspectShop.owner_name}</span>
-              </div>
-              <div className="p-3 bg-slate-50 rounded-xl">
-                <span className="text-[10px] text-slate-400 font-bold uppercase block">Owner Email</span>
-                <span className="font-bold text-slate-800 font-mono truncate block">
-                  {inspectShop.owner_email || 'None'}
-                </span>
-              </div>
-              <div className="p-3 bg-slate-50 rounded-xl">
-                <span className="text-[10px] text-slate-400 font-bold uppercase block">Unique Shop ID</span>
-                <span className="font-mono text-[10px] text-slate-600 truncate block">{inspectShop.id}</span>
-              </div>
-              <div className="p-3 bg-slate-50 rounded-xl">
-                <span className="text-[10px] text-slate-400 font-bold uppercase block">Operating Status</span>
-                <span className={`font-bold ${inspectShop.is_active ? 'text-emerald-600' : 'text-rose-600'}`}>
-                  {inspectShop.is_active ? 'Active & Running' : 'Suspended'}
-                </span>
-              </div>
-              <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl col-span-2">
-                <span className="text-[10px] text-emerald-700 font-bold uppercase block">
-                  Location (Province / District / City)
-                </span>
-                <span className="font-bold text-slate-800 flex items-center gap-1 mt-0.5">
-                  <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>{formatShopLocationLine(inspectShop) || 'Not set yet'}</span>
-                </span>
-              </div>
-            </div>
+        const cleanPhoneDisplay = inspectShop.phone?.trim() || '';
+        const waPhone = formatWhatsAppNumber(cleanPhoneDisplay);
+        const defaultWaText = `Assalam-o-Alaikum ${inspectShop.owner_name || inspectShop.shop_name}, `;
+        const waDirectUrl = waPhone
+          ? `https://wa.me/${waPhone}?text=${encodeURIComponent(
+              inspectReminderMessage.trim() || defaultWaText
+            )}`
+          : '';
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setInspectShop(null)}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl cursor-pointer"
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
+            <div className="bg-white rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 shadow-2xl border border-slate-100 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Building2 className="w-5 h-5 text-indigo-600 shrink-0" />
+                  <h3 className="font-black text-base text-slate-900 truncate">{inspectShop.shop_name}</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInspectShop(null)}
+                  className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                {/* Admin / Owner Name */}
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Admin / Owner Name</span>
+                  <span className="font-bold text-slate-800 block mt-0.5 break-words">
+                    {inspectShop.owner_name || 'Not set'}
+                  </span>
+                </div>
+
+                {/* Owner Email */}
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Owner Email</span>
+                  <span className="font-bold text-slate-800 font-mono text-[11px] break-all block mt-0.5">
+                    {inspectShop.owner_email || 'None'}
+                  </span>
+                </div>
+
+                {/* Mobile Number + Direct WhatsApp Click */}
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Mobile Number</span>
+                  {waPhone ? (
+                    <div className="flex items-center justify-between gap-1.5 mt-1">
+                      <a
+                        href={waDirectUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Open WhatsApp Chat"
+                        className="font-bold text-slate-800 hover:text-emerald-700 font-mono flex items-center gap-1 break-all transition-colors"
+                      >
+                        <Phone className="w-3 h-3 text-indigo-500 shrink-0" />
+                        <span>{cleanPhoneDisplay}</span>
+                      </a>
+                      <a
+                        href={waDirectUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Message on WhatsApp"
+                        aria-label="Message on WhatsApp"
+                        className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs shrink-0 transition-colors"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                      </a>
+                    </div>
+                  ) : (
+                    <span className="font-bold text-slate-500 font-mono flex items-center gap-1 mt-0.5 break-all">
+                      <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                      <span>{cleanPhoneDisplay || 'Not provided'}</span>
+                    </span>
+                  )}
+                </div>
+
+                {/* Account Created Date */}
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Account Created</span>
+                  <span className="font-bold text-slate-800 flex items-center gap-1 mt-0.5 text-[11px]">
+                    <Calendar className="w-3 h-3 text-slate-500 shrink-0" />
+                    <span>{formattedCreatedAt}</span>
+                  </span>
+                </div>
+
+                {/* Active Package Summary */}
+                <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl col-span-2 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <span className="text-[10px] text-indigo-700 font-bold uppercase block">
+                        Active Package Plan
+                      </span>
+                      <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-md font-black text-[11px] tracking-wide ${
+                            sub.isExpired
+                              ? 'bg-rose-100 text-rose-700'
+                              : sub.configuredPackageType === 'pro'
+                              ? 'bg-indigo-600 text-white'
+                              : sub.configuredPackageType === 'basic'
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {pkgLabel}
+                          {sub.isTrial ? ' (TRIAL)' : ''}
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-700">
+                          {sub.durationLabel || policy.packageLabel}
+                        </span>
+                      </div>
+                    </div>
+                    {remainingBadge && (
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
+                          sub.isExpired
+                            ? 'bg-rose-100 text-rose-700'
+                            : sub.isExpiringSoon
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
+                        {remainingBadge}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-indigo-200/70">
+                    <div>
+                      <span className="text-[10px] text-indigo-600/80 font-bold uppercase block">
+                        Package Start Date
+                      </span>
+                      <span className="font-bold text-slate-900 font-mono text-[11px] block mt-0.5">
+                        {packageStartText}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-indigo-600/80 font-bold uppercase block">
+                        Package End Date
+                      </span>
+                      <span
+                        className={`font-bold font-mono text-[11px] block mt-0.5 ${
+                          sub.isExpired ? 'text-rose-600' : 'text-slate-900'
+                        }`}
+                      >
+                        {packageEndText}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Shop Address */}
+                <div className="p-3 bg-slate-50 rounded-xl col-span-2">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Shop Address</span>
+                  <span className="font-bold text-slate-800 block mt-0.5 break-words">
+                    {inspectShop.address?.trim() || 'Not provided'}
+                  </span>
+                </div>
+
+                {/* Location (Province / District / City) */}
+                <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl col-span-2">
+                  <span className="text-[10px] text-emerald-700 font-bold uppercase block">
+                    Location (Province / District / City)
+                  </span>
+                  <span className="font-bold text-slate-800 flex items-center gap-1 mt-0.5">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>{formatShopLocationLine(inspectShop) || 'Not set yet'}</span>
+                  </span>
+                </div>
+
+                {/* Unique Shop ID */}
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Unique Shop ID</span>
+                  <span className="font-mono text-[10px] text-slate-600 truncate block mt-0.5">
+                    {inspectShop.id}
+                  </span>
+                </div>
+
+                {/* Operating Status */}
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Operating Status</span>
+                  <span
+                    className={`font-bold block mt-0.5 ${inspectShop.is_active ? 'text-emerald-600' : 'text-rose-600'}`}
+                  >
+                    {inspectShop.is_active ? 'Active & Running' : 'Suspended'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Quick Direct Reminder Message Section */}
+              <form
+                onSubmit={handleSendInspectReminder}
+                className="p-3.5 bg-amber-50/60 border border-amber-200 rounded-xl space-y-2.5 text-xs"
               >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => superAdminService.exportShopBackup(inspectShop.id, inspectShop.shop_name)}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-sm cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export Full Backup</span>
-              </button>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    <Bell className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span className="text-[11px] font-black text-amber-900 uppercase tracking-wide">
+                      Send Reminder Message
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInspectReminderTitle('Package Renewal Reminder');
+                        setInspectReminderMessage(
+                          `Assalam-o-Alaikum ${inspectShop.owner_name || inspectShop.shop_name}, aap ka ${pkgLabel} package ${packageEndText} ko end ho raha hai. Barah-e-karam apna package renew karwa lein taake service rukay nahi.`
+                        );
+                      }}
+                      className="px-2 py-0.5 bg-white hover:bg-amber-100 border border-amber-200 text-amber-800 rounded-md text-[10px] font-bold cursor-pointer"
+                    >
+                      Package Expiry
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInspectReminderTitle('Payment Reminder');
+                        setInspectReminderMessage(
+                          `Assalam-o-Alaikum ${inspectShop.owner_name || inspectShop.shop_name}, aap ke NH POS account (${pkgLabel}) ki fee pending hai. Barah-e-karam jald payment confirm kar dein.`
+                        );
+                      }}
+                      className="px-2 py-0.5 bg-white hover:bg-amber-100 border border-amber-200 text-amber-800 rounded-md text-[10px] font-bold cursor-pointer"
+                    >
+                      Payment Due
+                    </button>
+                  </div>
+                </div>
+
+                {!isFirebaseMasterVerified && (
+                  <div className="flex items-center justify-between gap-2 p-2 bg-amber-100/80 border border-amber-300 rounded-lg text-[10px] text-amber-900 font-bold">
+                    <span>App notification ke liye Master Gmail verify karein (WhatsApp seedha kaam karta hai).</span>
+                    <button
+                      type="button"
+                      onClick={handleVerifyMasterGoogleCloudAuth}
+                      disabled={isVerifyingCloudAuth}
+                      className="px-2 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-md font-bold shrink-0 cursor-pointer"
+                    >
+                      {isVerifyingCloudAuth ? 'Verifying...' : 'Verify'}
+                    </button>
+                  </div>
+                )}
+
+                <input
+                  type="text"
+                  value={inspectReminderTitle}
+                  onChange={e => setInspectReminderTitle(e.target.value)}
+                  placeholder="Reminder title..."
+                  maxLength={110}
+                  className="w-full px-2.5 py-1.5 bg-white border border-amber-200 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500"
+                />
+
+                <textarea
+                  rows={2}
+                  value={inspectReminderMessage}
+                  onChange={e => setInspectReminderMessage(e.target.value)}
+                  placeholder="User ko koi bhi reminder message likhein..."
+                  maxLength={650}
+                  className="w-full px-2.5 py-2 bg-white border border-amber-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-amber-500 resize-none"
+                />
+
+                {inspectReminderFeedback && (
+                  <div
+                    className={`p-2 rounded-lg text-[11px] font-bold border ${
+                      inspectReminderFeedback.type === 'success'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border-rose-200 text-rose-700'
+                    }`}
+                  >
+                    {inspectReminderFeedback.text}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {waPhone && (
+                    <a
+                      href={waDirectUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded-lg flex items-center gap-1.5 shadow-xs transition-colors"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>WhatsApp Message</span>
+                    </a>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={isSendingInspectReminder || !inspectReminderMessage.trim()}
+                    className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-[11px] rounded-lg flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{isSendingInspectReminder ? 'Sending...' : 'Send App Reminder'}</span>
+                  </button>
+                </div>
+              </form>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setInspectShop(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => superAdminService.exportShopBackup(inspectShop.id, inspectShop.shop_name)}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export Full Backup</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Store Owner Password Reset Modal */}
       {resetPassShop && (

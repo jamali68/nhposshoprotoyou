@@ -381,16 +381,25 @@ export const EasyloadLedgerView: React.FC = () => {
       <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-xs border border-slate-200/80 space-y-4">
         <form onSubmit={handleSave} className="space-y-4 text-xs">
           {/* JAZZ */}
-          <div className="flex items-center justify-between pb-3 border-b border-dashed border-slate-200 gap-3">
-            <div>
-              <span className="font-bold text-amber-700 text-sm flex items-center gap-1">
-                <Bolt className="w-4 h-4 text-amber-500" /> JAZZ
-              </span>
+          <div className="flex items-center justify-between pb-3 border-b border-dashed border-slate-200 gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5">
+                <span className="font-bold text-amber-700 text-sm flex items-center gap-1 shrink-0">
+                  <Bolt className="w-4 h-4 text-amber-500" /> JAZZ
+                </span>
+                <span
+                  className={`text-[11px] font-bold font-mono tabular-nums ${
+                    (currentData.jazz_purchase || 0) > 0 ? 'text-blue-600' : 'text-slate-400'
+                  }`}
+                >
+                  Purchase: Rs. {(currentData.jazz_purchase || 0).toLocaleString()}
+                </span>
+              </div>
               <span className="text-[11px] text-slate-400 block mt-0.5 font-medium">
-                Yesterday: Rs. {yesterdayData.jazz_closing.toLocaleString()} · Comm: {activeRatesForDate.jazz}%
+                Yesterday: Rs. {yesterdayData.jazz_closing.toLocaleString()}
               </span>
             </div>
-            <div className="w-36">
+            <div className="w-28 sm:w-32 shrink-0">
               <AmountInput
                 value={activeState === 'closing' ? formData.jazz_closing || '' : formData.jazz_opening || ''}
                 onValueChange={val =>
@@ -403,16 +412,25 @@ export const EasyloadLedgerView: React.FC = () => {
           </div>
 
           {/* TELENOR */}
-          <div className="flex items-center justify-between pb-3 border-b border-dashed border-slate-200 gap-3">
-            <div>
-              <span className="font-bold text-blue-700 text-sm flex items-center gap-1">
-                <Circle className="w-4 h-4 text-blue-500" /> TELENOR
-              </span>
+          <div className="flex items-center justify-between pb-3 border-b border-dashed border-slate-200 gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5">
+                <span className="font-bold text-blue-700 text-sm flex items-center gap-1 shrink-0">
+                  <Circle className="w-4 h-4 text-blue-500" /> TELENOR
+                </span>
+                <span
+                  className={`text-[11px] font-bold font-mono tabular-nums ${
+                    (currentData.telenor_purchase || 0) > 0 ? 'text-blue-600' : 'text-slate-400'
+                  }`}
+                >
+                  Purchase: Rs. {(currentData.telenor_purchase || 0).toLocaleString()}
+                </span>
+              </div>
               <span className="text-[11px] text-slate-400 block mt-0.5 font-medium">
-                Yesterday: Rs. {yesterdayData.telenor_closing.toLocaleString()} · Comm: {activeRatesForDate.telenor}%
+                Yesterday: Rs. {yesterdayData.telenor_closing.toLocaleString()}
               </span>
             </div>
-            <div className="w-36">
+            <div className="w-28 sm:w-32 shrink-0">
               <AmountInput
                 value={activeState === 'closing' ? formData.telenor_closing || '' : formData.telenor_opening || ''}
                 onValueChange={val =>
@@ -425,16 +443,25 @@ export const EasyloadLedgerView: React.FC = () => {
           </div>
 
           {/* ZONG */}
-          <div className="flex items-center justify-between pb-3 border-b border-dashed border-slate-200 gap-3">
-            <div>
-              <span className="font-bold text-emerald-700 text-sm flex items-center gap-1">
-                <Leaf className="w-4 h-4 text-emerald-500" /> ZONG
-              </span>
+          <div className="flex items-center justify-between pb-3 border-b border-dashed border-slate-200 gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5">
+                <span className="font-bold text-emerald-700 text-sm flex items-center gap-1 shrink-0">
+                  <Leaf className="w-4 h-4 text-emerald-500" /> ZONG
+                </span>
+                <span
+                  className={`text-[11px] font-bold font-mono tabular-nums ${
+                    (currentData.zong_purchase || 0) > 0 ? 'text-blue-600' : 'text-slate-400'
+                  }`}
+                >
+                  Purchase: Rs. {(currentData.zong_purchase || 0).toLocaleString()}
+                </span>
+              </div>
               <span className="text-[11px] text-slate-400 block mt-0.5 font-medium">
-                Yesterday: Rs. {yesterdayData.zong_closing.toLocaleString()} · Comm: {activeRatesForDate.zong}%
+                Yesterday: Rs. {yesterdayData.zong_closing.toLocaleString()}
               </span>
             </div>
-            <div className="w-36">
+            <div className="w-28 sm:w-32 shrink-0">
               <AmountInput
                 value={activeState === 'closing' ? formData.zong_closing || '' : formData.zong_opening || ''}
                 onValueChange={val =>
@@ -447,16 +474,25 @@ export const EasyloadLedgerView: React.FC = () => {
           </div>
 
           {/* UFONE */}
-          <div className="flex items-center justify-between pb-3 border-b border-dashed border-slate-200 gap-3">
-            <div>
-              <span className="font-bold text-orange-700 text-sm flex items-center gap-1">
-                <Radio className="w-4 h-4 text-orange-500" /> UFONE
-              </span>
+          <div className="flex items-center justify-between pb-3 border-b border-dashed border-slate-200 gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5">
+                <span className="font-bold text-orange-700 text-sm flex items-center gap-1 shrink-0">
+                  <Radio className="w-4 h-4 text-orange-500" /> UFONE
+                </span>
+                <span
+                  className={`text-[11px] font-bold font-mono tabular-nums ${
+                    (currentData.ufone_purchase || 0) > 0 ? 'text-blue-600' : 'text-slate-400'
+                  }`}
+                >
+                  Purchase: Rs. {(currentData.ufone_purchase || 0).toLocaleString()}
+                </span>
+              </div>
               <span className="text-[11px] text-slate-400 block mt-0.5 font-medium">
-                Yesterday: Rs. {yesterdayData.ufone_closing.toLocaleString()} · Comm: {activeRatesForDate.ufone}%
+                Yesterday: Rs. {yesterdayData.ufone_closing.toLocaleString()}
               </span>
             </div>
-            <div className="w-36">
+            <div className="w-28 sm:w-32 shrink-0">
               <AmountInput
                 value={activeState === 'closing' ? formData.ufone_closing || '' : formData.ufone_opening || ''}
                 onValueChange={val =>

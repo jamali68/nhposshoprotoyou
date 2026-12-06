@@ -122,7 +122,7 @@
   "firestore": {
     "/platform_settings/{settingId}": {
       "schema": "PlatformSetting",
-      "description": "Super Admin writable global platform settings; only module_control and demo_template are publicly readable"
+      "description": "Super Admin writable global platform settings; module_control, demo_template, push_broadcasts, and popup_ads are single-doc readable by shops (shop_directory_index is Super Admin only)"
     },
     "/system_settings/{settingId}": {
       "schema": "PlatformSetting",

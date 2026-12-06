@@ -391,8 +391,8 @@ service cloud.firestore {
     // 1. PLATFORM & SYSTEM SETTINGS (Strictly Super-Admin-Writable Only!)
     // =========================================================================
     match /platform_settings/{settingId} {
-      // Only module_control and demo_template are readable by shops; shop_directory_index is Super Admin ONLY!
-      allow get: if isSuperAdmin() || settingId in ['module_control', 'demo_template'];
+      // module_control, demo_template, push_broadcasts, and popup_ads are single-doc readable by shops; shop_directory_index is Super Admin ONLY!
+      allow get: if isSuperAdmin() || settingId in ['module_control', 'demo_template', 'push_broadcasts', 'popup_ads'];
       allow list: if isSuperAdmin();
       allow create, update: if isSuperAdmin() && isValidId(settingId) && isValidPayload(100);
       allow delete: if isSuperAdmin() && isValidId(settingId);
