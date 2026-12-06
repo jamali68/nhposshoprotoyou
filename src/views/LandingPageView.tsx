@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bell,
+  Bot,
   Building2,
   Check,
   Copy,
@@ -302,6 +303,23 @@ const SIDEBAR_MODULES: SidebarModuleShowcaseItem[] = [
     icon: Trash2,
     iconColor: 'text-slate-700',
     iconBg: 'bg-slate-100 border-slate-200'
+  },
+  {
+    id: 'ai_smart_bot',
+    index: '16',
+    category: 'cloud_team',
+    title: 'AI Smart Bot & Bilingual User Guide',
+    urduTitle: 'AI سمارٹ بوٹ اور مکمل یوزر گائیڈ',
+    summary:
+      'Built-in offline & online AI Assistant in English and Urdu that answers live sales, khata, EasyLoad, and stock questions from your local shop records and explains every module with practical examples.',
+    highlights: [
+      'Works offline & online from shop records',
+      'Instant English & Urdu step-by-step guide',
+      'Zero-Trust security & staff role lock'
+    ],
+    icon: Bot,
+    iconColor: 'text-emerald-700',
+    iconBg: 'bg-emerald-50 border-emerald-200/80'
   }
 ];
 
@@ -599,11 +617,11 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 </h1>
 
                 <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl">
-                  NH POS Shop is a free offline-ready POS and inventory management software app built for Karyana stores, JazzCash sending &amp; receiving shops, and Jazz, Zong, Ufone &amp; Telenor EasyLoad registers — with daily cash book, customer &amp; wholesaler khata, stock control, and Google Drive receipt backup.
+                  NH POS Shop is a free offline-ready POS and inventory management software app built for Karyana stores, JazzCash sending &amp; receiving shops, and Jazz, Zong, Ufone &amp; Telenor EasyLoad registers — with daily cash book, customer &amp; wholesaler khata, stock control, built-in AI Smart Bot (English &amp; Urdu), and Google Drive receipt backup.
                 </p>
 
                 <p className="text-sm sm:text-base text-slate-700 font-urdu leading-loose max-w-xl" dir="rtl">
-                  کریانہ اسٹور، جیز کیش سینڈنگ و ریسیونگ اور جیز، زونگ، یوفون، ٹیلی نار ایزی لوڈ دکانداروں کے لیے مکمل فری پی او ایس، انوینٹری، روزنامچہ، بیک کیش، کسٹمر و ہول سیلر کھاتہ اور گوگل ڈرائیو رسید بیک اپ سافٹ ویئر۔
+                  کریانہ اسٹور، جیز کیش سینڈنگ و ریسیونگ اور جیز، زونگ، یوفون، ٹیلی نار ایزی لوڈ دکانداروں کے لیے مکمل فری پی او ایس، انوینٹری، روزنامچہ، بیک کیش، کسٹمر و ہول سیلر کھاتہ، بلٹ ان AI سمارٹ بوٹ (انگلش و اردو) اور گوگل ڈرائیو رسید بیک اپ سافٹ ویئر۔
                 </p>
 
                 {/* Primary CTA + Clean Secondary Links */}
@@ -711,10 +729,10 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
             <div className="mt-10 pt-8 border-t border-slate-200 grid grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-8">
               <div className="space-y-1">
                 <p className="text-2xl sm:text-3xl font-extrabold text-slate-950 font-landing-mono">
-                  15 Modules
+                  16 Modules
                 </p>
                 <p className="text-xs sm:text-sm text-slate-600">
-                  Cash Book, Khata, POS, EasyLoad, Stock &amp; Reminders unified
+                  Cash Book, Khata, POS, EasyLoad, Reports &amp; AI Smart Bot unified
                 </p>
               </div>
               <div className="space-y-1">
@@ -754,7 +772,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
               <div className="max-w-2xl space-y-2.5">
                 <p className="text-xs font-semibold text-[#1E5631]">
-                  Complete Sidebar Suite · All 15 Built-In Modules
+                  Complete Sidebar Suite · All 16 Built-In Modules + AI Bot
                 </p>
                 <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-950 tracking-tight text-balance">
                   Every Register, Ledger &amp; Control Your Shop Needs
@@ -771,7 +789,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/75 rounded-lg self-start lg:self-auto"
               >
                 {[
-                  { id: 'all', label: 'All 15 Modules' },
+                  { id: 'all', label: 'All 16 Modules' },
                   { id: 'cash_billing', label: 'Cash & Billing' },
                   { id: 'ledgers_stock', label: 'Ledgers & Stock' },
                   { id: 'cloud_team', label: 'Cloud & Team' }
@@ -882,7 +900,107 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
               </article>
             </div>
 
-            {/* Complete 15 Sidebar Modules Structured Grid */}
+            {/* Marquee 3: Built-in Offline AI Smart Bot & Bilingual User Guide */}
+            <article className="bg-white border border-slate-200 rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
+              <div className="lg:col-span-7 p-6 sm:p-7 flex flex-col justify-between space-y-5">
+                <div className="space-y-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200 text-[#1E5631] flex items-center justify-center shrink-0">
+                      <Bot className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-semibold text-[#1E5631]">
+                        Built-In AI Smart Bot · Offline &amp; Online Ready
+                      </p>
+                      <h3 className="text-lg sm:text-xl font-bold text-slate-950 leading-snug">
+                        AI Smart Assistant &amp; Interactive User Guide (EN / اردو)
+                      </h3>
+                    </div>
+                  </div>
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    Ask your built-in AI Bot anything about your shop in English, Roman Urdu, or Urdu — check today&apos;s sales, pending customer &amp; wholesaler khata, EasyLoad &amp; JazzCash commission, or low stock directly from your offline database, and get step-by-step guidance with practical examples for every module.
+                  </p>
+                  <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs font-medium text-slate-700 pt-1">
+                    <li className="flex items-center gap-2">
+                      <Check className="w-4 h-4 text-[#1E5631] shrink-0" />
+                      <span>Instant live answers from offline shop records</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="w-4 h-4 text-[#1E5631] shrink-0" />
+                      <span>Complete English &amp; Urdu guide for all 16 modules</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="w-4 h-4 text-[#1E5631] shrink-0" />
+                      <span>Zero-Trust security &amp; staff role permission lock</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="w-4 h-4 text-[#1E5631] shrink-0" />
+                      <span>1-click toggle ON/OFF from Sidebar or User Guide</span>
+                    </li>
+                  </ul>
+                </div>
+                <p className="text-xs text-slate-500 font-urdu leading-relaxed" dir="rtl">
+                  اب ہر دکاندار اور اسٹاف کے لیے بلٹ ان AI سمارٹ بوٹ — سیل، کھاتہ، ایزی لوڈ کمیشن اور کسی بھی ماڈیول کے استعمال کا مکمل طریقہ مثالوں کے ساتھ فوری حاصل کریں۔
+                </p>
+              </div>
+
+              <div className="lg:col-span-5 bg-slate-900 text-white p-6 sm:p-7 flex flex-col justify-between gap-4 border-t lg:border-t-0 lg:border-l border-slate-800">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <div className="flex items-center gap-2">
+                    <Bot className="w-4 h-4 text-emerald-400" />
+                    <span className="text-xs font-bold tracking-wide text-slate-100">
+                      NH Smart Bot Preview
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-emerald-400">
+                    Offline + Online
+                  </span>
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-3 space-y-1">
+                    <p className="text-slate-300 font-semibold">
+                      &ldquo;Aaj ki sale aur EasyLoad commission kitna hai?&rdquo;
+                    </p>
+                    <p className="text-emerald-300 font-landing-mono text-[11px]">
+                      Instant summary of Today Sales, 4-Network Load &amp; Commission directly from local records.
+                    </p>
+                  </div>
+
+                  <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-3 space-y-1">
+                    <p className="text-slate-300 font-semibold">
+                      &ldquo;Customer udhaar aur low stock items dikhao&rdquo;
+                    </p>
+                    <p className="text-emerald-300 font-landing-mono text-[11px]">
+                      Lists total pending receivables, wholesaler payables &amp; out-of-stock alerts in 1 tap.
+                    </p>
+                  </div>
+
+                  <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-3 space-y-1">
+                    <p className="text-slate-300 font-semibold font-urdu text-right" dir="rtl">
+                      &ldquo;ایزی لوڈ کمیشن % کیسے تبدیل کریں؟&rdquo;
+                    </p>
+                    <p className="text-slate-300 font-urdu text-right text-[11px]" dir="rtl">
+                      مکمل اسٹیپ بائی اسٹیپ گائیڈ اور عملی مثال کے ساتھ فوری جواب۔
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-[11px] text-slate-400">
+                  <span>Zero cloud leak · Role protected</span>
+                  <button
+                    type="button"
+                    onClick={handleStartDemo}
+                    disabled={isLaunchingDemo}
+                    className="font-semibold text-emerald-400 hover:text-emerald-300 hover:underline underline-offset-4 cursor-pointer disabled:opacity-60"
+                  >
+                    Try Bot in Live Demo →
+                  </button>
+                </div>
+              </div>
+            </article>
+
+            {/* Complete 16 Sidebar Modules Structured Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {filteredModules.map(mod => {
                 const IconComp = mod.icon === 'google_drive' ? null : mod.icon;
