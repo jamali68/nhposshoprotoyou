@@ -24,6 +24,8 @@ const VIEW_TITLE_MAP: Record<string, string> = {
   reminders: 'Reminders & Alerts – NH POS Shop',
   edit_logs: 'Edit History Logs – NH POS Shop',
   deleted_history: 'Deleted Logs – NH POS Shop',
+  reports: 'Reports Center – NH POS Shop',
+  user_guide: 'User Guide & Training – NH POS Shop',
   super_admin: 'Super Admin Portal – NH POS Shop'
 };
 

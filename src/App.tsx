@@ -45,6 +45,9 @@ import { StaffManagementView } from './views/StaffManagementView';
 import { MonthlySummaryView } from './views/MonthlySummaryView';
 import { GoogleDriveVaultView } from './views/GoogleDriveVaultView';
 import { RemindersView } from './views/RemindersView';
+import { ReportsView } from './views/ReportsView';
+import { UserGuideView } from './views/UserGuideView';
+import { SmartAssistantWidget } from './components/SmartAssistantWidget';
 import { SuperAdminView } from './superadmin/SuperAdminView';
 import { SuperAdminAuthModal } from './superadmin/SuperAdminAuthModal';
 import { superAdminService, MASTER_EMAIL, ALL_CONTROLLABLE_MODULES } from './superadmin/superAdminService';
@@ -344,6 +347,8 @@ const MainAppContent: React.FC = () => {
     if (
       !isAuthorizedSuperAdmin &&
       activeView !== 'dashboard' &&
+      activeView !== 'reports' &&
+      activeView !== 'user_guide' &&
       activeView !== 'super_admin' &&
       activeView !== 'google_drive_vault' &&
       !lockCheck.unlocked
@@ -413,6 +418,10 @@ const MainAppContent: React.FC = () => {
         return <GoogleDriveVaultView />;
       case 'reminders':
         return <RemindersView />;
+      case 'reports':
+        return <ReportsView />;
+      case 'user_guide':
+        return <UserGuideView />;
       case 'super_admin':
         return isAuthorizedSuperAdmin ? <SuperAdminView /> : <DashboardView />;
       default:
@@ -931,6 +940,7 @@ const MainAppContent: React.FC = () => {
       <PackageExpiryNoticeHost />
       <MaintenanceModal />
       <IndependenceOverlay />
+      <SmartAssistantWidget />
       <PWAInstallBanner />
       <PWAInstallGuideModal
         isOpen={showInstallGuide}

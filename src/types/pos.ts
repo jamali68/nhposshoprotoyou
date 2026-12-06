@@ -245,6 +245,7 @@ export interface DeletedHistoryRecord {
   deleted_at: string;
   bill_id?: string;
   party_type?: 'customer' | 'wholesaler' | 'none';
+  extra_fields?: Record<string, any>;
 }
 
 export interface CartItem {

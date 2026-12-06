@@ -1186,7 +1186,12 @@ export const superAdminService = {
       shopId?: string;
     } | null
   ): { unlocked: boolean; lockedBy?: 'super_admin' | 'admin' } {
-    if (moduleId === 'dashboard' || moduleId === 'super_admin') {
+    if (
+      moduleId === 'dashboard' ||
+      moduleId === 'reports' ||
+      moduleId === 'user_guide' ||
+      moduleId === 'super_admin'
+    ) {
       return { unlocked: true };
     }
     const normalizedRole = (user?.role || '').trim().toLowerCase();

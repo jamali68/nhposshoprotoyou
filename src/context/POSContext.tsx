@@ -129,6 +129,12 @@ import {
   getLocalCachedDemoTemplate,
   publishCloudDemoTemplate
 } from '../utils/demoTemplateService';
+import {
+  applyEasyloadPurchaseDelta,
+  calculateEasyloadPurchaseBreakdown,
+  formatEasyloadPurchaseDescription,
+  parseEasyloadPurchaseFromTransaction
+} from '../core/easyloadPurchaseEngine';
 
 export type ActiveView =
   | 'dashboard'
@@ -147,6 +153,8 @@ export type ActiveView =
   | 'permissions'
   | 'google_drive_vault'
   | 'reminders'
+  | 'reports'
+  | 'user_guide'
   | 'super_admin';
 
 export interface BachatSummary {
@@ -7423,12 +7431,71 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   })
                 );
               }
+              const oldEasyloadPurchase = parseEasyloadPurchaseFromTransaction(tx);
+              let finalDescription = newDesc;
+              let nextExtraFields = tx.extra_fields;
+
+              if (oldEasyloadPurchase && (newAmount !== tx.amount || dateChanged)) {
+                const newBreakdown = calculateEasyloadPurchaseBreakdown(
+                  newAmount,
+                  oldEasyloadPurchase.commissionPercent
+                );
+                const parsedNewDesc = parseEasyloadPurchaseFromTransaction({
+                  type: (newType as any) || tx.type,
+                  amount: newAmount,
+                  description: newDesc
+                });
+                const preservedNote = parsedNewDesc?.note ?? oldEasyloadPurchase.note;
+                finalDescription = formatEasyloadPurchaseDescription(
+                  oldEasyloadPurchase.network,
+                  newBreakdown.paidAmount,
+                  newBreakdown.simBalanceAdded,
+                  preservedNote
+                );
+                nextExtraFields = {
+                  ...(tx.extra_fields || {}),
+                  easyload_purchase: {
+                    network: oldEasyloadPurchase.network,
+                    paidAmount: newBreakdown.paidAmount,
+                    commissionPercent: newBreakdown.commissionPercent,
+                    commissionEarned: newBreakdown.commissionEarned,
+                    simBalanceAdded: newBreakdown.simBalanceAdded,
+                    ...(preservedNote ? { note: preservedNote } : {})
+                  }
+                };
+
+                setEasyloadRecords(prevLoad => {
+                  const reversed = applyEasyloadPurchaseDelta(
+                    prevLoad,
+                    tx.transaction_date,
+                    oldEasyloadPurchase.network,
+                    -oldEasyloadPurchase.simBalanceAdded,
+                    -oldEasyloadPurchase.commissionEarned
+                  );
+                  const reapplied = applyEasyloadPurchaseDelta(
+                    reversed.nextRecords,
+                    targetDate,
+                    oldEasyloadPurchase.network,
+                    newBreakdown.simBalanceAdded,
+                    newBreakdown.commissionEarned
+                  );
+                  saveDocToShop('easyload_records', tx.transaction_date, reversed.updatedRecord);
+                  if (targetDate !== tx.transaction_date) {
+                    saveDocToShop('easyload_records', targetDate, reapplied.updatedRecord);
+                  } else {
+                    saveDocToShop('easyload_records', targetDate, reapplied.updatedRecord);
+                  }
+                  return reapplied.nextRecords;
+                });
+              }
+
               const updated = {
                 ...tx,
                 amount: newAmount,
-                description: newDesc,
+                description: finalDescription,
                 type: (newType as any) || tx.type,
-                transaction_date: targetDate
+                transaction_date: targetDate,
+                ...(nextExtraFields ? { extra_fields: nextExtraFields } : {})
               };
               saveDocToShop('daily_transactions', updated.id, updated);
               return updated;
@@ -7463,10 +7530,27 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           deleted_by: currentUser?.role || 'user',
           deleted_at: new Date().toISOString(),
           bill_id: tx.bill_id,
-          party_type: tx.party_type
+          party_type: tx.party_type,
+          ...(tx.extra_fields ? { extra_fields: tx.extra_fields } : {})
         };
         setDeletedHistory(prev => [delRecord, ...prev]);
         saveDocToShop('deleted_history', delRecord.id, delRecord);
+
+        // Automatically reverse EasyLoad Purchase & Commission on Dashboard & EasyLoad Ledger
+        const easyloadPurchaseMeta = parseEasyloadPurchaseFromTransaction(tx);
+        if (easyloadPurchaseMeta) {
+          setEasyloadRecords(prevLoad => {
+            const { nextRecords, updatedRecord } = applyEasyloadPurchaseDelta(
+              prevLoad,
+              tx.transaction_date,
+              easyloadPurchaseMeta.network,
+              -easyloadPurchaseMeta.simBalanceAdded,
+              -easyloadPurchaseMeta.commissionEarned
+            );
+            saveDocToShop('easyload_records', tx.transaction_date, updatedRecord);
+            return nextRecords;
+          });
+        }
 
         if (tx.party_type === 'wholesaler' && tx.bill_id) {
           if (tx.type === 'out') {
@@ -8152,13 +8236,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (note) {
       rememberTextSuggestion(note, 'note');
     }
-    const commissionPercent = 2.4; // 2.4%
-    const commissionEarned = amount * (commissionPercent / 100);
-    const totalSimBalanceAdded = amount + commissionEarned;
-
-    const finalDesc = `Easyload Purchase (${network.toUpperCase()}) - Paid: Rs. ${amount.toLocaleString()} | Received: Rs. ${totalSimBalanceAdded.toLocaleString()}${
-      note ? ` (${note})` : ''
-    }`;
+    const breakdown = calculateEasyloadPurchaseBreakdown(amount);
+    const cleanNote = note?.trim() || '';
+    const finalDesc = formatEasyloadPurchaseDescription(
+      network,
+      breakdown.paidAmount,
+      breakdown.simBalanceAdded,
+      cleanNote
+    );
 
     scheduleDataMutation(
       'add',
@@ -8167,35 +8252,31 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       () => {
         addDailyTransaction({
           type: 'out',
-          amount,
+          amount: breakdown.paidAmount,
           description: finalDesc,
-          transaction_date: filterDate
+          transaction_date: filterDate,
+          extra_fields: {
+            easyload_purchase: {
+              network,
+              paidAmount: breakdown.paidAmount,
+              commissionPercent: breakdown.commissionPercent,
+              commissionEarned: breakdown.commissionEarned,
+              simBalanceAdded: breakdown.simBalanceAdded,
+              ...(cleanNote ? { note: cleanNote } : {})
+            }
+          }
         });
 
-        const currentRecord = easyloadRecords[filterDate] || {
-          date_recorded: filterDate,
-          jazz_opening: 0,
-          jazz_purchase: 0,
-          jazz_closing: 0,
-          telenor_opening: 0,
-          telenor_purchase: 0,
-          telenor_closing: 0,
-          zong_opening: 0,
-          zong_purchase: 0,
-          zong_closing: 0,
-          ufone_opening: 0,
-          ufone_purchase: 0,
-          ufone_closing: 0,
-          total_commission_earned: 0
-        };
-
-        const purchaseKey = `${network}_purchase` as keyof EasyloadRecord;
-        const updatedPurch = ((currentRecord[purchaseKey] as number) || 0) + totalSimBalanceAdded;
-        const updatedComm = (currentRecord.total_commission_earned || 0) + commissionEarned;
-
-        saveEasyloadRecord(filterDate, {
-          [purchaseKey]: updatedPurch,
-          total_commission_earned: updatedComm
+        setEasyloadRecords(prev => {
+          const { nextRecords, updatedRecord } = applyEasyloadPurchaseDelta(
+            prev,
+            filterDate,
+            network,
+            breakdown.simBalanceAdded,
+            breakdown.commissionEarned
+          );
+          saveDocToShop('easyload_records', filterDate, updatedRecord);
+          return nextRecords;
         });
       }
     );
@@ -8333,8 +8414,30 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             description: item.note,
             transaction_date: restoreDate,
             bill_id: item.bill_id,
-            party_type: item.party_type
+            party_type: item.party_type,
+            ...(item.extra_fields ? { extra_fields: item.extra_fields } : {})
           });
+
+          // If restoring a deleted EasyLoad Purchase, re-apply its SIM balance & commission cleanly
+          const restoredLoadMeta = parseEasyloadPurchaseFromTransaction({
+            type: item.type,
+            amount: item.amount,
+            note: item.note,
+            extra_fields: item.extra_fields
+          });
+          if (restoredLoadMeta) {
+            setEasyloadRecords(prevLoad => {
+              const { nextRecords, updatedRecord } = applyEasyloadPurchaseDelta(
+                prevLoad,
+                restoreDate,
+                restoredLoadMeta.network,
+                restoredLoadMeta.simBalanceAdded,
+                restoredLoadMeta.commissionEarned
+              );
+              saveDocToShop('easyload_records', restoreDate, updatedRecord);
+              return nextRecords;
+            });
+          }
         } else if (item.source === 'back_cash') {
           addBackCash({
             type: item.type as any,

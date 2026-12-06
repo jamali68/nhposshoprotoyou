@@ -39,7 +39,10 @@ import {
   Megaphone,
   Copy,
   Check,
-  X
+  X,
+  BookOpen,
+  Bot,
+  FileBarChart2
 } from 'lucide-react';
 import { useAppVersion, refreshAppVersion } from '../utils/version';
 import { usePOS, ActiveView } from '../context/POSContext';
@@ -55,6 +58,11 @@ import {
 } from '../superadmin/superAdminService';
 import { TenantShopInfo, ShopPackageType } from '../superadmin/types';
 import { getOsNotificationPermission, requestOsNotificationPermission } from '../utils/pushNotifications';
+import {
+  SMART_BOT_TOGGLE_EVENT,
+  getSmartBotEnabled,
+  setSmartBotEnabled
+} from '../core/localSmartAssistant';
 
 const PC_AUTO_OPEN_KEY = 'taj_pos_pc_auto_open';
 
@@ -246,6 +254,26 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   const [maintShopSearch, setMaintShopSearch] = useState('');
   const [isLoadingMaintShops, setIsLoadingMaintShops] = useState(false);
   const [maintSaveFeedback, setMaintSaveFeedback] = useState<string | null>(null);
+  const [smartBotEnabled, setSmartBotEnabledState] = useState<boolean>(() => getSmartBotEnabled());
+
+  useEffect(() => {
+    const syncSmartBot = (ev: Event) => {
+      const custom = ev as CustomEvent<{ enabled?: boolean }>;
+      if (typeof custom.detail?.enabled === 'boolean') {
+        setSmartBotEnabledState(custom.detail.enabled);
+      } else {
+        setSmartBotEnabledState(getSmartBotEnabled());
+      }
+    };
+    window.addEventListener(SMART_BOT_TOGGLE_EVENT, syncSmartBot);
+    return () => window.removeEventListener(SMART_BOT_TOGGLE_EVENT, syncSmartBot);
+  }, []);
+
+  const handleToggleSmartBot = () => {
+    const next = !smartBotEnabled;
+    setSmartBotEnabledState(next);
+    setSmartBotEnabled(next);
+  };
 
   useEffect(() => {
     setMaintNoticeDraft(maintenanceConfig.notice);
@@ -368,11 +396,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     { id: 'customer', label: 'Customer Ledger', icon: Users },
     { id: 'pos', label: 'New Sale (POS Counter)', icon: ShoppingCart },
     { id: 'monthly_summary', label: 'Monthly Cash & Trends', icon: TrendingUp },
+    { id: 'reports', label: 'Reports (رپورٹس)', icon: FileBarChart2 },
     { id: 'google_drive_vault', label: 'Google Drive Receipt Vault', icon: Cloud },
     { id: 'reminders', label: 'Reminders (ریمائنڈر)', icon: Bell },
     { id: 'staff_management', label: 'Staff & Users', icon: UserCheck },
     { id: 'permissions', label: 'Permissions (Lock/Unlock)', icon: Lock },
-    { id: 'deleted_history', label: 'Deleted Logs (Trash)', icon: Trash2 }
+    { id: 'deleted_history', label: 'Deleted Logs (Trash)', icon: Trash2 },
+    { id: 'user_guide', label: 'User Guide (ٹریننگ)', icon: BookOpen }
   ];
 
   const isVerifiedSuperAdmin = Boolean(
@@ -1285,6 +1315,52 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
           {importNotification && (
             <div className="py-2 px-3 bg-blue-600/20 border border-blue-500/40 text-blue-200 rounded-xl text-[11px] text-center font-medium animate-in fade-in">
               {importNotification}
+            </div>
+          )}
+
+          {/* Synced Smart AI Assistant ON/OFF Toggle (Hidden on Super Admin view) */}
+          {activeView !== 'super_admin' && (
+            <div className="px-3 py-2 bg-slate-800/75 rounded-xl border border-slate-700/80 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Bot className={`w-4 h-4 shrink-0 ${smartBotEnabled ? 'text-emerald-400' : 'text-slate-400'}`} />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-bold text-slate-100 truncate">
+                      AI Assistant
+                    </span>
+                    <span
+                      className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded ${
+                        smartBotEnabled
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          : 'bg-slate-700 text-slate-300 border border-slate-600'
+                      }`}
+                    >
+                      {smartBotEnabled ? 'ON' : 'OFF'}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 block truncate">
+                    {smartBotEnabled ? 'آف لائن بوٹ آن ہے' : 'آف لائن بوٹ بند ہے'}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={smartBotEnabled}
+                onClick={handleToggleSmartBot}
+                title={smartBotEnabled ? 'Turn AI Assistant OFF' : 'Turn AI Assistant ON'}
+                className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                  smartBotEnabled ? 'bg-emerald-600' : 'bg-slate-700'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                    smartBotEnabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
             </div>
           )}
 
