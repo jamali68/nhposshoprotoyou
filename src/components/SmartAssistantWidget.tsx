@@ -113,6 +113,7 @@ export const SmartAssistantWidget: React.FC = () => {
     customers,
     wholesalers,
     easyloadRecords,
+    easyloadCommissionConfig,
     bottleItems,
     reminders
   } = usePOS();
@@ -267,6 +268,7 @@ export const SmartAssistantWidget: React.FC = () => {
         customerBills: customers,
         wholesalerBills: wholesalers,
         easyloadRecords,
+        easyloadCommissionConfig,
         bottleItems,
         reminders
       }

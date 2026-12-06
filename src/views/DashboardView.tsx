@@ -528,7 +528,7 @@ export const DashboardView: React.FC = () => {
         <div className="space-y-1.5 text-xs sm:text-sm">
           <div className="flex items-center justify-between gap-2">
             <span className="text-white/90">
-              Load Profit (2.4% of Rs. {Math.round(bachat.dayBeforeLoadSale).toLocaleString()}):
+              Load Profit ({bachat.effectiveLoadCommissionPercent}% of Rs. {Math.round(bachat.dayBeforeLoadSale).toLocaleString()}):
             </span>
             <b className="font-mono whitespace-nowrap shrink-0">
               Rs. {Math.round(bachat.calculatedLoadBachat).toLocaleString()}
@@ -537,7 +537,7 @@ export const DashboardView: React.FC = () => {
 
           <div className="flex items-center justify-between gap-2">
             <span className="text-white/90">
-              Shop Profit (8% of Rs. {Math.round(bachat.calculatedShopSale).toLocaleString()}):
+              Shop Profit ({bachat.shopCommissionPercent}% of Rs. {Math.round(bachat.calculatedShopSale).toLocaleString()}):
             </span>
             <b className="font-mono whitespace-nowrap shrink-0">
               Rs. {Math.round(bachat.calculatedShopBachat).toLocaleString()}

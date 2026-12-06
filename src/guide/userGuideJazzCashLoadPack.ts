@@ -17,11 +17,11 @@ export const USER_GUIDE_JAZZCASH_LOAD_PACK: GuideChapter[] = [
     titleEn: 'EasyLoad Balance Manager (Jazz, Telenor, Zong, Ufone)',
     titleUr: 'ایزی لوڈ بیلنس مینیجر (جاز، ٹیلی نار، زونگ، یوفون)',
     summaryEn:
-      'Daily SIM ledger for all 4 networks — manage Opening & Closing balances, carry forward yesterday’s closing, auto-merge Daily Cash EasyLoad Purchases, and save cleanly with the Smart Save button.',
+      'Daily SIM ledger for all 4 networks — manage Opening & Closing balances, carry forward yesterday’s closing, auto-merge Daily Cash EasyLoad Purchases, and configure custom Shop Cash (default 8%) & EasyLoad (default 2.4%) commission % per date via Set Commissions.',
     summaryUr:
-      'چاروں سموں (جاز، ٹیلی نار، زونگ، یوفون) کا روزانہ اوپننگ اور کلوزنگ بیلنس، کل کے بیلنس کا حوالہ، خودکار خریداری جمع اور اسمارٹ سیو بٹن۔',
-    whenToUseEn: 'Use every morning to verify SIM opening balances and at night to enter closing balances so net load sale computes accurately.',
-    whenToUseUr: 'صبح چاروں سموں کا اوپننگ بیلنس چیک کرنے اور رات کو کلوزنگ بیلنس درج کر کے کل سیل نکالنے کیلئے۔',
+      'چاروں سموں (جاز، ٹیلی نار، زونگ، یوفون) کا روزانہ اوپننگ و کلوزنگ بیلنس، خودکار خریداری جمع، اور Set Commissions سے Shop Cash (ڈیفالٹ 8%) و ہر نیٹ ورک کا کمیشن % تاریخ کے مطابق سیٹ کرنے کی سہولت۔',
+    whenToUseEn: 'Use every morning to verify SIM opening balances, at night to enter closing balances, or anytime Admin wants to update Shop Cash or EasyLoad commission percentages.',
+    whenToUseUr: 'صبح سم اوپننگ بیلنس چیک کرنے، رات کو کلوزنگ درج کرنے، یا Admin کی طرف سے Shop Cash اور EasyLoad کمیشن % سیٹ/تبدیل کرنے کیلئے۔',
     steps: [
       {
         headingEn: 'Switch TOTAL OPENING vs TOTAL CLOSING Slider',
@@ -32,8 +32,14 @@ export const USER_GUIDE_JAZZCASH_LOAD_PACK: GuideChapter[] = [
       {
         headingEn: 'Record Mid-Day Purchases from Daily Cash Book',
         headingUr: 'دن میں خریدا گیا لوڈ ڈیلی کیش سے درج کریں',
-        detailEn: 'When you buy retailer load during the day, use EasyLoad Purchase in Daily Cash Book — it adds +2.4% balance here automatically and reverses cleanly if deleted.',
-        detailUr: 'دن میں نیا لوڈ خریدنے کیلئے ڈیلی کیش بک میں EasyLoad Purchase استعمال کریں — یہاں +2.4% سم بیلنس خودکار جمع ہوگا اور ڈیلیٹ پر خودکار ریورس بھی ہوگا۔'
+        detailEn: 'When you buy retailer load during the day, use EasyLoad Purchase in Daily Cash Book — it automatically uses that date’s active commission % (default 2.4%) and reverses cleanly if deleted.',
+        detailUr: 'دن میں نیا لوڈ خریدنے کیلئے ڈیلی کیش بک میں EasyLoad Purchase استعمال کریں — اس تاریخ کا فعال کمیشن % (ڈیفالٹ 2.4%) خودکار لگے گا اور ڈیلیٹ پر ریورس بھی ہوگا۔'
+      },
+      {
+        headingEn: 'Customize Rates via "Set Commissions" (Admin Only)',
+        headingUr: 'Set Commissions سے Shop Cash (8%) اور EasyLoad (%) سیٹ کریں',
+        detailEn: 'Open Set Commissions below the balance form to edit Shop Cash Commission (default 8%) and Jazz/Telenor/Zong/Ufone rates (default 2.4%). Choose "From Date Onward" (carries forward to future dates while past dates stay untouched), "Single Date", or "All Dates".',
+        detailUr: 'نیچے Set Commissions کھول کر اوپر Shop Cash Commission (ڈیفالٹ 8%) اور نیچے چاروں نیٹ ورکس (ڈیفالٹ 2.4%) کا % لکھیں۔ آپ "From Date Onward" (آگے تمام تاریخوں پر جاری، پرانی محفوظ)، "Single Date" یا "All Dates" منتخب کر کے محفوظ کر سکتے ہیں۔'
       },
       {
         headingEn: 'Watch Smart Save Button (Green = Unsaved, Gray = Saved)',
@@ -43,27 +49,33 @@ export const USER_GUIDE_JAZZCASH_LOAD_PACK: GuideChapter[] = [
       }
     ],
     exampleEn:
-      'Example: Jazz Opening = Rs. 5,000, Mid-day Purchase = Rs. 10,000 paid (adds Rs. 10,240 SIM balance), Night Closing = Rs. 3,240. Formula: Sale = 5,000 + 10,240 - 3,240 = Rs. 12,000 load sold + Rs. 240 commission earned!',
+      'Example: On 10 Dec Admin opens Set Commissions, sets Shop Cash to 10% and Jazz to 2.3% with "From 2026-12-10 Onward". Dates 01–09 Dec keep their previous 8% / 2.4% in Dashboard & Reports, while 10 Dec and every new future date automatically continue using 10% / 2.3% until changed again!',
     exampleUr:
-      'مثال: صبح جاز اوپننگ Rs. 5,000 تھا، دن میں Rs. 10,000 کا لوڈ خریدا (سم میں Rs. 10,240 آئے)، رات کلوزنگ Rs. 3,240 بچا → کل سیل = 5,000 + 10,240 − 3,240 = Rs. 12,000 اور کمیشن Rs. 240 نکلا!',
-    tipsEn: 'Ask the Smart Assistant "Aaj ka easyload aur commission batao" anytime to see all 4 networks’ sales at once.',
-    tipsUr: 'کسی بھی وقت اسمارٹ اسسٹنٹ سے پوچھیں "آج کا ایزی لوڈ اور کمیشن بتاؤ" اور چاروں نیٹ ورکس کا خلاصہ دیکھیں۔',
+      'مثال: 10 دسمبر کو Admin نے Set Commissions میں Shop Cash کو 10% اور جاز کو 2.3% کر کے "From 2026-12-10 Onward" پر Save کیا۔ 1 سے 9 دسمبر تک پرانے ریٹ (8% / 2.4%) محفوظ رہیں گے جبکہ 10 دسمبر اور آگے ہر نئی تاریخ پر خودکار 10% / 2.3% لاگو اور رپورٹ میں پرنٹ ہوگا!',
+    tipsEn: 'Need to adjust a single past day only? Navigate to that date, open Set Commissions, pick "Single Date", and save — all other dates stay unchanged.',
+    tipsUr: 'اگر صرف کسی ایک پرانی تاریخ کا کمیشن بدلنا ہو تو اس تاریخ پر جا کر Set Commissions میں "Single Date" منتخب کریں — باقی تمام تاریخیں محفوظ رہیں گی۔',
     faqs: [
       {
         qEn: 'How is daily EasyLoad sale calculated?',
         qUr: 'روزانہ ایزی لوڈ کی سیل کیسے نکلتی ہے؟',
-        aEn: 'For each network (Jazz, Telenor, Zong, Ufone): Sale = Opening Balance + Purchase (incl. 2.4%) - Closing Balance.',
-        aUr: 'ہر نیٹ ورک کیلئے: کل سیل = اوپننگ بیلنس + خریداری − کلوزنگ بیلنس۔'
+        aEn: 'For each network (Jazz, Telenor, Zong, Ufone): Sale = Opening Balance + Purchase (incl. that date’s commission %) - Closing Balance.',
+        aUr: 'ہر نیٹ ورک کیلئے: کل سیل = اوپننگ بیلنس + خریداری (اس تاریخ کے کمیشن % سمیت) − کلوزنگ بیلنس۔'
       },
       {
-        qEn: 'Why did the Save button turn gray?',
-        qUr: 'Save بٹن سرمئی (Gray) کیوں ہو گیا؟',
-        aEn: 'Gray "Saved Successfully" confirms your displayed balances already match your saved record — preventing duplicate saves.',
-        aUr: 'سرمئی رنگ "Saved Successfully" کا مطلب ہے کہ اسکرین پر موجود بیلنس پہلے ہی محفوظ ہو چکا ہے۔'
+        qEn: 'If I change commission from the 10th, will earlier dates change?',
+        qUr: 'اگر میں 10 تاریخ سے کمیشن % تبدیل کروں تو کیا پرانی تاریخیں بدل جائیں گی؟',
+        aEn: 'No! With "From Date Onward", dates before the 10th keep their previous rate forever unless you visit a past date and update it explicitly.',
+        aUr: 'نہیں! "From Date Onward" منتخب کرنے پر 10 تاریخ سے پہلے کی تاریخوں پر پرانا کمیشن ہی برقرار رہے گا جب تک آپ خود اس تاریخ میں جا کر تبدیل نہ کریں۔'
+      },
+      {
+        qEn: 'Where can I change the 8% Shop Cash Commission?',
+        qUr: 'دکان کا 8% Shop Cash Commission کہاں سے تبدیل ہوتا ہے؟',
+        aEn: 'Inside EasyLoad Ledger -> Set Commissions -> Shop Cash Commission (right above the 4 EasyLoad networks). Dashboard Profit Report updates automatically for the chosen date scope.',
+        aUr: 'EasyLoad Ledger میں Set Commissions کھولیں — سب سے اوپر Shop Cash Commission (ڈیفالٹ 8%) موجود ہے۔ تبدیلی کے بعد ڈیش بورڈ کی Profit Report خودکار اپڈیٹ ہو جاتی ہے۔'
       }
     ],
-    keywords: ['easyload', 'load', 'jazz', 'zong', 'ufone', 'telenor', 'sim', 'balance', 'commission', 'unsaved', 'closing', 'opening'],
-    addedInVersion: '18.0.0'
+    keywords: ['easyload', 'load', 'jazz', 'zong', 'ufone', 'telenor', 'sim', 'balance', 'commission', 'set commissions', 'shop cash commission', '8%', '2.4%', 'unsaved', 'closing', 'opening'],
+    addedInVersion: '18.7.0'
   },
   {
     id: 'jazzcash_transfers',
@@ -129,9 +141,9 @@ export const USER_GUIDE_JAZZCASH_LOAD_PACK: GuideChapter[] = [
     titleEn: 'Reports Center & EasyLoad Purchase Report (Export CSV & Print)',
     titleUr: 'رپورٹس سینٹر اور ایزی لوڈ خریداری رپورٹ (CSV اور پرنٹ)',
     summaryEn:
-      'Central reporting hub in the Sidebar showing complete date-wise and network-wise EasyLoad Purchase details (Cash Paid, SIM Balance Received, 2.4% Commission), quick date presets, Detailed vs Date-Wise views, CSV download, and Print.',
+      'Central reporting hub in the Sidebar showing complete date-wise and network-wise EasyLoad Purchase details (Cash Paid, SIM Balance Received, exact date-wise Commission %), quick date presets, Detailed vs Date-Wise views, CSV download, and Print.',
     summaryUr:
-      'سائیڈ بار میں رپورٹس کا مرکزی سیکشن جہاں ہر تاریخ اور نیٹ ورک (Jazz/Telenor/Zong/Ufone) کے مطابق ایزی لوڈ خریداری، نقد ادائیگی، 2.4% کمیشن، ڈیٹیلڈ و ڈیٹ وائز ٹیبل، CSV ڈاؤن لوڈ اور پرنٹ کی سہولت موجود ہے۔',
+      'سائیڈ بار میں رپورٹس کا مرکزی سیکشن جہاں ہر تاریخ اور نیٹ ورک (Jazz/Telenor/Zong/Ufone) کے مطابق ایزی لوڈ خریداری، نقد ادائیگی، اس تاریخ کا درست کمیشن %، ڈیٹیلڈ و ڈیٹ وائز ٹیبل، CSV ڈاؤن لوڈ اور پرنٹ کی سہولت موجود ہے۔',
     whenToUseEn: 'Use whenever you need to audit how much EasyLoad was purchased on each date or network, export spreadsheets, or print reports.',
     whenToUseUr: 'جب یہ چیک کرنا ہو کہ کس کس تاریخ کو کتنا ایزی لوڈ کس نیٹ ورک کا خریدا گیا، یا Excel/CSV اور پرنٹ نکالنا ہو۔',
     steps: [

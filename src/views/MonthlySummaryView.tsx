@@ -67,6 +67,7 @@ export const MonthlySummaryView: React.FC = () => {
     backCashTransactions,
     getCommissionTotal,
     getBachatProfit,
+    getEasyloadCommissionRates,
     getShopCashStats,
     filterDate,
     setActiveView,
@@ -160,9 +161,12 @@ export const MonthlySummaryView: React.FC = () => {
             totalMonthBachat += (b.totalNetBachat || 0);
           });
         }
-        // If no explicit bachat calculated, derive standard retail gross margin (8%) on non-transfer cashIn
+        // If no explicit bachat calculated, derive retail gross margin using configured Shop Cash Commission % on non-transfer cashIn
         if (totalMonthBachat === 0 && item.marginCashIn > 0) {
-          totalMonthBachat = Math.round(item.marginCashIn * 0.08);
+          const sortedDates = Array.from(item.dates).sort();
+          const refDate = sortedDates[sortedDates.length - 1] || `${key}-28`;
+          const shopMarginRate = getEasyloadCommissionRates(refDate).shopCash / 100;
+          totalMonthBachat = Math.round(item.marginCashIn * shopMarginRate);
         }
 
         const profitMargin = item.cashIn > 0 ? (totalMonthBachat / item.cashIn) * 100 : 0;
@@ -183,7 +187,7 @@ export const MonthlySummaryView: React.FC = () => {
           txCount: item.txCount
         };
       });
-  }, [dailyTransactions, backCashTransactions, selectedYear, getBachatProfit]);
+  }, [dailyTransactions, backCashTransactions, selectedYear, getBachatProfit, getEasyloadCommissionRates]);
 
   // Aggregate Day-by-Day data for selected month
   const dailyData: DayDataPoint[] = useMemo(() => {
@@ -231,7 +235,8 @@ export const MonthlySummaryView: React.FC = () => {
         const b = getBachatProfit(dStr);
         let netProfit = b.totalNetBachat || 0;
         if (netProfit === 0 && stats.marginCashIn > 0) {
-          netProfit = Math.round(stats.marginCashIn * 0.08);
+          const shopMarginRate = getEasyloadCommissionRates(dStr).shopCash / 100;
+          netProfit = Math.round(stats.marginCashIn * shopMarginRate);
         }
         const profitMargin = stats.cashIn > 0 ? (netProfit / stats.cashIn) * 100 : 0;
         const dayCommission = getCommissionTotal(dStr);
@@ -247,7 +252,7 @@ export const MonthlySummaryView: React.FC = () => {
           profitMargin: parseFloat(profitMargin.toFixed(1))
         };
       });
-  }, [dailyTransactions, selectedMonth, getBachatProfit, getCommissionTotal]);
+  }, [dailyTransactions, selectedMonth, getBachatProfit, getCommissionTotal, getEasyloadCommissionRates]);
 
   // Active dataset depending on mode
   const currentChartData: any[] = viewMode === 'monthly' ? monthlyData : dailyData;

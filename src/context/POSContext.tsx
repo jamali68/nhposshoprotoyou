@@ -130,10 +130,24 @@ import {
   publishCloudDemoTemplate
 } from '../utils/demoTemplateService';
 import {
+  CommissionRateKey,
+  DEFAULT_SHOP_CASH_COMMISSION_PERCENT,
+  EasyloadCommissionApplyMode,
+  EasyloadCommissionConfig,
+  EasyloadCommissionRates,
+  EasyloadNetwork,
+  applyCommissionConfigChange,
   applyEasyloadPurchaseDelta,
   calculateEasyloadPurchaseBreakdown,
+  createDefaultEasyloadCommissionConfig,
   formatEasyloadPurchaseDescription,
-  parseEasyloadPurchaseFromTransaction
+  normalizeEasyloadCommissionConfig,
+  parseEasyloadPurchaseFromTransaction,
+  recalculateEasyloadTransactionsForCommissionChange,
+  resolveCommissionRateForDate,
+  resolveCommissionRatesForDate,
+  round2,
+  sanitizeRatePercent
 } from '../core/easyloadPurchaseEngine';
 
 export type ActiveView =
@@ -160,8 +174,10 @@ export type ActiveView =
 export interface BachatSummary {
   dayBeforeLoadSale: number;
   calculatedLoadBachat: number;
+  effectiveLoadCommissionPercent: number;
   calculatedShopSale: number;
   calculatedShopBachat: number;
+  shopCommissionPercent: number;
   dayBeforeCommission: number;
   commissionBachat: number;
   totalNetBachat: number;
@@ -358,6 +374,13 @@ interface POSContextType {
 
   saveEasyloadRecord: (dateStr: string, updates: Partial<EasyloadRecord>) => void;
   saveEasyloadPurchase: (network: 'jazz' | 'telenor' | 'zong' | 'ufone', amount: number, note?: string) => void;
+  easyloadCommissionConfig: EasyloadCommissionConfig;
+  getEasyloadCommissionRates: (dateStr?: string) => EasyloadCommissionRates;
+  updateEasyloadCommissionConfig: (params: {
+    dateStr: string;
+    rates: Partial<Record<CommissionRateKey, unknown>>;
+    mode: EasyloadCommissionApplyMode;
+  }) => { success: boolean; error?: string };
 
   addBottleItem: (item: Omit<BottleItem, 'id' | 'total_stock'>) => boolean;
   updateBottleItem: (item: BottleItem) => boolean;
@@ -1658,7 +1681,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
       let hasPendingProfile = false;
       try {
-        hasPendingProfile = Boolean(localStorage.getItem(`taj_pos_pending_profile_${shopId}`));
+        hasPendingProfile = Boolean(
+          localStorage.getItem(`taj_pos_pending_profile_${shopId}`) ||
+          localStorage.getItem(`taj_pos_pending_easyload_comm_${shopId}`)
+        );
       } catch {}
 
       // Only true once on a brand-new device that has never hydrated local storage for this shop
@@ -1820,6 +1846,16 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
           if (sData.collection_sync_at && typeof sData.collection_sync_at === 'object') {
             remoteColSyncMapRef.current = { ...remoteColSyncMapRef.current, ...sData.collection_sync_at };
+          }
+          if (sData.easyload_commission_config && typeof sData.easyload_commission_config === 'object') {
+            try {
+              const hasLocalPendingComm = Boolean(localStorage.getItem(`taj_pos_pending_easyload_comm_${shopId}`));
+              if (!hasLocalPendingComm) {
+                const normalizedComm = normalizeEasyloadCommissionConfig(sData.easyload_commission_config);
+                setEasyloadCommissionConfig(normalizedComm);
+                localStorage.setItem(`taj_pos_${shopId}_easyload_commissions`, JSON.stringify(normalizedComm));
+              }
+            } catch {}
           }
           setCurrentShop(prev => (prev ? { ...prev, ...(sData as any) } : (sData as any)));
           pulledColsCount++;
@@ -2016,6 +2052,24 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               window.dispatchEvent(
                 new CustomEvent('taj_module_control_updated', { detail: sData.staff_permissions_config })
               );
+            }
+          } catch {}
+        }
+
+        // Sync EasyLoad Commission % settings across Admin & Staff devices in real time
+        if (sData.easyload_commission_config && typeof sData.easyload_commission_config === 'object') {
+          try {
+            const hasLocalPendingComm = Boolean(
+              localStorage.getItem(`taj_pos_pending_easyload_comm_${currentShopId}`)
+            );
+            if (!hasLocalPendingComm) {
+              const normalizedComm = normalizeEasyloadCommissionConfig(sData.easyload_commission_config);
+              const nextRaw = JSON.stringify(normalizedComm);
+              const prevRaw = localStorage.getItem(`taj_pos_${currentShopId}_easyload_commissions`);
+              if (prevRaw !== nextRaw) {
+                setEasyloadCommissionConfig(normalizedComm);
+                localStorage.setItem(`taj_pos_${currentShopId}_easyload_commissions`, nextRaw);
+              }
             }
           } catch {}
         }
@@ -2646,6 +2700,31 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         profileStillPending = true;
       }
 
+      // 1c. Flush any pending offline EasyLoad Commission % configuration
+      try {
+        const rawPendingComm = localStorage.getItem(`taj_pos_pending_easyload_comm_${currentShopId}`);
+        if (rawPendingComm) {
+          const parsedComm = normalizeEasyloadCommissionConfig(JSON.parse(rawPendingComm));
+          const commRes = await patchRootDocResilient(
+            'shops',
+            currentShopId,
+            sanitizeShopDocPayload({
+              easyload_commission_config: parsedComm
+            })
+          );
+          if (commRes.ok) {
+            localStorage.removeItem(`taj_pos_pending_easyload_comm_${currentShopId}`);
+            touchedCollections.add('shop_profile');
+            flushedCount++;
+          } else {
+            profileStillPending = true;
+          }
+        }
+      } catch (commErr) {
+        console.warn('Pending easyload commission sync error:', commErr);
+        profileStillPending = true;
+      }
+
       // 2. If another user uploaded newer data to Cloud (or initial hydration is needed), pull those updates (10s guard)
       let pulledRemoteCols = 0;
       if (work.needsInitialHydration || hasRemoteUpdatesWaiting) {
@@ -3171,6 +3250,18 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return saved ? JSON.parse(saved) : {};
   });
 
+  const [easyloadCommissionConfig, setEasyloadCommissionConfig] = useState<EasyloadCommissionConfig>(() => {
+    if (!currentShopId) return createDefaultEasyloadCommissionConfig();
+    try {
+      const saved = localStorage.getItem(`taj_pos_${currentShopId}_easyload_commissions`);
+      if (saved) return normalizeEasyloadCommissionConfig(JSON.parse(saved));
+      if ((currentShop as any)?.easyload_commission_config) {
+        return normalizeEasyloadCommissionConfig((currentShop as any).easyload_commission_config);
+      }
+    } catch {}
+    return createDefaultEasyloadCommissionConfig();
+  });
+
   const [bottleItems, setBottleItems] = useState<BottleItem[]>(() => {
     if (!currentShopId) return [];
     const saved = localStorage.getItem(`taj_pos_${currentShopId}_bottles`);
@@ -3215,6 +3306,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setWholesalers(readList('wholesalers', []));
       setCustomers(readList('customers', []));
       setEasyloadRecords(readList('easyload', {}));
+      const savedComm = localStorage.getItem(`taj_pos_${shopId}_easyload_commissions`);
+      setEasyloadCommissionConfig(
+        savedComm ? normalizeEasyloadCommissionConfig(JSON.parse(savedComm)) : createDefaultEasyloadCommissionConfig()
+      );
       setBottleItems(readList('bottles', []));
       setStockTransactions(readList('stock_tx', []));
       setEditHistory(readList('edit_history', []));
@@ -3320,6 +3415,17 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       localStorage.setItem(`taj_pos_${currentShopId}_easyload`, JSON.stringify(easyloadRecords));
     }
   }, [easyloadRecords, currentShopId]);
+
+  useEffect(() => {
+    if (currentShopId && hydratedShopIdRef.current === currentShopId) {
+      try {
+        localStorage.setItem(
+          `taj_pos_${currentShopId}_easyload_commissions`,
+          JSON.stringify(easyloadCommissionConfig)
+        );
+      } catch {}
+    }
+  }, [easyloadCommissionConfig, currentShopId]);
 
   useEffect(() => {
     if (currentShopId && hydratedShopIdRef.current === currentShopId) {
@@ -6352,6 +6458,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setWholesalers([]);
     setCustomers([]);
     setEasyloadRecords({});
+    setEasyloadCommissionConfig(createDefaultEasyloadCommissionConfig());
     setBottleItems([]);
     setStockTransactions([]);
     setEditHistory([]);
@@ -6373,6 +6480,8 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       localStorage.setItem(`taj_pos_${currentShopId}_wholesalers`, JSON.stringify([]));
       localStorage.setItem(`taj_pos_${currentShopId}_customers`, JSON.stringify([]));
       localStorage.setItem(`taj_pos_${currentShopId}_easyload`, JSON.stringify({}));
+      localStorage.removeItem(`taj_pos_${currentShopId}_easyload_commissions`);
+      localStorage.removeItem(`taj_pos_pending_easyload_comm_${currentShopId}`);
       localStorage.setItem(`taj_pos_${currentShopId}_bottles`, JSON.stringify([]));
       localStorage.setItem(`taj_pos_${currentShopId}_stock_tx`, JSON.stringify([]));
       localStorage.setItem(`taj_pos_${currentShopId}_edit_history`, JSON.stringify([]));
@@ -7284,14 +7393,27 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const getBachatProfit = (date: string): BachatSummary => {
     const yDate = getYesterdayDateString(date);
-    const dayBeforeLoadSale = getEasyloadSaleSummary(yDate).total;
+    const yLoadSummary = getEasyloadSaleSummary(yDate);
+    const dayBeforeLoadSale = yLoadSummary.total;
     const dayBeforeCommission = getCommissionTotal(yDate);
     const calculatedYesterdaySale = getCalculatedYesterdaySale(date);
 
-    const loadCommissionRate = 0.024; // 2.4%
-    const shopCommissionRate = 0.08; // 8%
+    const yRates = resolveCommissionRatesForDate(easyloadCommissionConfig, yDate);
+    const shopCommissionPercent = sanitizeRatePercent(
+      yRates.shopCash,
+      DEFAULT_SHOP_CASH_COMMISSION_PERCENT
+    );
+    const shopCommissionRate = shopCommissionPercent / 100;
 
-    const calculatedLoadBachat = dayBeforeLoadSale * loadCommissionRate;
+    const calculatedLoadBachat =
+      yLoadSummary.jazz * (yRates.jazz / 100) +
+      yLoadSummary.telenor * (yRates.telenor / 100) +
+      yLoadSummary.zong * (yRates.zong / 100) +
+      yLoadSummary.ufone * (yRates.ufone / 100);
+    const avgConfiguredRate = round2((yRates.jazz + yRates.telenor + yRates.zong + yRates.ufone) / 4);
+    const effectiveLoadCommissionPercent =
+      dayBeforeLoadSale > 0 ? round2((calculatedLoadBachat / dayBeforeLoadSale) * 100) : avgConfiguredRate;
+
     const calculatedShopSale = calculatedYesterdaySale - dayBeforeLoadSale - dayBeforeCommission;
     const calculatedShopBachat = calculatedShopSale * shopCommissionRate;
     // 100% profit for Sending & Receiving Commission
@@ -7301,8 +7423,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return {
       dayBeforeLoadSale,
       calculatedLoadBachat,
+      effectiveLoadCommissionPercent,
       calculatedShopSale,
       calculatedShopBachat,
+      shopCommissionPercent,
       dayBeforeCommission,
       commissionBachat,
       totalNetBachat
@@ -8221,6 +8345,132 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   };
 
+  const getEasyloadCommissionRates = useCallback(
+    (dateStr?: string): EasyloadCommissionRates =>
+      resolveCommissionRatesForDate(easyloadCommissionConfig, dateStr || filterDate),
+    [easyloadCommissionConfig, filterDate]
+  );
+
+  const updateEasyloadCommissionConfig = (params: {
+    dateStr: string;
+    rates: Partial<Record<CommissionRateKey, unknown>>;
+    mode: EasyloadCommissionApplyMode;
+  }): { success: boolean; error?: string } => {
+    const isAdminAccount = Boolean(
+      currentUser?.isGoogleUser ||
+      currentUser?.role === 'admin' ||
+      currentUser?.role === 'super_admin'
+    );
+    if (!isAdminAccount) {
+      return {
+        success: false,
+        error: '🔒 کمیشن % صرف دکان کا مالک (Admin) تبدیل کر سکتا ہے۔'
+      };
+    }
+
+    const updatedBy = currentUser?.name || currentUser?.username || 'Admin';
+    const nextConfig = applyCommissionConfigChange(easyloadCommissionConfig, {
+      dateStr: params.dateStr,
+      rates: params.rates,
+      mode: params.mode,
+      updatedBy
+    });
+
+    scheduleDataMutation(
+      'edit',
+      'ایزی لوڈ کمیشن % محفوظ کیا جا رہا ہے...',
+      'Saving EasyLoad Commissions...',
+      () => {
+        setEasyloadCommissionConfig(nextConfig);
+
+        const recalc = recalculateEasyloadTransactionsForCommissionChange({
+          dailyTransactions,
+          easyloadRecords,
+          nextConfig,
+          mode: params.mode,
+          targetDate: params.dateStr
+        });
+
+        if (recalc.updatedDailyTransactions.length > 0) {
+          setDailyTransactions(recalc.nextDailyTransactions);
+          for (const updatedTx of recalc.updatedDailyTransactions) {
+            saveDocToShop('daily_transactions', updatedTx.id, updatedTx);
+          }
+        }
+        if (recalc.updatedRecordDates.length > 0) {
+          setEasyloadRecords(recalc.nextEasyloadRecords);
+          for (const recDate of recalc.updatedRecordDates) {
+            const rec = recalc.nextEasyloadRecords[recDate];
+            if (rec) {
+              saveDocToShop('easyload_records', recDate, rec);
+            }
+          }
+        }
+
+        if (currentShopId && !isDemoMode) {
+          try {
+            localStorage.setItem(
+              `taj_pos_${currentShopId}_easyload_commissions`,
+              JSON.stringify(nextConfig)
+            );
+            localStorage.setItem(
+              `taj_pos_pending_easyload_comm_${currentShopId}`,
+              JSON.stringify(nextConfig)
+            );
+          } catch {}
+
+          setCurrentShop(prev => (prev ? { ...prev, easyload_commission_config: nextConfig } : prev));
+
+          if (typeof navigator === 'undefined' || navigator.onLine) {
+            const cleanCommPayload = sanitizeForFirestore({
+              easyload_commission_config: nextConfig
+            });
+            void (async () => {
+              let synced = false;
+              try {
+                await withTimeout(
+                  setDoc(doc(db, 'shops', currentShopId), cleanCommPayload, { merge: true }),
+                  4500,
+                  'saveCommissionConfigCloud'
+                );
+                synced = true;
+              } catch {
+                try {
+                  let authToken: string | null = null;
+                  try {
+                    if (auth.currentUser) {
+                      authToken = await auth.currentUser.getIdToken();
+                    }
+                  } catch {}
+                  const restTarget = {
+                    projectId: firebaseConfig.projectId,
+                    databaseId: firebaseConfig.firestoreDatabaseId || '(default)',
+                    apiKey: firebaseConfig.apiKey,
+                    authToken
+                  };
+                  const restRes = await patchFirestoreDocDirect(
+                    restTarget,
+                    `shops/${encodeURIComponent(currentShopId)}`,
+                    cleanCommPayload,
+                    6500
+                  );
+                  synced = restRes.ok;
+                } catch {}
+              }
+              if (synced) {
+                try {
+                  localStorage.removeItem(`taj_pos_pending_easyload_comm_${currentShopId}`);
+                } catch {}
+              }
+            })();
+          }
+        }
+      }
+    );
+
+    return { success: true };
+  };
+
   const saveEasyloadPurchase = (
     network: 'jazz' | 'telenor' | 'zong' | 'ufone',
     amount: number,
@@ -8236,7 +8486,12 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (note) {
       rememberTextSuggestion(note, 'note');
     }
-    const breakdown = calculateEasyloadPurchaseBreakdown(amount);
+    const activeCommissionRate = resolveCommissionRateForDate(
+      easyloadCommissionConfig,
+      filterDate,
+      network
+    );
+    const breakdown = calculateEasyloadPurchaseBreakdown(amount, activeCommissionRate);
     const cleanNote = note?.trim() || '';
     const finalDesc = formatEasyloadPurchaseDescription(
       network,
@@ -8619,6 +8874,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       wholesalers,
       customers,
       easyloadRecords,
+      easyloadCommissionConfig,
       bottleItems,
       stockTransactions,
       editHistory,
@@ -8644,6 +8900,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (data.wholesalers) setWholesalers(data.wholesalers);
       if (data.customers) setCustomers(data.customers);
       if (data.easyloadRecords) setEasyloadRecords(data.easyloadRecords);
+      if (data.easyloadCommissionConfig) {
+        setEasyloadCommissionConfig(normalizeEasyloadCommissionConfig(data.easyloadCommissionConfig));
+      }
       if (data.bottleItems) setBottleItems(data.bottleItems);
       return true;
     } catch {
@@ -8895,6 +9154,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         deleteCustomer,
         saveEasyloadRecord,
         saveEasyloadPurchase,
+        easyloadCommissionConfig,
+        getEasyloadCommissionRates,
+        updateEasyloadCommissionConfig,
         addBottleItem,
         updateBottleItem,
         deleteBottleItem,

@@ -76,9 +76,9 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
     titleEn: 'Daily Cash Book (Roznamcha), Shift Closing & Load Purchase',
     titleUr: 'روزانہ کیش بک (روزنامچہ)، شفٹ کلوزنگ اور لوڈ خریداری',
     summaryEn:
-      'Record morning Opening Cash, counter Cash In, shop expenses (Cash Out), EasyLoad Purchases (with auto 2.4% commission & auto-reversal on delete), Back Cash transfers, and multi-shift Shift Closing.',
+      'Record morning Opening Cash, counter Cash In, shop expenses (Cash Out), EasyLoad Purchases (using your configured date-wise commission %, default 2.4%, with auto-reversal on delete), Back Cash transfers, and multi-shift Shift Closing.',
     summaryUr:
-      'صبح کا اوپننگ کیش، کیش ان، دکان کے اخراجات (کیش آؤٹ)، ایزی لوڈ خریداری (خودکار 2.4% کمیشن اور ڈیلیٹ پر ریورس)، بیک کیش ٹرانسفر اور شفٹ کلوزنگ کا مکمل روزنامچہ۔',
+      'صبح کا اوپننگ کیش، کیش ان، دکان کے اخراجات (کیش آؤٹ)، ایزی لوڈ خریداری (آپ کے سیٹ کردہ کمیشن %، ڈیفالٹ 2.4% اور ڈیلیٹ پر خودکار ریورس)، بیک کیش ٹرانسفر اور شفٹ کلوزنگ کا مکمل روزنامچہ۔',
     whenToUseEn: 'Use throughout the day for every rupee entering or leaving the shop cash drawer, purchasing EasyLoad balance, or closing a shift.',
     whenToUseUr: 'پورا دن گلے میں آنے یا جانے والے ہر روپے، ایزی لوڈ خریدنے اور شفٹ کلوزنگ کے وقت استعمال کریں۔',
     steps: [
@@ -91,8 +91,8 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
       {
         headingEn: 'Log Cash In, Cash Out & EasyLoad Purchase',
         headingUr: 'کیش ان، خرچہ اور ایزی لوڈ خریداری درج کریں',
-        detailEn: 'Tap Cash In for sales, Cash Out for expenses, or EasyLoad Purchase to buy Jazz/Telenor/Zong/Ufone load (automatically deducts cash & adds +2.4% SIM balance; deleting reverses both!).',
-        detailUr: 'سیل کیلئے Cash In، خرچے کیلئے Cash Out، اور لوڈ خریدنے کیلئے EasyLoad Purchase استعمال کریں (کیش سے رقم نکلے گی اور سم میں +2.4% کمیشن سمیت لوڈ جمع ہوگا — ڈیلیٹ کرنے پر دونوں خودکار ریورس ہو جائیں گے)۔'
+        detailEn: 'Tap Cash In for sales, Cash Out for expenses, or EasyLoad Purchase to buy Jazz/Telenor/Zong/Ufone load (automatically deducts cash & adds SIM balance with that date’s commission %; deleting reverses both!).',
+        detailUr: 'سیل کیلئے Cash In، خرچے کیلئے Cash Out، اور لوڈ خریدنے کیلئے EasyLoad Purchase استعمال کریں (کیش سے رقم نکلے گی اور سم میں اس تاریخ کے سیٹ کمیشن % سمیت لوڈ جمع ہوگا — ڈیلیٹ کرنے پر دونوں خودکار ریورس ہو جائیں گے)۔'
       },
       {
         headingEn: 'Close Shift & Match Drawer Cash',
@@ -111,8 +111,8 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
       {
         qEn: 'What happens if I delete an EasyLoad Purchase entry from Daily Cash?',
         qUr: 'اگر ڈیلی کیش سے ایزی لوڈ خریداری کی انٹری ڈیلیٹ کر دیں تو کیا ہوتا ہے؟',
-        aEn: 'Both the Shop Cash Out entry AND the Dashboard / EasyLoad Ledger purchase & 2.4% commission reverse automatically to keep all numbers 100% accurate.',
-        aUr: 'دکان کے کیش آؤٹ کے ساتھ ڈیش بورڈ اور ایزی لوڈ کھاتہ سے اس نیٹ ورک کی خریداری اور 2.4% کمیشن بھی خودکار ریورس ہو جاتا ہے۔'
+        aEn: 'Both the Shop Cash Out entry AND the Dashboard / EasyLoad Ledger purchase & commission reverse automatically to keep all numbers 100% accurate.',
+        aUr: 'دکان کے کیش آؤٹ کے ساتھ ڈیش بورڈ اور ایزی لوڈ کھاتہ سے اس نیٹ ورک کی خریداری اور کمیشن بھی خودکار ریورس ہو جاتا ہے۔'
       },
       {
         qEn: 'How do I check today’s total cash sales?',

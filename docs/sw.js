@@ -4,7 +4,7 @@
  * Smart Background Pre-Download, Non-Disruptive Updates & True Background Cloud Sync (GitHub Pages + Netlify)
  */
 const SW_VERSION = 'v18.5.3';
-const BUILD_ID = 'Br5iUy4X';
+const BUILD_ID = 'DwpO-kL3';
 const SMART_CACHE_PREFIX = 'nh-pos-smart-';
 const CACHE_NAME =
   SMART_CACHE_PREFIX +
@@ -27,7 +27,7 @@ const CORE_ASSETS = [
 ];
 
 const INJECTED_ASSETS = [
-    './assets/app-Br5iUy4X.js',
+    './assets/app-DwpO-kL3.js',
   './assets/apple-touch-icon.png',
   './assets/feature_cloud_drive_vault_1796097095776-BnB8ilZN.jpg',
   './assets/feature_team_pos_workflow_1796097096952-B7MWnKgC.jpg',
@@ -39,7 +39,7 @@ const INJECTED_ASSETS = [
   './assets/icon.png',
   './assets/icon.svg',
   './assets/icon1.png',
-  './assets/index-Cf0TgrW6.css',
+  './assets/index-D9Jvy6QQ.css',
   './assets/manifest-DBa1tGjc.json',
   './assets/manifest.json'
 ];

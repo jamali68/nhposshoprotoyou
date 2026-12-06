@@ -101,6 +101,7 @@ export const ReportsView: React.FC = () => {
     currentUser,
     dailyTransactions,
     easyloadRecords,
+    easyloadCommissionConfig,
     setActiveView
   } = usePOS();
 
@@ -134,13 +135,41 @@ export const ReportsView: React.FC = () => {
       buildEasyloadPurchaseReport({
         dailyTransactions,
         easyloadRecords,
+        commissionConfig: easyloadCommissionConfig,
         fromDate: fromDate || undefined,
         toDate: toDate || undefined,
         networkFilter,
         searchQuery
       }),
-    [dailyTransactions, easyloadRecords, fromDate, toDate, networkFilter, searchQuery]
+    [
+      dailyTransactions,
+      easyloadRecords,
+      easyloadCommissionConfig,
+      fromDate,
+      toDate,
+      networkFilter,
+      searchQuery
+    ]
   );
+
+  const dateRateLabels = useMemo(() => {
+    const map = new Map<string, Set<number>>();
+    for (const entry of report.entries) {
+      let set = map.get(entry.date);
+      if (!set) {
+        set = new Set<number>();
+        map.set(entry.date, set);
+      }
+      set.add(entry.commissionPercent);
+    }
+    const labels: Record<string, string> = {};
+    map.forEach((rates, date) => {
+      const sorted = Array.from(rates).sort((a, b) => a - b);
+      labels[date] =
+        sorted.length === 1 ? `${sorted[0]}%` : `${sorted[0]}%–${sorted[sorted.length - 1]}%`;
+    });
+    return labels;
+  }, [report.entries]);
 
   const hasActiveFilters =
     datePreset !== 'all' || Boolean(fromDate) || Boolean(toDate) || networkFilter !== 'all' || Boolean(searchQuery.trim());
@@ -410,11 +439,16 @@ export const ReportsView: React.FC = () => {
 
             <div className="bg-white rounded-2xl border border-slate-200 p-3.5">
               <div className="text-[11px] font-semibold text-slate-500">
-                Commission Earned (2.4%)
+                Commission Earned ({report.grandTotals.rateSummaryLabel})
               </div>
               <div className="text-base sm:text-lg font-bold font-mono tabular-nums text-amber-700 mt-1">
                 {formatRs(report.grandTotals.totalCommission)}
               </div>
+              {report.grandTotals.hasMixedRates && (
+                <div className="text-[10.5px] font-mono text-slate-400 mt-0.5">
+                  Avg {report.grandTotals.effectiveCommissionPercent}%
+                </div>
+              )}
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 p-3.5">
@@ -521,9 +555,10 @@ export const ReportsView: React.FC = () => {
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                       <th className="py-2.5 px-3.5 whitespace-nowrap">Date</th>
                       <th className="py-2.5 px-3.5 whitespace-nowrap">Network</th>
+                      <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Rate (%)</th>
                       <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Cash Paid</th>
                       <th className="py-2.5 px-3.5 text-right whitespace-nowrap">SIM Received</th>
-                      <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Comm (2.4%)</th>
+                      <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Comm (Rs)</th>
                       <th className="py-2.5 px-3.5">Note</th>
                       <th className="py-2.5 px-3.5 whitespace-nowrap">By</th>
                     </tr>
@@ -540,6 +575,9 @@ export const ReportsView: React.FC = () => {
                             <span className={`font-bold ${meta.textClass}`}>
                               {meta.label}
                             </span>
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right font-mono font-semibold tabular-nums text-slate-600 whitespace-nowrap">
+                            {row.commissionPercent}%
                           </td>
                           <td className="py-2.5 px-3.5 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                             {formatRs(row.paidAmount)}
@@ -562,8 +600,8 @@ export const ReportsView: React.FC = () => {
                   </tbody>
                   <tfoot>
                     <tr className="bg-slate-50 border-t border-slate-200 text-xs font-bold text-slate-900">
-                      <td className="py-2.5 px-3.5" colSpan={2}>
-                        Total ({report.grandTotals.totalEntries})
+                      <td className="py-2.5 px-3.5" colSpan={3}>
+                        Total ({report.grandTotals.totalEntries}) · {report.grandTotals.rateSummaryLabel}
                       </td>
                       <td className="py-2.5 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
                         {formatRs(report.grandTotals.totalPaid)}
@@ -591,6 +629,7 @@ export const ReportsView: React.FC = () => {
                       <th className="py-2.5 px-3.5 text-right whitespace-nowrap text-orange-700">Ufone</th>
                       <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Cash Paid</th>
                       <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Total Load</th>
+                      <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Rate (%)</th>
                       <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Comm</th>
                     </tr>
                   </thead>
@@ -620,6 +659,9 @@ export const ReportsView: React.FC = () => {
                         </td>
                         <td className="py-2.5 px-3.5 text-right font-mono font-bold tabular-nums text-emerald-700 whitespace-nowrap">
                           {formatRs(day.totalReceived)}
+                        </td>
+                        <td className="py-2.5 px-3.5 text-right font-mono font-semibold tabular-nums text-slate-600 whitespace-nowrap">
+                          {dateRateLabels[day.date] || report.grandTotals.rateSummaryLabel}
                         </td>
                         <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-amber-700 whitespace-nowrap">
                           +{formatRs(day.totalCommission)}

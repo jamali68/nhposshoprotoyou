@@ -37,6 +37,7 @@ export interface ShopProfile {
     lastBypassedBy?: string;
     lastBypassedAt?: string;
   };
+  easyload_commission_config?: import('../core/easyloadPurchaseEngine').EasyloadCommissionConfig;
   created_at: string;
   last_login?: string;
 }

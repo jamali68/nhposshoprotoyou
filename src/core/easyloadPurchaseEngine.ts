@@ -15,6 +15,38 @@ export const EASYLOAD_NETWORKS: readonly EasyloadNetwork[] = [
 ] as const;
 
 export const EASYLOAD_COMMISSION_PERCENT = 2.4;
+export const DEFAULT_SHOP_CASH_COMMISSION_PERCENT = 8;
+
+export type CommissionRateKey = EasyloadNetwork | 'shopCash';
+
+export interface EasyloadCommissionRates {
+  shopCash: number;
+  jazz: number;
+  telenor: number;
+  zong: number;
+  ufone: number;
+}
+
+export type EasyloadCommissionApplyMode = 'single_date' | 'from_date_onward' | 'all_dates';
+
+export interface EasyloadCommissionConfig {
+  /** Default rates used before any effectiveFrom date, or set globally across all dates */
+  defaultRates: EasyloadCommissionRates;
+  /** Timeline of rate changes effective FROM date (YYYY-MM-DD) onward until a later effectiveFrom date */
+  effectiveFrom: Record<string, EasyloadCommissionRates>;
+  /** Single-date overrides affecting ONLY that exact YYYY-MM-DD */
+  singleDateOverrides: Record<string, EasyloadCommissionRates>;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export const DEFAULT_EASYLOAD_RATES: EasyloadCommissionRates = {
+  shopCash: DEFAULT_SHOP_CASH_COMMISSION_PERCENT,
+  jazz: EASYLOAD_COMMISSION_PERCENT,
+  telenor: EASYLOAD_COMMISSION_PERCENT,
+  zong: EASYLOAD_COMMISSION_PERCENT,
+  ufone: EASYLOAD_COMMISSION_PERCENT
+};
 
 export interface EasyloadPurchaseMeta {
   network: EasyloadNetwork;
@@ -31,6 +63,7 @@ export interface EasyloadPurchaseReportEntry {
   network: EasyloadNetwork;
   paidAmount: number;
   simBalanceReceived: number;
+  commissionPercent: number;
   commissionEarned: number;
   note: string;
   createdBy: string;
@@ -67,12 +100,162 @@ export interface EasyloadPurchaseReportResult {
     totalCommission: number;
     totalEntries: number;
     activeDays: number;
+    effectiveCommissionPercent: number;
+    rateSummaryLabel: string;
+    hasMixedRates: boolean;
   };
 }
 
 export function round2(val: number): number {
   if (!Number.isFinite(val)) return 0;
   return Math.round((val + Number.EPSILON) * 100) / 100;
+}
+
+export function sanitizeRatePercent(value: unknown, fallback = EASYLOAD_COMMISSION_PERCENT): number {
+  const num = typeof value === 'string' ? Number.parseFloat(value) : Number(value);
+  if (!Number.isFinite(num) || num < 0) return round2(fallback);
+  return round2(Math.min(100, num));
+}
+
+export function sanitizeCommissionRates(
+  raw: Partial<Record<CommissionRateKey, unknown>> | null | undefined,
+  fallback: EasyloadCommissionRates = DEFAULT_EASYLOAD_RATES
+): EasyloadCommissionRates {
+  return {
+    shopCash: sanitizeRatePercent(
+      raw?.shopCash,
+      Number.isFinite(fallback.shopCash) ? fallback.shopCash : DEFAULT_SHOP_CASH_COMMISSION_PERCENT
+    ),
+    jazz: sanitizeRatePercent(raw?.jazz, fallback.jazz),
+    telenor: sanitizeRatePercent(raw?.telenor, fallback.telenor),
+    zong: sanitizeRatePercent(raw?.zong, fallback.zong),
+    ufone: sanitizeRatePercent(raw?.ufone, fallback.ufone)
+  };
+}
+
+export function createDefaultEasyloadCommissionConfig(): EasyloadCommissionConfig {
+  return {
+    defaultRates: { ...DEFAULT_EASYLOAD_RATES },
+    effectiveFrom: {},
+    singleDateOverrides: {}
+  };
+}
+
+export function normalizeEasyloadCommissionConfig(raw: unknown): EasyloadCommissionConfig {
+  const base = createDefaultEasyloadCommissionConfig();
+  if (!raw || typeof raw !== 'object') return base;
+  const obj = raw as Record<string, any>;
+
+  base.defaultRates = sanitizeCommissionRates(obj.defaultRates, DEFAULT_EASYLOAD_RATES);
+
+  if (obj.effectiveFrom && typeof obj.effectiveFrom === 'object') {
+    for (const [dateKey, rates] of Object.entries(obj.effectiveFrom)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey) && rates && typeof rates === 'object') {
+        base.effectiveFrom[dateKey] = sanitizeCommissionRates(rates as any, base.defaultRates);
+      }
+    }
+  }
+
+  if (obj.singleDateOverrides && typeof obj.singleDateOverrides === 'object') {
+    for (const [dateKey, rates] of Object.entries(obj.singleDateOverrides)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey) && rates && typeof rates === 'object') {
+        base.singleDateOverrides[dateKey] = sanitizeCommissionRates(rates as any, base.defaultRates);
+      }
+    }
+  }
+
+  if (typeof obj.updatedAt === 'string') base.updatedAt = obj.updatedAt;
+  if (typeof obj.updatedBy === 'string') base.updatedBy = obj.updatedBy;
+  return base;
+}
+
+/**
+ * Resolves the active 4-network EasyLoad commission % for any given date (YYYY-MM-DD):
+ * 1. Exact single-date override for `dateStr`, if present.
+ * 2. Latest `effectiveFrom` entry where `effectiveDate <= dateStr` (carries forward until changed).
+ * 3. `defaultRates` (2.4% by default, or updated globally via "All Dates").
+ */
+export function resolveCommissionRatesForDate(
+  config: EasyloadCommissionConfig | null | undefined,
+  dateStr: string
+): EasyloadCommissionRates {
+  if (!config) return { ...DEFAULT_EASYLOAD_RATES };
+  const safeDefaults = sanitizeCommissionRates(config.defaultRates, DEFAULT_EASYLOAD_RATES);
+
+  if (dateStr && config.singleDateOverrides && config.singleDateOverrides[dateStr]) {
+    return sanitizeCommissionRates(config.singleDateOverrides[dateStr], safeDefaults);
+  }
+
+  if (dateStr && config.effectiveFrom) {
+    const matchingDates = Object.keys(config.effectiveFrom)
+      .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= dateStr)
+      .sort((a, b) => b.localeCompare(a));
+    if (matchingDates.length > 0) {
+      return sanitizeCommissionRates(config.effectiveFrom[matchingDates[0]], safeDefaults);
+    }
+  }
+
+  return safeDefaults;
+}
+
+export function resolveCommissionRateForDate(
+  config: EasyloadCommissionConfig | null | undefined,
+  dateStr: string,
+  network: EasyloadNetwork
+): number {
+  const rates = resolveCommissionRatesForDate(config, dateStr);
+  return sanitizeRatePercent(rates[network], EASYLOAD_COMMISSION_PERCENT);
+}
+
+export function resolveShopCashCommissionForDate(
+  config: EasyloadCommissionConfig | null | undefined,
+  dateStr: string
+): number {
+  const rates = resolveCommissionRatesForDate(config, dateStr);
+  return sanitizeRatePercent(rates.shopCash, DEFAULT_SHOP_CASH_COMMISSION_PERCENT);
+}
+
+/**
+ * Applies a commission rate update cleanly according to scope:
+ * - 'single_date': Changes ONLY `dateStr` (does not affect past or future dates).
+ * - 'from_date_onward': Changes from `dateStr` onward until changed later (past dates `< dateStr` stay unchanged).
+ * - 'all_dates': Sets global baseline for ALL dates (past, present, and future).
+ */
+export function applyCommissionConfigChange(
+  prevConfig: EasyloadCommissionConfig | null | undefined,
+  params: {
+    dateStr: string;
+    rates: Partial<Record<CommissionRateKey, unknown>>;
+    mode: EasyloadCommissionApplyMode;
+    updatedBy?: string;
+    nowIso?: string;
+  }
+): EasyloadCommissionConfig {
+  const current = normalizeEasyloadCommissionConfig(prevConfig);
+  const { dateStr, mode, updatedBy, nowIso } = params;
+  const fallbackForDate = resolveCommissionRatesForDate(current, dateStr);
+  const nextRates = sanitizeCommissionRates(params.rates, fallbackForDate);
+
+  const nextConfig: EasyloadCommissionConfig = {
+    defaultRates: { ...current.defaultRates },
+    effectiveFrom: { ...current.effectiveFrom },
+    singleDateOverrides: { ...current.singleDateOverrides },
+    updatedAt: nowIso || new Date().toISOString(),
+    updatedBy: updatedBy || current.updatedBy || 'Admin'
+  };
+
+  if (mode === 'all_dates') {
+    nextConfig.defaultRates = nextRates;
+    nextConfig.effectiveFrom = {};
+    nextConfig.singleDateOverrides = {};
+  } else if (mode === 'single_date') {
+    nextConfig.singleDateOverrides[dateStr] = nextRates;
+  } else {
+    nextConfig.effectiveFrom[dateStr] = nextRates;
+    delete nextConfig.singleDateOverrides[dateStr];
+  }
+
+  return nextConfig;
 }
 
 export function isValidEasyloadNetwork(value: unknown): value is EasyloadNetwork {
@@ -91,11 +274,12 @@ export function calculateEasyloadPurchaseBreakdown(
   simBalanceAdded: number;
 } {
   const safePaid = Math.max(0, round2(Number(paidAmount) || 0));
-  const commissionEarned = round2(safePaid * (commissionPercent / 100));
+  const safePercent = sanitizeRatePercent(commissionPercent, EASYLOAD_COMMISSION_PERCENT);
+  const commissionEarned = round2(safePaid * (safePercent / 100));
   const simBalanceAdded = round2(safePaid + commissionEarned);
   return {
     paidAmount: safePaid,
-    commissionPercent,
+    commissionPercent: safePercent,
     commissionEarned,
     simBalanceAdded
   };
@@ -141,7 +325,10 @@ export function parseEasyloadPurchaseFromTransaction(tx: {
   if (meta && isValidEasyloadNetwork(meta.network)) {
     const network = meta.network.toLowerCase() as EasyloadNetwork;
     const paidAmount = round2(Number(meta.paidAmount ?? tx.amount) || 0);
-    const commissionPercent = Number(meta.commissionPercent) || EASYLOAD_COMMISSION_PERCENT;
+    const commissionPercent =
+      Number.isFinite(Number(meta.commissionPercent)) && Number(meta.commissionPercent) >= 0
+        ? sanitizeRatePercent(meta.commissionPercent, EASYLOAD_COMMISSION_PERCENT)
+        : EASYLOAD_COMMISSION_PERCENT;
     const fallbackCalc = calculateEasyloadPurchaseBreakdown(paidAmount, commissionPercent);
     const simBalanceAdded =
       Number.isFinite(Number(meta.simBalanceAdded)) && Number(meta.simBalanceAdded) > 0
@@ -182,11 +369,13 @@ export function parseEasyloadPurchaseFromTransaction(tx: {
         ? round2(parsedReceived)
         : calculateEasyloadPurchaseBreakdown(paidAmount).simBalanceAdded;
     const commissionEarned = Math.max(0, round2(simBalanceAdded - paidAmount));
+    const derivedPercent =
+      paidAmount > 0 ? round2((commissionEarned / paidAmount) * 100) : EASYLOAD_COMMISSION_PERCENT;
     const note = fullMatch[4]?.trim() || undefined;
     return {
       network,
       paidAmount,
-      commissionPercent: EASYLOAD_COMMISSION_PERCENT,
+      commissionPercent: derivedPercent,
       commissionEarned,
       simBalanceAdded,
       note
@@ -285,6 +474,7 @@ export function applyEasyloadPurchaseDelta(
 export function buildEasyloadPurchaseReport(options: {
   dailyTransactions: DailyTransaction[];
   easyloadRecords: Record<string, EasyloadRecord>;
+  commissionConfig?: EasyloadCommissionConfig | null;
   fromDate?: string;
   toDate?: string;
   networkFilter?: 'all' | EasyloadNetwork;
@@ -293,6 +483,7 @@ export function buildEasyloadPurchaseReport(options: {
   const {
     dailyTransactions,
     easyloadRecords,
+    commissionConfig,
     fromDate,
     toDate,
     networkFilter = 'all',
@@ -318,6 +509,7 @@ export function buildEasyloadPurchaseReport(options: {
       network: parsed.network,
       paidAmount: parsed.paidAmount,
       simBalanceReceived: parsed.simBalanceAdded,
+      commissionPercent: parsed.commissionPercent,
       commissionEarned: parsed.commissionEarned,
       note: parsed.note || '',
       createdBy: tx.created_by_name || tx.created_by || 'Staff',
@@ -335,7 +527,8 @@ export function buildEasyloadPurchaseReport(options: {
       const fromCash = round2(shopCashSumByDateNet[`${date}__${net}`] || 0);
       const diff = round2(ledgerReceived - fromCash);
       if (diff > 1) {
-        const estimatedPaid = round2(diff / (1 + EASYLOAD_COMMISSION_PERCENT / 100));
+        const activeRate = resolveCommissionRateForDate(commissionConfig, date, net);
+        const estimatedPaid = round2(diff / (1 + activeRate / 100));
         const estimatedComm = Math.max(0, round2(diff - estimatedPaid));
         rawEntries.push({
           id: `ledger-${date}-${net}`,
@@ -343,6 +536,7 @@ export function buildEasyloadPurchaseReport(options: {
           network: net,
           paidAmount: estimatedPaid,
           simBalanceReceived: diff,
+          commissionPercent: activeRate,
           commissionEarned: estimatedComm,
           note: 'Direct / Historical Ledger Entry',
           createdBy: 'Ledger',
@@ -419,6 +613,19 @@ export function buildEasyloadPurchaseReport(options: {
 
   const dateSummaries = Array.from(dateMap.values()).sort((a, b) => b.date.localeCompare(a.date));
 
+  const distinctPercents = Array.from(
+    new Set(filteredEntries.map(e => sanitizeRatePercent(e.commissionPercent)))
+  ).sort((a, b) => a - b);
+  const effectiveCommissionPercent =
+    totalPaid > 0 ? round2((totalCommission / totalPaid) * 100) : EASYLOAD_COMMISSION_PERCENT;
+  const hasMixedRates = distinctPercents.length > 1;
+  const rateSummaryLabel =
+    distinctPercents.length === 0
+      ? `${EASYLOAD_COMMISSION_PERCENT}%`
+      : distinctPercents.length === 1
+      ? `${distinctPercents[0]}%`
+      : `${distinctPercents[0]}%–${distinctPercents[distinctPercents.length - 1]}%`;
+
   return {
     entries: filteredEntries,
     dateSummaries,
@@ -428,7 +635,10 @@ export function buildEasyloadPurchaseReport(options: {
       totalReceived,
       totalCommission,
       totalEntries: filteredEntries.length,
-      activeDays: dateSummaries.length
+      activeDays: dateSummaries.length,
+      effectiveCommissionPercent,
+      rateSummaryLabel,
+      hasMixedRates
     }
   };
 }
@@ -445,6 +655,7 @@ export function buildEasyloadPurchaseCsv(entries: EasyloadPurchaseReportEntry[])
   const headers = [
     'Date',
     'Network',
+    'Commission (%)',
     'Cash Paid (Rs)',
     'SIM Balance Received (Rs)',
     'Commission Earned (Rs)',
@@ -459,6 +670,7 @@ export function buildEasyloadPurchaseCsv(entries: EasyloadPurchaseReportEntry[])
       [
         escapeCsv(e.date),
         escapeCsv(e.network.toUpperCase()),
+        escapeCsv(`${e.commissionPercent}%`),
         escapeCsv(e.paidAmount),
         escapeCsv(e.simBalanceReceived),
         escapeCsv(e.commissionEarned),
@@ -470,4 +682,88 @@ export function buildEasyloadPurchaseCsv(entries: EasyloadPurchaseReportEntry[])
   ];
 
   return lines.join('\n');
+}
+
+/**
+ * Recalculates saved EasyLoad purchase transactions & EasyLoad ledger totals
+ * for the targeted dates whenever Admin updates Set Commissions.
+ * Cash paid (`tx.amount`) is preserved; only `simBalanceAdded` and `commissionEarned` adjust.
+ */
+export function recalculateEasyloadTransactionsForCommissionChange(params: {
+  dailyTransactions: DailyTransaction[];
+  easyloadRecords: Record<string, EasyloadRecord>;
+  nextConfig: EasyloadCommissionConfig;
+  mode: EasyloadCommissionApplyMode;
+  targetDate: string;
+}): {
+  nextDailyTransactions: DailyTransaction[];
+  updatedDailyTransactions: DailyTransaction[];
+  nextEasyloadRecords: Record<string, EasyloadRecord>;
+  updatedRecordDates: string[];
+} {
+  const { dailyTransactions, easyloadRecords, nextConfig, mode, targetDate } = params;
+  const updatedDailyTransactions: DailyTransaction[] = [];
+  let nextRecords = { ...(easyloadRecords || {}) };
+  const updatedDateSet = new Set<string>();
+
+  const nextDailyTransactions = (dailyTransactions || []).map(tx => {
+    if (!tx || (tx as any).deleted === true || (tx as any).is_deleted === true) return tx;
+    const txDate = tx.transaction_date || '';
+    const inScope =
+      mode === 'all_dates' ||
+      (mode === 'single_date' && txDate === targetDate) ||
+      (mode === 'from_date_onward' && txDate >= targetDate);
+
+    if (!inScope) return tx;
+
+    const meta = parseEasyloadPurchaseFromTransaction(tx);
+    if (!meta) return tx;
+
+    const targetRate = resolveCommissionRateForDate(nextConfig, txDate, meta.network);
+    if (Math.abs(targetRate - meta.commissionPercent) <= 0.0001) return tx;
+
+    const newBreakdown = calculateEasyloadPurchaseBreakdown(meta.paidAmount, targetRate);
+    const simDelta = round2(newBreakdown.simBalanceAdded - meta.simBalanceAdded);
+    const commDelta = round2(newBreakdown.commissionEarned - meta.commissionEarned);
+
+    const updatedTx: DailyTransaction = {
+      ...tx,
+      description: formatEasyloadPurchaseDescription(
+        meta.network,
+        newBreakdown.paidAmount,
+        newBreakdown.simBalanceAdded,
+        meta.note
+      ),
+      extra_fields: {
+        ...(tx.extra_fields || {}),
+        easyload_purchase: {
+          network: meta.network,
+          paidAmount: newBreakdown.paidAmount,
+          commissionPercent: newBreakdown.commissionPercent,
+          commissionEarned: newBreakdown.commissionEarned,
+          simBalanceAdded: newBreakdown.simBalanceAdded,
+          ...(meta.note ? { note: meta.note } : {})
+        }
+      }
+    };
+    updatedDailyTransactions.push(updatedTx);
+
+    const deltaRes = applyEasyloadPurchaseDelta(
+      nextRecords,
+      txDate,
+      meta.network,
+      simDelta,
+      commDelta
+    );
+    nextRecords = deltaRes.nextRecords;
+    updatedDateSet.add(txDate);
+    return updatedTx;
+  });
+
+  return {
+    nextDailyTransactions,
+    updatedDailyTransactions,
+    nextEasyloadRecords: nextRecords,
+    updatedRecordDates: Array.from(updatedDateSet)
+  };
 }

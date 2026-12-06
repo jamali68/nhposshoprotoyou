@@ -24,7 +24,11 @@ import {
   normalizeGuideRole,
   searchGuideChapters
 } from '../guide/userGuideEngine';
-import { buildEasyloadPurchaseReport } from './easyloadPurchaseEngine';
+import {
+  EasyloadCommissionConfig,
+  buildEasyloadPurchaseReport,
+  normalizeEasyloadCommissionConfig
+} from './easyloadPurchaseEngine';
 
 export const SMART_BOT_STORAGE_KEY = 'nh_smart_bot_enabled';
 export const SMART_BOT_TOGGLE_EVENT = 'nh_smart_bot_toggled';
@@ -69,6 +73,7 @@ export interface OfflineShopDataSnapshot {
   customerBills?: CustomerBill[];
   wholesalerBills?: WholesalerBill[];
   easyloadRecords?: EasyloadRecord[] | Record<string, EasyloadRecord>;
+  easyloadCommissionConfig?: EasyloadCommissionConfig | null;
   bottleItems?: BottleItem[];
   reminders?: ShopReminder[];
 }
@@ -283,6 +288,22 @@ function resolveOfflineShopData(snapshot: OfflineShopDataSnapshot, now: Date) {
     Array.isArray(rawEasyload) ? rawEasyload : Object.values(rawEasyload || {})
   ).filter(isActiveRecord);
 
+  const easyloadCommissionConfig: EasyloadCommissionConfig | undefined =
+    snapshot.easyloadCommissionConfig !== undefined
+      ? snapshot.easyloadCommissionConfig
+        ? normalizeEasyloadCommissionConfig(snapshot.easyloadCommissionConfig)
+        : undefined
+      : (() => {
+          if (typeof window === 'undefined') return undefined;
+          try {
+            const raw = window.localStorage.getItem(`taj_pos_${shopId}_easyload_commissions`);
+            if (!raw) return undefined;
+            return normalizeEasyloadCommissionConfig(JSON.parse(raw));
+          } catch {
+            return undefined;
+          }
+        })();
+
   const bottleItems = (
     snapshot.bottleItems !== undefined
       ? snapshot.bottleItems
@@ -306,6 +327,7 @@ function resolveOfflineShopData(snapshot: OfflineShopDataSnapshot, now: Date) {
     customerBills,
     wholesalerBills,
     easyloadRecords,
+    easyloadCommissionConfig,
     bottleItems,
     reminders
   };
@@ -810,6 +832,7 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
       const report = buildEasyloadPurchaseReport({
         dailyTransactions: data.dailyTransactions,
         easyloadRecords: recordMap,
+        commissionConfig: data.easyloadCommissionConfig,
         fromDate,
         toDate
       });
@@ -840,6 +863,7 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
         };
       }
 
+      const rateLabel = report.grandTotals.rateSummaryLabel;
       const rows: SmartAssistantRow[] = [
         {
           label: lang === 'ur' ? 'کل کیش ادائیگی' : 'Total Cash Paid',
@@ -847,12 +871,12 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
           emphasis: 'neutral'
         },
         {
-          label: lang === 'ur' ? 'سم بیلنس موصول (2.4% سمیت)' : 'SIM Balance Received',
+          label: lang === 'ur' ? `سم بیلنس موصول (${rateLabel} سمیت)` : 'SIM Balance Received',
           value: formatPkr(report.grandTotals.totalReceived),
           emphasis: 'positive'
         },
         {
-          label: lang === 'ur' ? 'کل کمیشن منافع' : '2.4% Commission Earned',
+          label: lang === 'ur' ? `کل کمیشن منافع (${rateLabel})` : `Commission Earned (${rateLabel})`,
           value: formatPkr(report.grandTotals.totalCommission),
           emphasis: 'positive'
         },

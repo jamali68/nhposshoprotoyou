@@ -21,6 +21,7 @@
         "auto_sync_interval_minutes": { "type": "number", "minimum": 1, "maximum": 1440 },
         "daily_manual_bypass_limit": { "type": "number", "minimum": 0, "maximum": 1000 },
         "daily_bypass_state": { "type": "object" },
+        "easyload_commission_config": { "type": "object" },
         "created_at": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "shop_name", "owner_email"]

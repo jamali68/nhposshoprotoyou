@@ -54,6 +54,7 @@ export const DailyCashView: React.FC = () => {
     deleteDailyTransaction,
     transferBetweenCashAccounts,
     saveEasyloadPurchase,
+    getEasyloadCommissionRates,
     getShopCashStats,
     getYesterdayClosingCash,
     setActiveView,
@@ -907,8 +908,17 @@ export const DailyCashView: React.FC = () => {
     }
   };
 
+  const activeLoadRates = getEasyloadCommissionRates(filterDate);
+  const selectedLoadCommissionPercent = activeLoadRates[loadNetwork];
   const loadValNum = parseFloat(loadAmount) || 0;
-  const loadSimBalance = loadValNum > 0 ? loadValNum + loadValNum * 0.024 : 0;
+  const loadCommissionAmount =
+    loadValNum > 0
+      ? Math.round((loadValNum * (selectedLoadCommissionPercent / 100) + Number.EPSILON) * 100) / 100
+      : 0;
+  const loadSimBalance =
+    loadValNum > 0
+      ? Math.round((loadValNum + loadCommissionAmount + Number.EPSILON) * 100) / 100
+      : 0;
 
   return (
     <div className="space-y-4 pb-12">
@@ -1004,10 +1014,10 @@ export const DailyCashView: React.FC = () => {
                 onChange={e => setLoadNetwork(e.target.value as any)}
                 className="w-full p-2.5 bg-white border border-[#e67e22] rounded-xl font-bold focus:outline-none"
               >
-                <option value="jazz">⭐ JAZZ (2.4%)</option>
-                <option value="telenor">🔹 TELENOR (2.4%)</option>
-                <option value="zong">🟢 ZONG (2.4%)</option>
-                <option value="ufone">🔸 UFONE (2.4%)</option>
+                <option value="jazz">⭐ JAZZ ({activeLoadRates.jazz}%)</option>
+                <option value="telenor">🔹 TELENOR ({activeLoadRates.telenor}%)</option>
+                <option value="zong">🟢 ZONG ({activeLoadRates.zong}%)</option>
+                <option value="ufone">🔸 UFONE ({activeLoadRates.ufone}%)</option>
               </select>
             </div>
 
@@ -1025,7 +1035,7 @@ export const DailyCashView: React.FC = () => {
             {/* Live commission status */}
             {loadValNum > 0 && (
               <div className="p-2.5 bg-emerald-50 rounded-xl text-emerald-800 font-bold text-center text-xs border border-emerald-200">
-                Cash Out: Rs. {loadValNum.toLocaleString()} | Sim Balance Credited: Rs. {loadSimBalance.toLocaleString()}
+                Cash Out: Rs. {loadValNum.toLocaleString()} | Comm ({selectedLoadCommissionPercent}%): Rs. {loadCommissionAmount.toLocaleString()} | Sim Balance Credited: Rs. {loadSimBalance.toLocaleString()}
               </div>
             )}
 
