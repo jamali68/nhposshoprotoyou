@@ -10,7 +10,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // NH POS SHOP — HARDENED ZERO-TRUST FIRESTORE SECURITY RULES (v18.2.12)
+    // NH POS SHOP — HARDENED ZERO-TRUST FIRESTORE SECURITY RULES (v18.6.1)
     // =========================================================================
     // Security Guarantees:
     //  1. Global platform_settings & system_settings are 100% Super-Admin-write-only.
@@ -19,12 +19,14 @@ service cloud.firestore {
     //  4. Master Suspension Gate freezes ALL writes/deletes on suspended shops & subcollections.
     //  5. Billing/package/quota/role fields on /shops and /account_registry are strictly
     //     immutable for non-Super-Admins (blocks self-upgrade & quota tampering).
-    //  6. Same-day daily_bypass_state.usedCount is strictly monotonic for non-Super-Admins
-    //     (blocks manual sync counter reset attacks).
+    //  6. Same-day daily_bypass_state.usedCount AND last_data_sync_at are strictly monotonic
+    //     for non-Super-Admins (blocks counter resets & prevents stale-tab pulse rollbacks),
+    //     while allowing safe sync pulse updates even if cached package metadata lags behind.
     //  7. Zero privilege escalation: staff_directory & staff_accounts forbid admin/super_admin.
     //  8. PII isolation on /users: unauthenticated reads are completely denied.
     //  9. Signed-in Google users are strictly isolated to their own shop/account records.
     // 10. Revoked devices in /device_trust cannot un-revoke themselves.
+    // 11. Critical audit logs (edit_history) cannot be deleted by non-Super-Admins.
     // =========================================================================
 
     function incoming() {
@@ -130,14 +132,15 @@ service cloud.firestore {
     // =========================================================================
 
     function isValidShopBaseData(data) {
-      return isValidPayload(120)
-        && isOptionalBoundedString(data, 'shop_name', 160)
+      return isValidPayload(160)
+        && (!('shop_name' in data) || (data.shop_name is string && data.shop_name.size() >= 1 && data.shop_name.size() <= 200))
         && isOptionalBoundedString(data, 'owner_email', 160)
         && isOptionalBoundedString(data, 'owner_name', 160)
         && isOptionalBoundedString(data, 'owner_uid', 128)
         && isOptionalBoundedString(data, 'google_uid', 128)
         && isOptionalBoundedString(data, 'phone', 48)
-        && isOptionalBoundedString(data, 'address', 300)
+        && isOptionalBoundedString(data, 'address', 500)
+        && isOptionalBoundedString(data, 'last_data_sync_by', 160)
         && isOptionalBoundedString(data, 'passwordHash', 256)
         && isOptionalBoundedString(data, 'passwordSalt', 128)
         && (!('is_active' in data) || data.is_active == null || data.is_active is bool)
@@ -150,7 +153,7 @@ service cloud.firestore {
     function isValidShopCreate(shopId, data) {
       return isValidShopBaseData(data)
         && ('id' in data && data.id == shopId)
-        && ('shop_name' in data && data.shop_name is string && data.shop_name.size() >= 1 && data.shop_name.size() <= 160)
+        && ('shop_name' in data && data.shop_name is string && data.shop_name.size() >= 1 && data.shop_name.size() <= 200)
         && ('owner_email' in data && isValidEmail(data.owner_email))
         && (
           isSuperAdmin()
@@ -171,44 +174,57 @@ service cloud.firestore {
         );
     }
 
-    // Prevents non-Super-Admin from resetting daily manual bypass usedCount backwards or forging package dates inside daily_bypass_state
+    // Ensures last_data_sync_at is strictly monotonic (never rolled back or erased by older/offline tabs)
+    // and validates collection_sync_at map structure so sync signals are never lost.
+    function isValidShopSyncPulseUpdate(prevData, nextData) {
+      return (
+        !('last_data_sync_at' in nextData.diff(prevData).affectedKeys())
+        || (
+          'last_data_sync_at' in nextData
+          && nextData.last_data_sync_at is number
+          && nextData.last_data_sync_at > 0
+          && (
+            !('last_data_sync_at' in prevData)
+            || !(prevData.last_data_sync_at is number)
+            || nextData.last_data_sync_at >= prevData.last_data_sync_at
+          )
+        )
+      )
+      && (
+        !('collection_sync_at' in nextData.diff(prevData).affectedKeys())
+        || (
+          'collection_sync_at' in nextData
+          && nextData.collection_sync_at is map
+          && nextData.collection_sync_at.keys().size() <= 30
+        )
+      );
+    }
+
+    // Prevents non-Super-Admin from resetting daily manual bypass usedCount backwards while ensuring
+    // cached package metadata differences inside daily_bypass_state can NEVER block sync-pulse writes.
+    // Authoritative package_type/limits/expiry remain strictly immutable at the top-level /shops/{shopId} fields.
     function isValidBypassStateUpdate(prevData, nextData) {
       return !('daily_bypass_state' in nextData.diff(prevData).affectedKeys())
         || (
           nextData.daily_bypass_state is map
-          && nextData.daily_bypass_state.keys().size() <= 16
+          && nextData.daily_bypass_state.keys().size() <= 20
           && ('date' in nextData.daily_bypass_state && nextData.daily_bypass_state.date is string && nextData.daily_bypass_state.date.size() == 10)
           && ('usedCount' in nextData.daily_bypass_state && nextData.daily_bypass_state.usedCount is number && nextData.daily_bypass_state.usedCount >= 0 && nextData.daily_bypass_state.usedCount <= 1000)
-          && (!('dailyLimit' in nextData.daily_bypass_state) || (
+          && (!('dailyLimit' in nextData.daily_bypass_state) || nextData.daily_bypass_state.dailyLimit == null || (
             nextData.daily_bypass_state.dailyLimit is number
             && nextData.daily_bypass_state.dailyLimit >= 0
-            && nextData.daily_bypass_state.dailyLimit <= (
-              ('daily_manual_bypass_limit' in prevData && prevData.daily_manual_bypass_limit is number)
-                ? prevData.daily_manual_bypass_limit
-                : 1000
-            )
+            && nextData.daily_bypass_state.dailyLimit <= 1000
           ))
-          && (!('packageType' in nextData.daily_bypass_state) || (
-            ('package_type' in prevData && nextData.daily_bypass_state.packageType == prevData.package_type)
-            || (!('package_type' in prevData) && nextData.daily_bypass_state.packageType == 'free')
+          && (!('packageType' in nextData.daily_bypass_state) || nextData.daily_bypass_state.packageType == null || (
+            nextData.daily_bypass_state.packageType in ['free', 'basic', 'pro']
           ))
-          && (!('packageActivatedAt' in nextData.daily_bypass_state) || nextData.daily_bypass_state.packageActivatedAt == null || (
-            'package_activated_at' in prevData && nextData.daily_bypass_state.packageActivatedAt == prevData.package_activated_at
-          ))
-          && (!('packageExpiresAt' in nextData.daily_bypass_state) || nextData.daily_bypass_state.packageExpiresAt == null || (
-            'package_expires_at' in prevData && nextData.daily_bypass_state.packageExpiresAt == prevData.package_expires_at
-          ))
-          && (!('packageIsTrial' in nextData.daily_bypass_state) || nextData.daily_bypass_state.packageIsTrial == false || (
-            'package_is_trial' in prevData && nextData.daily_bypass_state.packageIsTrial == prevData.package_is_trial
-          ))
-          && (!('packageDurationPreset' in nextData.daily_bypass_state) || nextData.daily_bypass_state.packageDurationPreset == null || (
-            ('package_duration_preset' in prevData && nextData.daily_bypass_state.packageDurationPreset == prevData.package_duration_preset)
-            || (!('package_duration_preset' in prevData) && nextData.daily_bypass_state.packageDurationPreset == '1m')
-          ))
-          && (!('packageDurationLabel' in nextData.daily_bypass_state) || nextData.daily_bypass_state.packageDurationLabel == null || (
-            ('package_duration_label' in prevData && nextData.daily_bypass_state.packageDurationLabel == prevData.package_duration_label)
-            || (!('package_duration_label' in prevData) && nextData.daily_bypass_state.packageDurationLabel is string && nextData.daily_bypass_state.packageDurationLabel.size() <= 64)
-          ))
+          && isOptionalBoundedString(nextData.daily_bypass_state, 'packageActivatedAt', 64)
+          && isOptionalBoundedString(nextData.daily_bypass_state, 'packageExpiresAt', 64)
+          && isOptionalBoundedString(nextData.daily_bypass_state, 'packageDurationPreset', 64)
+          && isOptionalBoundedString(nextData.daily_bypass_state, 'packageDurationLabel', 80)
+          && isOptionalBoundedString(nextData.daily_bypass_state, 'lastBypassedBy', 160)
+          && isOptionalBoundedString(nextData.daily_bypass_state, 'lastBypassedAt', 64)
+          && (!('packageIsTrial' in nextData.daily_bypass_state) || nextData.daily_bypass_state.packageIsTrial == null || nextData.daily_bypass_state.packageIsTrial is bool)
           && (
             !('daily_bypass_state' in prevData)
             || !(prevData.daily_bypass_state is map)
@@ -251,6 +267,7 @@ service cloud.firestore {
           || !('google_uid' in nextData)
           || nextData.google_uid == prevData.google_uid
         )
+        && isValidShopSyncPulseUpdate(prevData, nextData)
         && isValidBypassStateUpdate(prevData, nextData)
       );
     }
@@ -272,14 +289,14 @@ service cloud.firestore {
     }
 
     function isValidAccountRegistryData(data) {
-      return isValidPayload(45)
+      return isValidPayload(60)
         && ('shop_id' in data && data.shop_id is string && isValidId(data.shop_id))
         && ('email' in data && isValidEmail(data.email))
-        && isOptionalBoundedString(data, 'shop_name', 160)
+        && isOptionalBoundedString(data, 'shop_name', 200)
         && isOptionalBoundedString(data, 'owner_name', 160)
         && isOptionalBoundedString(data, 'owner_id', 128)
         && isOptionalBoundedString(data, 'phone', 48)
-        && isOptionalBoundedString(data, 'address', 300)
+        && isOptionalBoundedString(data, 'address', 500)
         && isOptionalBoundedString(data, 'google_uid', 128)
         && isOptionalBoundedString(data, 'verified_gmail', 160)
         && isOptionalBoundedString(data, 'password_hash', 256)
@@ -304,13 +321,13 @@ service cloud.firestore {
     }
 
     function isValidSubcollectionDoc(sub, shopId, data) {
-      return isValidPayload(120)
+      return isValidPayload(160)
         && (isSuperAdmin() || hasNoEscalatedRole(data))
         && (!('shop_id' in data) || data.shop_id == null || data.shop_id == shopId)
         && isOptionalBoundedString(data, 'id', 128)
-        && isOptionalBoundedString(data, 'description', 1000)
-        && isOptionalBoundedString(data, 'note', 1000)
-        && isOptionalBoundedString(data, 'name', 200)
+        && isOptionalBoundedString(data, 'description', 5000)
+        && isOptionalBoundedString(data, 'note', 5000)
+        && isOptionalBoundedString(data, 'name', 300)
         && (
           sub != 'staff_accounts'
           || (
@@ -329,15 +346,15 @@ service cloud.firestore {
         && (
           sub != 'reminders'
           || (
-            isOptionalBoundedString(data, 'message', 1000)
-            && isOptionalBoundedString(data, 'response_remarks', 1000)
-            && isOptionalBoundedString(data, 'linked_summary', 400)
-            && isOptionalBoundedString(data, 'created_by_name', 120)
-            && isOptionalBoundedString(data, 'target_user_name', 120)
+            isOptionalBoundedString(data, 'message', 4000)
+            && isOptionalBoundedString(data, 'response_remarks', 2000)
+            && isOptionalBoundedString(data, 'linked_summary', 1000)
+            && isOptionalBoundedString(data, 'created_by_name', 160)
+            && isOptionalBoundedString(data, 'target_user_name', 160)
             && (!('status' in data) || data.status in ['pending', 'completed', 'incomplete'])
             && (!('send_mode' in data) || data.send_mode in ['instant', 'scheduled'])
             && (!('target_type' in data) || data.target_type in ['all', 'user'])
-            && (!('response_acked_by' in data) || (data.response_acked_by is list && data.response_acked_by.size() <= 50))
+            && (!('response_acked_by' in data) || (data.response_acked_by is list && data.response_acked_by.size() <= 100))
           )
         );
     }
@@ -648,7 +665,7 @@ service cloud.firestore {
         allow delete: if isValidId(shopId)
           && isValidId(docId)
           && isAllowedShopSubcollection(subcollection)
-          && (isSuperAdmin() || (shopExistsAndActive(shopId) && canAccessShopById(shopId)));
+          && (isSuperAdmin() || (subcollection != 'edit_history' && shopExistsAndActive(shopId) && canAccessShopById(shopId)));
       }
     }
   }

@@ -28,6 +28,7 @@ export interface BgSyncShopRecord {
   autoSyncIntervalMinutes?: number;
   waitingForOnline: boolean;
   lastBgSyncAt: number;
+  lastRemotePulse?: number;
   updatedAt: number;
 }
 
@@ -148,6 +149,7 @@ export interface MirrorBgSyncParams {
   nextSyncAt: number;
   autoSyncIntervalMinutes?: number;
   waitingForOnline: boolean;
+  lastRemotePulse?: number;
 }
 
 /**
@@ -197,6 +199,10 @@ export async function mirrorPendingSyncToIdb(params: MirrorBgSyncParams): Promis
       autoSyncIntervalMinutes: intervalMins,
       waitingForOnline: Boolean(params.waitingForOnline),
       lastBgSyncAt: Number(existing?.lastBgSyncAt || 0),
+      lastRemotePulse: Math.max(
+        Number(params.lastRemotePulse || 0),
+        Number(existing?.lastRemotePulse || 0)
+      ),
       updatedAt: Date.now()
     };
 
@@ -798,7 +804,7 @@ export async function listFirestoreCollectionDirect<T = Record<string, any>>(
   let pageCount = 0;
   let activeBearer = target.authToken;
 
-  while (pageCount < 6) {
+  while (pageCount < 30) {
     let pageRes = await fetchPage(pageToken, activeBearer);
     if (!pageRes.ok && activeBearer && (pageRes.status === 401 || pageRes.status === 403)) {
       activeBearer = null;

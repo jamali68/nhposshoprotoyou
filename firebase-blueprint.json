@@ -6,13 +6,13 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
-        "shop_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "shop_name": { "type": "string", "minLength": 1, "maxLength": 200 },
         "owner_name": { "type": "string", "maxLength": 160 },
         "owner_email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
         "owner_uid": { "type": "string", "maxLength": 128 },
         "google_uid": { "type": "string", "maxLength": 128 },
         "phone": { "type": "string", "maxLength": 48 },
-        "address": { "type": "string", "maxLength": 300 },
+        "address": { "type": "string", "maxLength": 500 },
         "passwordHash": { "type": "string", "maxLength": 256 },
         "passwordSalt": { "type": "string", "maxLength": 128 },
         "is_active": { "type": "boolean" },
@@ -20,8 +20,13 @@
         "max_staff_users": { "type": "number", "minimum": 0, "maximum": 500 },
         "auto_sync_interval_minutes": { "type": "number", "minimum": 1, "maximum": 1440 },
         "daily_manual_bypass_limit": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "last_data_sync_at": { "type": "number", "minimum": 1 },
+        "last_data_sync_by": { "type": "string", "maxLength": 160 },
+        "collection_sync_at": { "type": "object" },
         "daily_bypass_state": { "type": "object" },
+        "usage_telemetry": { "type": "object" },
         "easyload_commission_config": { "type": "object" },
+        "staff_permissions_config": { "type": "object" },
         "created_at": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "shop_name", "owner_email"]
@@ -33,7 +38,7 @@
       "properties": {
         "shop_id": { "type": "string", "maxLength": 128 },
         "email": { "type": "string", "format": "email", "maxLength": 160 },
-        "shop_name": { "type": "string", "maxLength": 160 },
+        "shop_name": { "type": "string", "maxLength": 200 },
         "owner_name": { "type": "string", "maxLength": 160 },
         "owner_id": { "type": "string", "maxLength": 128 },
         "google_uid": { "type": "string", "maxLength": 128 },
@@ -67,6 +72,9 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "shop_id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "note": { "type": "string", "maxLength": 5000 },
         "created_at": { "type": "string", "maxLength": 64 }
       }
     },

@@ -468,7 +468,8 @@ const ALLOWED_SHOP_SUBCOLLECTIONS_SW = new Set([
   'staff_accounts',
   'edit_history',
   'deleted_history',
-  'auth_audit_logs'
+  'auth_audit_logs',
+  'reminders'
 ]);
 
 function cleanValueForFirestoreRest(val, depth, insideArray) {
@@ -712,43 +713,77 @@ async function deleteFirestoreDocSw(record, collectionName, docId) {
 
 async function broadcastShopSyncPulseSw(record, touchedCollections, pulseTs) {
   const docPath = 'shops/' + encodeURIComponent(record.shopId);
-  const colFields = {};
-  const maskParts = [
-    'updateMask.fieldPaths=last_data_sync_at',
-    'updateMask.fieldPaths=last_data_sync_by'
-  ];
+  let safePulseTs = Math.max(
+    Number(pulseTs) || Date.now(),
+    Number(record.lastRemotePulse || 0) + 1
+  );
 
-  touchedCollections.forEach((col) => {
-    if (col && /^[A-Za-z0-9_]+$/.test(col)) {
-      colFields[col] = { integerValue: String(pulseTs) };
-      maskParts.push('updateMask.fieldPaths=' + encodeURIComponent('collection_sync_at.' + col));
+  const sendPulse = async (ts) => {
+    const colFields = {};
+    const maskParts = [
+      'updateMask.fieldPaths=last_data_sync_at',
+      'updateMask.fieldPaths=last_data_sync_by'
+    ];
+
+    touchedCollections.forEach((col) => {
+      if (col && /^[A-Za-z0-9_]+$/.test(col)) {
+        colFields[col] = { integerValue: String(ts) };
+        maskParts.push('updateMask.fieldPaths=' + encodeURIComponent('collection_sync_at.' + col));
+      }
+    });
+
+    const fields = {
+      last_data_sync_at: { integerValue: String(ts) },
+      last_data_sync_by: { stringValue: record.syncBy || 'user' }
+    };
+    if (Object.keys(colFields).length > 0) {
+      fields.collection_sync_at = { mapValue: { fields: colFields } };
     }
-  });
 
-  const fields = {
-    last_data_sync_at: { integerValue: String(pulseTs) },
-    last_data_sync_by: { stringValue: record.syncBy || 'user' }
-  };
-  if (Object.keys(colFields).length > 0) {
-    fields.collection_sync_at = { mapValue: { fields: colFields } };
-  }
+    const url =
+      buildFirestoreDocUrl(record, docPath) +
+      '?' +
+      maskParts.join('&') +
+      '&key=' +
+      encodeURIComponent(record.apiKey);
 
-  const url =
-    buildFirestoreDocUrl(record, docPath) +
-    '?' +
-    maskParts.join('&') +
-    '&key=' +
-    encodeURIComponent(record.apiKey);
-
-  try {
-    await fetch(url, {
+    return fetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields })
     });
+  };
+
+  try {
+    const resp = await sendPulse(safePulseTs);
+    if (resp && resp.ok) {
+      return safePulseTs;
+    }
+    // If monotonic rule rejected due to clock skew, read server last_data_sync_at and retry once
+    if (resp && (resp.status === 403 || resp.status === 400)) {
+      const getUrl =
+        buildFirestoreDocUrl(record, docPath) +
+        '?key=' +
+        encodeURIComponent(record.apiKey);
+      const getResp = await fetch(getUrl, { method: 'GET' });
+      if (getResp && getResp.ok) {
+        const json = await getResp.json().catch(() => null);
+        const serverVal =
+          json &&
+          json.fields &&
+          json.fields.last_data_sync_at &&
+          (json.fields.last_data_sync_at.integerValue || json.fields.last_data_sync_at.doubleValue);
+        const serverTs = Number(serverVal) || 0;
+        if (serverTs >= safePulseTs) {
+          safePulseTs = Math.max(Date.now(), serverTs + 1);
+          await sendPulse(safePulseTs);
+        }
+      }
+    }
   } catch {
     // Pulse broadcast is best-effort; data documents are already safely stored in Firestore
   }
+  return safePulseTs;
 }
 
 async function flushShopRecordInBackground(db, record, reason) {
@@ -870,8 +905,7 @@ async function flushShopRecordInBackground(db, record, reason) {
   }
 
   if (flushedIds.length > 0) {
-    const pulseTs = Date.now();
-    await broadcastShopSyncPulseSw(record, touchedCollections, pulseTs);
+    const pulseTs = await broadcastShopSyncPulseSw(record, touchedCollections, Date.now());
 
     // Re-read latest IDB record so we never drop an item added concurrently
     const latestRecord = (await getBgRecordSw(db, record.shopId)) || record;
@@ -909,6 +943,7 @@ async function flushShopRecordInBackground(db, record, reason) {
       flushedAtMap: mergedFlushedAtMap,
       waitingForOnline: remainingQueue.length > 0,
       lastBgSyncAt: pulseTs,
+      lastRemotePulse: Math.max(Number(latestRecord.lastRemotePulse || 0), pulseTs),
       nextSyncAt,
       updatedAt: pulseTs
     });

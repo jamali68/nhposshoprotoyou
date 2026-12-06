@@ -39,6 +39,7 @@ import {
   consumePendingViewAfterPwaUpdate,
   setPwaMutationBusy
 } from '../utils/pwaUpdater';
+import { DEFAULT_APP_VERSION } from '../utils/version';
 import {
   mirrorPendingSyncToIdb,
   consumeSwBgSyncResults,
@@ -1254,6 +1255,11 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const currentPolicy = superAdminService.getShopEffectiveSyncPolicy(currentShopId || undefined);
       const intervalMins = Math.max(1, currentPolicy.autoSyncIntervalMinutes || 30);
 
+      let lastKnownPulse = 0;
+      try {
+        lastKnownPulse = Number(localStorage.getItem(`taj_pos_last_cloud_pulse_${currentShopId}`)) || 0;
+      } catch {}
+
       void mirrorPendingSyncToIdb({
         shopId: currentShopId,
         projectId: firebaseConfig.projectId,
@@ -1265,7 +1271,8 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         queue: queueToSave,
         nextSyncAt: nextSyncToSave,
         autoSyncIntervalMinutes: intervalMins,
-        waitingForOnline: waitingToSave
+        waitingForOnline: waitingToSave,
+        lastRemotePulse: lastKnownPulse
       });
     },
     [
@@ -1392,11 +1399,20 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
       shortRetryTimerRef.current = setTimeout(() => {
         shortRetryTimerRef.current = null;
+        let hasPendingMeta = false;
+        try {
+          if (currentShopId) {
+            hasPendingMeta =
+              localStorage.getItem(`taj_pos_pending_pulse_${currentShopId}`) === 'true' ||
+              Boolean(localStorage.getItem(`taj_pos_pending_profile_${currentShopId}`)) ||
+              Boolean(localStorage.getItem(`taj_pos_pending_easyload_comm_${currentShopId}`));
+          }
+        } catch {}
         if (
           typeof navigator !== 'undefined' &&
           navigator.onLine &&
           !isSyncingRef.current &&
-          pendingSyncQueueRef.current.length > 0
+          (pendingSyncQueueRef.current.length > 0 || hasPendingMeta)
         ) {
           void syncNowRef.current(false);
         }
@@ -1715,14 +1731,70 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const remoteColSyncMapRef = useRef<Record<string, number>>({});
   const isPullingRemoteRef = useRef<boolean>(false);
 
+  const getLocalCalendarDateKey = () => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  // Determines whether this device should perform a safe background cloud reconciliation pull:
+  // - Never hydrated under v4 pulse engine
+  // - App was just upgraded to a new version (e.g. v18.5.3 -> v18.6.0)
+  // - Calendar date changed since last verified full cloud pull (prevents yesterday's stale cache!)
+  // - Last verified full cloud pull is older than the shop's sync interval (catches any missed cross-device pulse!)
+  const needsCloudReconciliation = useCallback(
+    (shopId?: string): boolean => {
+      if (!shopId || isDemoMode) return false;
+      try {
+        if (localStorage.getItem(`taj_pos_pulse_v4_${shopId}`) !== 'true') return true;
+        if (localStorage.getItem(`taj_pos_synced_app_version_${shopId}`) !== DEFAULT_APP_VERSION) return true;
+        if (localStorage.getItem(`taj_pos_last_full_pull_date_${shopId}`) !== getLocalCalendarDateKey()) return true;
+        const lastFullPullAt = Number(localStorage.getItem(`taj_pos_last_full_pull_at_${shopId}`)) || 0;
+        const policyMins = Math.max(
+          15,
+          superAdminService.getShopEffectiveSyncPolicy(shopId).autoSyncIntervalMinutes || 30
+        );
+        if (!lastFullPullAt || Date.now() - lastFullPullAt >= policyMins * 60 * 1000) {
+          return true;
+        }
+      } catch {
+        return true;
+      }
+      return false;
+    },
+    [isDemoMode]
+  );
+
   // Pulls updated collections from Firestore (either specific changed collections or all collections)
   // using Firestore SDK with a strict timeout + automatic Direct REST fallback,
   // and merges them with any local pending items so no unsynced local work is ever lost.
   const pullCollectionsFromCloud = useCallback(
-    async (shopId: string, targetCollections?: string[]) => {
-      if (!shopId || isDemoMode || (typeof navigator !== 'undefined' && !navigator.onLine)) return 0;
+    async (
+      shopId: string,
+      targetCollections?: string[]
+    ): Promise<{ pulledColsCount: number; allSucceeded: boolean; succeededCols: string[] }> => {
+      if (!shopId || isDemoMode || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        return { pulledColsCount: 0, allSucceeded: false, succeededCols: [] };
+      }
+      const isFullPull = !targetCollections || targetCollections.length === 0;
       const shouldPull = (colName: string) =>
-        !targetCollections || targetCollections.length === 0 || targetCollections.includes(colName);
+        isFullPull || targetCollections.includes(colName);
+
+      const requestedCols = [
+        'shop_profile',
+        'daily_transactions',
+        'back_cash_transactions',
+        'wholesaler_bills',
+        'customer_bills',
+        'easyload_records',
+        'bottle_items',
+        'stock_transactions',
+        'staff_accounts',
+        'edit_history',
+        'deleted_history'
+      ].filter(shouldPull);
 
       let authToken: string | null = null;
       try {
@@ -1785,6 +1857,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return null;
       };
 
+      const succeededCols: string[] = [];
       let pulledColsCount = 0;
       try {
         const [
@@ -1858,30 +1931,35 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             } catch {}
           }
           setCurrentShop(prev => (prev ? { ...prev, ...(sData as any) } : (sData as any)));
+          succeededCols.push('shop_profile');
           pulledColsCount++;
         }
         if (dailyList) {
           const merged = mergeCollectionWithPending(dailyList, 'daily_transactions');
           setDailyTransactions(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_daily_tx`, JSON.stringify(merged)); } catch {}
+          succeededCols.push('daily_transactions');
           pulledColsCount++;
         }
         if (backCashList) {
           const merged = mergeCollectionWithPending(backCashList, 'back_cash_transactions');
           setBackCashTransactions(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_back_tx`, JSON.stringify(merged)); } catch {}
+          succeededCols.push('back_cash_transactions');
           pulledColsCount++;
         }
         if (wholesalersList) {
           const merged = mergeCollectionWithPending(wholesalersList, 'wholesaler_bills');
           setWholesalers(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_wholesalers`, JSON.stringify(merged)); } catch {}
+          succeededCols.push('wholesaler_bills');
           pulledColsCount++;
         }
         if (customersList) {
           const merged = mergeCollectionWithPending(customersList, 'customer_bills');
           setCustomers(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_customers`, JSON.stringify(merged)); } catch {}
+          succeededCols.push('customer_bills');
           pulledColsCount++;
         }
         if (easyloadList) {
@@ -1890,20 +1968,42 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             const key = item.date_recorded || (item as any).id;
             if (key) map[key] = { ...item, date_recorded: item.date_recorded || key };
           }
+          // Preserve any local unsynced EasyLoad edits/deletes from pending queue
+          try {
+            const rawQ = localStorage.getItem(`taj_pos_pending_queue_${shopId}`);
+            if (rawQ) {
+              const queue: PendingSyncItem[] = JSON.parse(rawQ);
+              if (Array.isArray(queue)) {
+                for (const q of queue) {
+                  if (q && q.collection === 'easyload_records') {
+                    if (q.type === 'delete') {
+                      delete map[q.docId];
+                    } else if (q.type === 'save' && q.data) {
+                      const key = q.data.date_recorded || q.docId;
+                      if (key) map[key] = { ...q.data, date_recorded: q.data.date_recorded || key };
+                    }
+                  }
+                }
+              }
+            }
+          } catch {}
           setEasyloadRecords(map);
           try { localStorage.setItem(`taj_pos_${shopId}_easyload`, JSON.stringify(map)); } catch {}
+          succeededCols.push('easyload_records');
           pulledColsCount++;
         }
         if (bottlesList) {
           const merged = mergeCollectionWithPending(bottlesList, 'bottle_items');
           setBottleItems(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_bottles`, JSON.stringify(merged)); } catch {}
+          succeededCols.push('bottle_items');
           pulledColsCount++;
         }
         if (stockList) {
           const merged = mergeCollectionWithPending(stockList, 'stock_transactions');
           setStockTransactions(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_stock_tx`, JSON.stringify(merged)); } catch {}
+          succeededCols.push('stock_transactions');
           pulledColsCount++;
         }
         if (staffList) {
@@ -1917,12 +2017,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               : [];
             localStorage.setItem('taj_pos_staff_accounts', JSON.stringify([...globalList, ...merged]));
           } catch {}
+          succeededCols.push('staff_accounts');
           pulledColsCount++;
         }
         if (editList) {
           const merged = mergeCollectionWithPending(editList, 'edit_history');
           setEditHistory(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_edit_history`, JSON.stringify(merged)); } catch {}
+          succeededCols.push('edit_history');
           pulledColsCount++;
         }
         if (delList) {
@@ -1934,18 +2036,33 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           });
           setDeletedHistory(merged);
           try { localStorage.setItem(`taj_pos_${shopId}_deleted_history`, JSON.stringify(merged)); } catch {}
+          succeededCols.push('deleted_history');
           pulledColsCount++;
         }
+
+        const allSucceeded =
+          requestedCols.length > 0 &&
+          requestedCols.every(col => succeededCols.includes(col));
 
         if (pulledColsCount > 0) {
           try {
             localStorage.setItem(`taj_pos_initial_hydrated_${shopId}`, 'true');
+            if (isFullPull && allSucceeded) {
+              localStorage.setItem(`taj_pos_last_full_pull_at_${shopId}`, String(Date.now()));
+              localStorage.setItem(`taj_pos_last_full_pull_date_${shopId}`, getLocalCalendarDateKey());
+              localStorage.setItem(`taj_pos_synced_app_version_${shopId}`, DEFAULT_APP_VERSION);
+            }
           } catch {}
         }
+
+        return { pulledColsCount, allSucceeded, succeededCols };
       } catch (fetchErr) {
         console.warn('Cloud pull note:', fetchErr);
+        const allSucceeded =
+          requestedCols.length > 0 &&
+          requestedCols.every(col => succeededCols.includes(col));
+        return { pulledColsCount, allSucceeded, succeededCols };
       }
-      return pulledColsCount;
     },
     [isDemoMode, currentShopId]
   );
@@ -2000,28 +2117,34 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     setActiveTelemetryShopId(currentShopId, currentShop?.shop_name);
 
-    // Immediate non-blocking hydration on shop load (independent of WebChannel onSnapshot!):
+    // Immediate non-blocking hydration & version/date reconciliation on shop load (independent of WebChannel onSnapshot!):
     // Guarantees that all entries in taj-pos-sadiqabad (default) (Daily Cash, Back Cash, Easy Load, Khata, etc.)
-    // are pulled via SDK or Direct REST within ~1-2s even if WebChannel onSnapshot is delayed in an iframe.
+    // are pulled via SDK or Direct REST within ~1-2s on first open, version upgrade, new day, or stale cache.
     if (typeof navigator === 'undefined' || navigator.onLine) {
-      let pulseV4Init = false;
-      try {
-        pulseV4Init = localStorage.getItem(`taj_pos_pulse_v4_${currentShopId}`) === 'true';
-      } catch {}
-      if (!pulseV4Init && !isPullingRemoteRef.current) {
+      const shouldReconcileNow = needsCloudReconciliation(currentShopId);
+      if (shouldReconcileNow && !isPullingRemoteRef.current) {
         isPullingRemoteRef.current = true;
         void (async () => {
           try {
-            const pulledCount = await pullCollectionsFromCloud(currentShopId);
-            if (pulledCount > 0) {
-              const nowTs = remoteCloudPulseRef.current || Date.now();
+            const pullRes = await pullCollectionsFromCloud(currentShopId);
+            if (pullRes.pulledColsCount > 0) {
               try {
-                localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(nowTs));
-                localStorage.setItem(
-                  `taj_pos_col_sync_at_${currentShopId}`,
-                  JSON.stringify(remoteColSyncMapRef.current)
-                );
-                localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
+                let prevColMap: Record<string, number> = {};
+                try {
+                  prevColMap = JSON.parse(localStorage.getItem(`taj_pos_col_sync_at_${currentShopId}`) || '{}');
+                } catch {}
+                const nextColMap = { ...prevColMap };
+                for (const col of pullRes.succeededCols) {
+                  if (remoteColSyncMapRef.current[col]) {
+                    nextColMap[col] = remoteColSyncMapRef.current[col];
+                  }
+                }
+                localStorage.setItem(`taj_pos_col_sync_at_${currentShopId}`, JSON.stringify(nextColMap));
+                if (pullRes.allSucceeded) {
+                  const nowTs = remoteCloudPulseRef.current || Date.now();
+                  localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(nowTs));
+                  localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
+                }
               } catch {}
               setLastSyncTime(new Date());
             }
@@ -2149,16 +2272,25 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           return prev;
         });
 
-        // 1. One-time initial v4 sync on upgrade so any entry uploaded earlier is immediately pulled
-        if (!pulseV4Initialized && !isPullingRemoteRef.current) {
+        // 1. One-time initial v4 sync / version-upgrade / new-day reconciliation so any cloud entry is immediately pulled
+        const needsFullReconcile = !pulseV4Initialized || needsCloudReconciliation(currentShopId);
+        if (needsFullReconcile && !isPullingRemoteRef.current) {
           isPullingRemoteRef.current = true;
           try {
-            const pulled = await pullCollectionsFromCloud(currentShopId);
-            if (pulled > 0) {
-              const nowTs = remotePulse || Date.now();
-              localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(nowTs));
-              localStorage.setItem(`taj_pos_col_sync_at_${currentShopId}`, JSON.stringify(remoteColMap));
-              localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
+            const pullRes = await pullCollectionsFromCloud(currentShopId);
+            if (pullRes.pulledColsCount > 0) {
+              const nextColMap = { ...localColMap };
+              for (const col of pullRes.succeededCols) {
+                if (remoteColMap[col]) nextColMap[col] = remoteColMap[col];
+              }
+              try {
+                localStorage.setItem(`taj_pos_col_sync_at_${currentShopId}`, JSON.stringify(nextColMap));
+                if (pullRes.allSucceeded) {
+                  const nowTs = remotePulse || Date.now();
+                  localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(nowTs));
+                  localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
+                }
+              } catch {}
               setLastSyncTime(new Date());
             }
           } finally {
@@ -2168,22 +2300,34 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
 
         // 2. Another user or Admin just flushed data (via 30m timer or "Update Now" button)!
-        if (remotePulse > localPulse && !isPullingRemoteRef.current) {
+        // Check BOTH global last_data_sync_at AND per-collection collection_sync_at timestamps!
+        const changedCols = Object.keys(remoteColMap).filter(
+          col => (Number(remoteColMap[col]) || 0) > (Number(localColMap[col]) || 0)
+        );
+        if ((remotePulse > localPulse || changedCols.length > 0) && !isPullingRemoteRef.current) {
           isPullingRemoteRef.current = true;
           try {
-            const changedCols = Object.keys(remoteColMap).filter(
-              col => (Number(remoteColMap[col]) || 0) > (Number(localColMap[col]) || 0)
-            );
-            await pullCollectionsFromCloud(
+            const pullRes = await pullCollectionsFromCloud(
               currentShopId,
               changedCols.length > 0 ? changedCols : undefined
             );
-            const mergedColMap = { ...localColMap, ...remoteColMap };
-            localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(remotePulse));
-            localStorage.setItem(`taj_pos_col_sync_at_${currentShopId}`, JSON.stringify(mergedColMap));
-            const now = new Date();
-            setLastSyncTime(now);
-            localStorage.setItem(`taj_pos_last_sync_${currentShopId}`, now.toISOString());
+            const mergedColMap = { ...localColMap };
+            for (const col of pullRes.succeededCols) {
+              if (remoteColMap[col]) mergedColMap[col] = remoteColMap[col];
+            }
+            try {
+              localStorage.setItem(`taj_pos_col_sync_at_${currentShopId}`, JSON.stringify(mergedColMap));
+              if (pullRes.allSucceeded && remotePulse > localPulse) {
+                localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(remotePulse));
+              }
+            } catch {}
+            if (pullRes.pulledColsCount > 0) {
+              const now = new Date();
+              setLastSyncTime(now);
+              try {
+                localStorage.setItem(`taj_pos_last_sync_${currentShopId}`, now.toISOString());
+              } catch {}
+            }
           } finally {
             isPullingRemoteRef.current = false;
           }
@@ -2195,7 +2339,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
 
     return () => unsubscribe();
-  }, [currentShopId, isDemoMode, pullCollectionsFromCloud]);
+  }, [currentShopId, isDemoMode, pullCollectionsFromCloud, needsCloudReconciliation]);
 
   // Smart Request-Saving & Bulletproof Sync Now trigger:
   // - Never hangs on stalled mobile Firestore WebChannel sockets (strict SDK timeout + automatic direct REST fallback).
@@ -2260,29 +2404,46 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let localPulse = 0;
     let localColMap: Record<string, number> = {};
     let pulseV4Initialized = false;
+    let hasPendingPulseRetry = false;
     try {
       localPulse = Number(localStorage.getItem(`taj_pos_last_cloud_pulse_${currentShopId}`)) || 0;
       localColMap = JSON.parse(localStorage.getItem(`taj_pos_col_sync_at_${currentShopId}`) || '{}');
       pulseV4Initialized = localStorage.getItem(`taj_pos_pulse_v4_${currentShopId}`) === 'true';
+      hasPendingPulseRetry = localStorage.getItem(`taj_pos_pending_pulse_${currentShopId}`) === 'true';
     } catch {}
 
+    const changedRemoteColsNow = Object.keys(remoteColSyncMapRef.current).filter(
+      col => (Number(remoteColSyncMapRef.current[col]) || 0) > (Number(localColMap[col]) || 0)
+    );
+    const needsPeriodicReconcile = needsCloudReconciliation(currentShopId);
     const hasRemoteUpdatesWaiting =
-      !pulseV4Initialized || remoteCloudPulseRef.current > localPulse;
+      !pulseV4Initialized ||
+      remoteCloudPulseRef.current > localPulse ||
+      changedRemoteColsNow.length > 0 ||
+      needsPeriodicReconcile;
     const isTimerExpired = Date.now() >= nextSyncAtRef.current;
 
     // SMART REQUEST SAVER (ZERO WASTED READS/WRITES & ZERO WASTED BYPASS COUNTS):
-    // If there are NO local pending entries AND no unpulled remote updates:
+    // If there are NO local pending entries, NO pending pulse retry, AND no unpulled remote updates:
     // - On automatic timer checks (!manual), send 0 requests.
-    // - On manual "Sync Now" click (manual === true), pull latest cloud records (in case entries were added via v18.1.2 or another device) while preserving the shop's bypass counter!
-    if (!work.hasAnyWork && !hasRemoteUpdatesWaiting) {
+    // - On manual "Sync Now" click (manual === true), pull latest cloud records (in case entries were added via older versions or another device) while preserving the shop's bypass counter!
+    if (!work.hasAnyWork && !hasRemoteUpdatesWaiting && !hasPendingPulseRetry) {
       if (manual) {
         setIsSyncing(true);
         setFirebaseSyncStatus('syncing');
         try {
-          await withTimeout(pullCollectionsFromCloud(currentShopId), 10000, 'manualPullCloud');
-          try {
-            localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
-          } catch {}
+          const manualPull = await withTimeout(pullCollectionsFromCloud(currentShopId), 10000, 'manualPullCloud');
+          if (manualPull.allSucceeded) {
+            try {
+              const latestPulse = remoteCloudPulseRef.current || Date.now();
+              localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(latestPulse));
+              localStorage.setItem(
+                `taj_pos_col_sync_at_${currentShopId}`,
+                JSON.stringify({ ...localColMap, ...remoteColSyncMapRef.current })
+              );
+              localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
+            } catch {}
+          }
         } catch {}
         setIsSyncing(false);
       }
@@ -2462,7 +2623,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (!restRes.ok && restRes.status === 403 && !parentShopBootstrapped) {
           const createdParent = await ensureParentShopDocExists();
           if (createdParent) {
-            restRes = await patchFirestoreDocDirect(restTarget, restPath, cleanData, 8500);
+            restRes = await patchFirestoreDocDirect(restTarget, restPath, safeWriteData, 8500);
           }
         }
         if (!restRes.ok) {
@@ -2725,24 +2886,29 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         profileStillPending = true;
       }
 
-      // 2. If another user uploaded newer data to Cloud (or initial hydration is needed), pull those updates (10s guard)
+      // 2. If another user uploaded newer data to Cloud (or initial hydration / reconciliation is needed), pull those updates (10s guard)
       let pulledRemoteCols = 0;
+      let pullAllSucceeded = false;
+      let pulledSucceededCols: string[] = [];
       if (work.needsInitialHydration || hasRemoteUpdatesWaiting) {
         const remoteColMap = remoteColSyncMapRef.current;
         const changedCols = Object.keys(remoteColMap).filter(
           col => (Number(remoteColMap[col]) || 0) > (Number(localColMap[col]) || 0)
         );
         try {
-          pulledRemoteCols = await withTimeout(
+          const pullRes = await withTimeout(
             pullCollectionsFromCloud(
               currentShopId,
-              work.needsInitialHydration || !pulseV4Initialized || changedCols.length === 0
+              work.needsInitialHydration || !pulseV4Initialized || needsPeriodicReconcile || changedCols.length === 0
                 ? undefined
                 : changedCols
             ),
             10000,
             'pullCollectionsFromCloud'
           );
+          pulledRemoteCols = pullRes.pulledColsCount;
+          pullAllSucceeded = pullRes.allSucceeded;
+          pulledSucceededCols = pullRes.succeededCols;
         } catch (pullErr) {
           console.warn('Remote pull timed out/skipped:', pullErr);
         }
@@ -2799,42 +2965,100 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
 
       // 4. Broadcast Cross-Device Sync Pulse + Daily Bypass State on `shops/{currentShopId}`
-      if (flushedCount > 0 || touchedCollections.size > 0) {
-        const pulseTs = Date.now();
-        const nextColMap: Record<string, number> = {
-          ...remoteColSyncMapRef.current,
-          ...localColMap
+      //    Guarantees monotonic `last_data_sync_at` with automatic isolated fallback so telemetry/bypass drift
+      //    can NEVER silently drop cross-device sync notifications!
+      let pulseStillPending = false;
+      if (flushedCount > 0 || touchedCollections.size > 0 || hasPendingPulseRetry) {
+        let pulseTs = Math.max(Date.now(), remoteCloudPulseRef.current + 1);
+        const syncByLabel = currentUser?.name || currentUser?.username || currentUser?.role || 'user';
+        const buildColMap = (ts: number): Record<string, number> => {
+          const map: Record<string, number> = {
+            ...remoteColSyncMapRef.current,
+            ...localColMap
+          };
+          touchedCollections.forEach(c => {
+            map[c] = ts;
+          });
+          return map;
         };
-        touchedCollections.forEach(c => {
-          nextColMap[c] = pulseTs;
-        });
 
-        remoteCloudPulseRef.current = pulseTs;
-        remoteColSyncMapRef.current = nextColMap;
-        try {
-          localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(pulseTs));
-          localStorage.setItem(`taj_pos_col_sync_at_${currentShopId}`, JSON.stringify(nextColMap));
-          localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
-        } catch {}
-
-        await patchRootDocResilient(
+        let nextColMap = buildColMap(pulseTs);
+        let pulseRes = await patchRootDocResilient(
           'shops',
           currentShopId,
           sanitizeShopDocPayload({
             last_data_sync_at: pulseTs,
-            last_data_sync_by: currentUser?.name || currentUser?.username || currentUser?.role || 'user',
+            last_data_sync_by: syncByLabel,
             collection_sync_at: nextColMap,
             usage_telemetry: loadShopTelemetry(currentShopId),
             ...(pendingBypassCloudState ? { daily_bypass_state: pendingBypassCloudState } : {})
           })
         );
+
+        // Fallback 1: If combined payload failed (e.g. telemetry/bypass payload issue or clock skew),
+        // broadcast a minimal pulse-only update so other devices NEVER miss the sync signal!
+        if (!pulseRes.ok) {
+          if (pulseRes.status === 403 || pulseRes.status === 400) {
+            try {
+              const srvDoc = await getFirestoreDocDirect(
+                restTarget,
+                `shops/${encodeURIComponent(currentShopId)}`,
+                4500
+              );
+              const srvPulse = Number(srvDoc.data?.last_data_sync_at) || 0;
+              if (srvPulse >= pulseTs) {
+                pulseTs = Math.max(Date.now(), srvPulse + 1);
+                nextColMap = buildColMap(pulseTs);
+              }
+            } catch {}
+          }
+          pulseRes = await patchRootDocResilient(
+            'shops',
+            currentShopId,
+            sanitizeShopDocPayload({
+              last_data_sync_at: pulseTs,
+              last_data_sync_by: syncByLabel,
+              collection_sync_at: nextColMap
+            })
+          );
+          if (pendingBypassCloudState) {
+            void patchRootDocResilient(
+              'shops',
+              currentShopId,
+              sanitizeShopDocPayload({ daily_bypass_state: pendingBypassCloudState })
+            );
+          }
+        }
+
+        if (pulseRes.ok) {
+          remoteCloudPulseRef.current = pulseTs;
+          remoteColSyncMapRef.current = nextColMap;
+          try {
+            localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(pulseTs));
+            localStorage.setItem(`taj_pos_col_sync_at_${currentShopId}`, JSON.stringify(nextColMap));
+            localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
+            localStorage.removeItem(`taj_pos_pending_pulse_${currentShopId}`);
+          } catch {}
+        } else {
+          pulseStillPending = true;
+          try {
+            localStorage.setItem(`taj_pos_pending_pulse_${currentShopId}`, 'true');
+          } catch {}
+        }
       } else if (hasRemoteUpdatesWaiting) {
-        const latestPulse = remoteCloudPulseRef.current || Date.now();
-        const mergedColMap = { ...localColMap, ...remoteColSyncMapRef.current };
+        const mergedColMap = { ...localColMap };
+        for (const col of pulledSucceededCols) {
+          if (remoteColSyncMapRef.current[col]) {
+            mergedColMap[col] = remoteColSyncMapRef.current[col];
+          }
+        }
         try {
-          localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(latestPulse));
           localStorage.setItem(`taj_pos_col_sync_at_${currentShopId}`, JSON.stringify(mergedColMap));
-          localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
+          if (pullAllSucceeded) {
+            const latestPulse = remoteCloudPulseRef.current || Date.now();
+            localStorage.setItem(`taj_pos_last_cloud_pulse_${currentShopId}`, String(latestPulse));
+            localStorage.setItem(`taj_pos_pulse_v4_${currentShopId}`, 'true');
+          }
         } catch {}
         if (pendingBypassCloudState) {
           await patchRootDocResilient(
@@ -2854,8 +3078,8 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         localStorage.setItem(`taj_pos_initial_hydrated_${currentShopId}`, 'true');
       } catch {}
 
-      // Reset full package timer ONLY when all pending items are cleared; otherwise retry remaining items in 30s!
-      if (remainingUnsyncedCount > 0 || profileStillPending) {
+      // Reset full package timer ONLY when all pending items & pulse are cleared; otherwise retry in 30s!
+      if (remainingUnsyncedCount > 0 || profileStillPending || pulseStillPending) {
         scheduleShortRetrySync(30000);
         void registerBackgroundSync({
           registerOneShot: true,
@@ -2963,16 +3187,25 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setFirebaseSyncStatus('connected');
         const initialWork = getPendingWorkForShop(currentShopId);
         const timerExpiredOnOpen = Date.now() >= nextSyncAtRef.current;
+        const needsReconcileOnOpen = needsCloudReconciliation(currentShopId);
+        let hasPendingPulseOnOpen = false;
+        try {
+          hasPendingPulseOnOpen = localStorage.getItem(`taj_pos_pending_pulse_${currentShopId}`) === 'true';
+        } catch {}
 
         if (timerExpiredOnOpen) {
-          if (initialWork.hasAnyWork) {
+          if (initialWork.hasAnyWork || needsReconcileOnOpen || hasPendingPulseOnOpen) {
             void syncNowRef.current(false);
           } else {
             waitingForOnlineSyncRef.current = false;
             setIsWaitingForOnlineSync(false);
             resetSyncTimer30m();
           }
-        } else if ((waitingForOnlineSyncRef.current && initialWork.hasAnyWork) || initialWork.needsInitialHydration) {
+        } else if (
+          (waitingForOnlineSyncRef.current && initialWork.hasAnyWork) ||
+          initialWork.needsInitialHydration ||
+          hasPendingPulseOnOpen
+        ) {
           void syncNowRef.current(false);
         } else {
           waitingForOnlineSyncRef.current = false;
