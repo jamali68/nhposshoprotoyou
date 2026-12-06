@@ -57,6 +57,9 @@ export const PWAInstallBanner: React.FC = () => {
     try {
       sessionStorage.setItem('taj_pwa_banner_dismissed', 'true');
     } catch {}
+    try {
+      window.dispatchEvent(new CustomEvent('taj_pwa_banner_dismissed'));
+    } catch {}
   };
 
   return (

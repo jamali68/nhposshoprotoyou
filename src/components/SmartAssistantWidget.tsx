@@ -325,6 +325,7 @@ export const SmartAssistantWidget: React.FC = () => {
           aria-label="Open NH POS AI Assistant"
           title={isUr ? 'NH POS AI اسسٹنٹ کھولیں' : 'Open NH POS AI Assistant'}
           className="fixed bottom-5 right-4 sm:right-6 z-40 w-14 h-14 rounded-full bg-gradient-to-br from-[#008069] to-[#059669] hover:from-[#075e54] hover:to-[#047857] text-white shadow-xl shadow-emerald-950/30 flex items-center justify-center transition-transform hover:scale-105 active:scale-95 cursor-pointer border-2 border-white/80"
+          style={{ bottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))' }}
         >
           <RobotAvatarSvg className="w-8 h-8 text-white" darkEyes />
           {/* Always-Online Status Indicator Dot */}

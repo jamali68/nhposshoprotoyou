@@ -395,6 +395,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
   const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [isLaunchingDemo, setIsLaunchingDemo] = useState(false);
   const [highlightAiBotCard, setHighlightAiBotCard] = useState(false);
+  const [isPwaBannerDismissed, setIsPwaBannerDismissed] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('taj_pwa_banner_dismissed') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   const handleJumpToAiBotShowcase = () => {
     const target = document.getElementById('ai-smart-bot-showcase');
@@ -421,6 +428,12 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
     return superAdminService.subscribeModuleControlFromCloud(cfg => {
       setModuleConfig(cfg);
     });
+  }, []);
+
+  useEffect(() => {
+    const onBannerDismissed = () => setIsPwaBannerDismissed(true);
+    window.addEventListener('taj_pwa_banner_dismissed', onBannerDismissed);
+    return () => window.removeEventListener('taj_pwa_banner_dismissed', onBannerDismissed);
   }, []);
 
   const filteredModules = useMemo(() => {
@@ -565,16 +578,16 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 font-landing antialiased selection:bg-[#1E5631] selection:text-white">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#F8FAFC] text-slate-900 font-landing antialiased selection:bg-[#1E5631] selection:text-white">
       {/* =================================================================== */}
       {/* TOP BAR CONTRACT: Exact 3 Zones separated by gap-8                  */}
       {/* =================================================================== */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/90">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3 sm:gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <a
             href="#top"
-            className="flex items-center gap-2.5 text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1E5631] rounded-md"
+            className="flex items-center gap-2.5 text-base sm:text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap min-w-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1E5631] rounded-md"
           >
             <img
               src="icon-192.png"
@@ -582,7 +595,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
               referrerPolicy="no-referrer"
               className="w-8 h-8 rounded-full object-contain shrink-0"
             />
-            <span>NH POS Shop</span>
+            <span className="truncate">NH POS Shop</span>
           </a>
 
           {/* Zone 2: 4 Clean Single-Line Nav Links */}
@@ -629,7 +642,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
         </div>
       </header>
 
-      <main id="top">
+      <main id="top" className="w-full max-w-full overflow-x-clip">
         {/* ================================================================= */}
         {/* 1. HERO SECTION: Split 2-Column Proposition + Dominant 16:9 Photo */}
         {/* ================================================================= */}
@@ -637,7 +650,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 lg:pt-16 lg:pb-16">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
               {/* Left Copy & Conversion Anchor */}
-              <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
+              <div className="lg:col-span-6 min-w-0 flex flex-col justify-center space-y-6">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-[#1E5631]">
                   <span>NH POS Shop</span>
                   <span aria-hidden="true" className="text-slate-300">·</span>
@@ -649,8 +662,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 </div>
 
                 <h1
-                  className="font-extrabold text-slate-950 tracking-tight leading-[1.08] text-balance"
-                  style={{ fontSize: 'clamp(2.25rem, 4vw, 3.5rem)' }}
+                  className="font-extrabold text-slate-950 tracking-tight leading-[1.08] text-balance break-words"
+                  style={{ fontSize: 'clamp(1.75rem, 4.2vw, 3.5rem)' }}
                 >
                   NH POS: Free Karyana POS, JazzCash &amp; Mobile Load Software App
                 </h1>
@@ -664,23 +677,23 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 </p>
 
                 {/* Primary CTA + Clean Secondary Links */}
-                <div className="flex flex-wrap items-center gap-3 pt-2">
+                <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-2">
                   <button
                     type="button"
                     onClick={() => onOpenAuth('signup')}
-                    className="px-6 py-3.5 bg-[#1E5631] hover:bg-[#164225] text-white text-sm font-semibold rounded-lg transition-colors duration-150 inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E5631]"
+                    className="px-5 sm:px-6 py-3.5 bg-[#1E5631] hover:bg-[#164225] text-white text-sm font-semibold rounded-lg transition-colors duration-150 inline-flex items-center justify-center gap-2 text-center max-w-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E5631]"
                   >
                     <span>Create Free Shop Account</span>
-                    <ArrowRight className="w-4 h-4" />
+                    <ArrowRight className="w-4 h-4 shrink-0" />
                   </button>
 
                   <button
                     type="button"
                     onClick={handleStartDemo}
                     disabled={isLaunchingDemo}
-                    className="px-5 py-3.5 bg-slate-100 hover:bg-slate-200/80 text-slate-900 border border-slate-300 text-sm font-semibold rounded-lg transition-colors duration-150 inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                    className="px-4 sm:px-5 py-3.5 bg-slate-100 hover:bg-slate-200/80 text-slate-900 border border-slate-300 text-sm font-semibold rounded-lg transition-colors duration-150 inline-flex items-center justify-center gap-2 text-center max-w-full cursor-pointer disabled:opacity-60"
                   >
-                    <Play className="w-4 h-4 text-[#1E5631]" />
+                    <Play className="w-4 h-4 text-[#1E5631] shrink-0" />
                     <span>{isLaunchingDemo ? 'Opening Demo...' : 'Try Live Demo'}</span>
                   </button>
 
@@ -743,7 +756,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
               </div>
 
               {/* Right Focal Visual Carrier (16:9 Editorial Counter Photograph) */}
-              <div className="lg:col-span-6 flex">
+              <div className="lg:col-span-6 min-w-0 flex">
                 <div className="w-full rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 relative min-h-[260px] sm:min-h-[340px]">
                   <SafeShowcaseImage
                     src={HERO_IMG_PATH}
@@ -765,33 +778,33 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
             </div>
 
             {/* Full-Width 4-Column Quantitative Proof Strip Below Hero Split */}
-            <div className="mt-10 pt-8 border-t border-slate-200 grid grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-8">
-              <div className="space-y-1">
-                <p className="text-2xl sm:text-3xl font-extrabold text-slate-950 font-landing-mono">
+            <div className="mt-10 pt-8 border-t border-slate-200 grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 lg:gap-8">
+              <div className="space-y-1 min-w-0">
+                <p className="text-base sm:text-2xl lg:text-3xl font-extrabold text-slate-950 font-landing-mono break-words">
                   16 Modules
                 </p>
                 <p className="text-xs sm:text-sm text-slate-600">
                   Cash Book, Khata, POS, EasyLoad, Reports &amp; AI Smart Bot unified
                 </p>
               </div>
-              <div className="space-y-1">
-                <p className="text-2xl sm:text-3xl font-extrabold text-slate-950 font-landing-mono">
+              <div className="space-y-1 min-w-0">
+                <p className="text-base sm:text-2xl lg:text-3xl font-extrabold text-slate-950 font-landing-mono break-words">
                   Up to 20 Staff
                 </p>
                 <p className="text-xs sm:text-sm text-slate-600">
                   Role-based accounts with per-module Lock &amp; Unlock control
                 </p>
               </div>
-              <div className="space-y-1">
-                <p className="text-2xl sm:text-3xl font-extrabold text-slate-950 font-landing-mono">
+              <div className="space-y-1 min-w-0">
+                <p className="text-base sm:text-2xl lg:text-3xl font-extrabold text-slate-950 font-landing-mono break-words">
                   100% Own Drive
                 </p>
                 <p className="text-xs sm:text-sm text-slate-600">
                   Receipts &amp; bill images stored directly in your Google Drive
                 </p>
               </div>
-              <div className="space-y-1">
-                <p className="text-2xl sm:text-3xl font-extrabold text-slate-950 font-landing-mono">
+              <div className="space-y-1 min-w-0">
+                <p className="text-base sm:text-2xl lg:text-3xl font-extrabold text-slate-950 font-landing-mono break-words">
                   Trial + 1–24M
                 </p>
                 <p className="text-xs sm:text-sm text-slate-600">
@@ -809,7 +822,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
             {/* Section Header */}
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-              <div className="max-w-2xl space-y-2.5">
+              <div className="max-w-2xl space-y-2.5 min-w-0">
                 <p className="text-xs font-semibold text-[#1E5631]">
                   Complete Sidebar Suite · All 16 Built-In Modules + AI Bot
                 </p>
@@ -825,7 +838,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
               <div
                 role="tablist"
                 aria-label="Filter modules by category"
-                className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/75 rounded-lg self-start lg:self-auto"
+                className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/75 rounded-lg self-start lg:self-auto max-w-full"
               >
                 {[
                   { id: 'all', label: 'All 16 Modules' },
@@ -858,8 +871,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
             {/* Asymmetric 2-Column Marquee Spotlight (Google Drive Receipt Vault + Team Permissions & Reminders) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
               {/* Marquee 1: Google Drive Receipt Vault (7 cols) */}
-              <article className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden grid grid-cols-1 sm:grid-cols-12 items-stretch">
-                <div className="sm:col-span-6 p-6 sm:p-7 flex flex-col justify-between space-y-5">
+              <article className="lg:col-span-7 min-w-0 bg-white border border-slate-200 rounded-2xl overflow-hidden grid grid-cols-1 sm:grid-cols-12 items-stretch">
+                <div className="sm:col-span-6 min-w-0 p-6 sm:p-7 flex flex-col justify-between space-y-5">
                   <div className="space-y-3">
                     <div className="flex items-center gap-3">
                       <div className="w-11 h-11 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0">
@@ -894,7 +907,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                     اپنے سپلائر بلز اور ادائیگی کے اسکرین شاٹس محفوظ طریقے سے اپنی گوگل ڈرائیو میں رکھیں۔
                   </p>
                 </div>
-                <div className="sm:col-span-6 min-h-[220px] bg-slate-100">
+                <div className="sm:col-span-6 min-w-0 min-h-[220px] bg-slate-100">
                   <SafeShowcaseImage
                     src={VAULT_IMG_PATH}
                     alt="Google Drive receipt vault archiving retail bills and cash book reports"
@@ -905,7 +918,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
               </article>
 
               {/* Marquee 2: Team Governance, Permissions & Smart Reminders (5 cols) */}
-              <article className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
+              <article className="lg:col-span-5 min-w-0 bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
                 <div className="h-44 sm:h-48 bg-slate-100 shrink-0">
                   <SafeShowcaseImage
                     src={TEAM_IMG_PATH}
@@ -914,7 +927,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                     className="w-full h-full object-cover"
                   />
                 </div>
-                <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
+                <div className="p-6 flex-1 flex flex-col justify-between space-y-4 min-w-0">
                   <div className="space-y-2">
                     <p className="text-xs font-semibold text-slate-500">
                       Team Accountability · Push Alerts
@@ -926,7 +939,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                       Lock or unlock any sidebar screen or Edit/Delete button per staff user, and send scheduled or instant reminders with header bell alerts and Complete/Incomplete remarks.
                     </p>
                   </div>
-                  <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs text-slate-600">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 text-xs text-slate-600">
                     <span>Manager · Cashier · Salesman</span>
                     <a
                       href="#permissions"
@@ -942,19 +955,19 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
             {/* Marquee 3: Built-in Offline AI Smart Bot & Bilingual User Guide */}
             <article
               id="ai-smart-bot-showcase"
-              className={`bg-white rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch transition-all duration-300 ${
+              className={`bg-white rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch transition-all duration-300 min-w-0 ${
                 highlightAiBotCard
                   ? 'border-2 border-emerald-500 ring-4 ring-emerald-500/20 shadow-xl'
                   : 'border border-slate-200'
               }`}
             >
-              <div className="lg:col-span-7 p-6 sm:p-7 flex flex-col justify-between space-y-5">
+              <div className="lg:col-span-7 min-w-0 p-6 sm:p-7 flex flex-col justify-between space-y-5">
                 <div className="space-y-3">
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200 text-[#1E5631] flex items-center justify-center shrink-0">
                       <Bot className="w-6 h-6" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-xs font-semibold text-[#1E5631]">
                         Built-In AI Smart Bot · Offline &amp; Online Ready
                       </p>
@@ -990,7 +1003,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 </p>
               </div>
 
-              <div className="lg:col-span-5 bg-slate-900 text-white p-6 sm:p-7 flex flex-col justify-between gap-4 border-t lg:border-t-0 lg:border-l border-slate-800">
+              <div className="lg:col-span-5 min-w-0 bg-slate-900 text-white p-5 sm:p-7 flex flex-col justify-between gap-4 border-t lg:border-t-0 lg:border-l border-slate-800">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                   <div className="flex items-center gap-2">
                     <Bot className="w-4 h-4 text-emerald-400" />
@@ -1055,7 +1068,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                     <button
                       type="button"
                       onClick={() => onOpenAuth('signup')}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-xs shadow-md shadow-emerald-500/25 transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-xs shadow-md shadow-emerald-500/25 transition-all active:scale-[0.98] cursor-pointer text-center"
                     >
                       <UserPlus className="w-3.5 h-3.5 shrink-0" />
                       <span>Create Account to Use Bot</span>
@@ -1064,13 +1077,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                       type="button"
                       onClick={handleStartDemo}
                       disabled={isLaunchingDemo}
-                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 border border-emerald-400/40 text-emerald-200 hover:text-white font-bold text-xs transition-all active:scale-[0.98] cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-white/10 hover:bg-white/20 border border-emerald-400/40 text-emerald-200 hover:text-white font-bold text-xs transition-all active:scale-[0.98] cursor-pointer disabled:opacity-60 text-center"
                     >
                       <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                       <span>{isLaunchingDemo ? 'Opening Demo...' : 'Try Bot in Live Demo'}</span>
                     </button>
                   </div>
-                  <div className="flex items-center justify-between text-[10.5px] text-slate-400 pt-0.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-400 pt-0.5">
                     <span>Zero cloud leak · Role protected</span>
                     <button
                       type="button"
@@ -1091,7 +1104,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 return (
                   <article
                     key={mod.id}
-                    className="bg-white border border-slate-200/90 rounded-xl p-5 flex flex-col justify-between gap-4 hover:border-slate-300 transition-colors duration-150"
+                    className="min-w-0 bg-white border border-slate-200/90 rounded-xl p-5 flex flex-col justify-between gap-4 hover:border-slate-300 transition-colors duration-150"
                   >
                     <div className="space-y-3">
                       <div className="flex items-start justify-between gap-3">
@@ -1162,7 +1175,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 return (
                   <div
                     key={pkg.tier}
-                    className={`rounded-2xl p-6 sm:p-7 flex flex-col justify-between gap-6 border ${
+                    className={`min-w-0 rounded-2xl p-5 sm:p-7 flex flex-col justify-between gap-6 border ${
                       isPro
                         ? 'bg-[#0F172A] text-white border-slate-800'
                         : isBasic
@@ -1170,10 +1183,10 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                         : 'bg-white text-slate-950 border-slate-200'
                     }`}
                   >
-                    <div className="space-y-5">
+                    <div className="space-y-5 min-w-0">
                       {/* Plan Title & Metadata */}
                       <div className="space-y-1">
-                        <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
                           <span className={isPro ? 'text-amber-400' : 'text-[#1E5631]'}>
                             {isPro
                               ? pkg.allowDriveVault
@@ -1253,7 +1266,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
 
                       {/* Key Operational Capacities */}
                       <dl className="space-y-2.5 text-xs sm:text-sm">
-                        <div className="flex items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                           <dt className={isPro ? 'text-slate-300' : 'text-slate-600'}>
                             Max Staff Users
                           </dt>
@@ -1261,7 +1274,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                             {pkg.maxStaff === 0 ? 'Owner Only (0 Staff)' : `Up to ${pkg.maxStaff} Staff`}
                           </dd>
                         </div>
-                        <div className="flex items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                           <dt className={isPro ? 'text-slate-300' : 'text-slate-600'}>
                             Auto Cloud Sync Timer
                           </dt>
@@ -1269,7 +1282,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                             Every {pkg.autoSyncMinutes} min
                           </dd>
                         </div>
-                        <div className="flex items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                           <dt className={isPro ? 'text-slate-300' : 'text-slate-600'}>
                             Shared Daily Sync Bypass
                           </dt>
@@ -1277,7 +1290,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                             {pkg.dailyBypassLimit} / day
                           </dd>
                         </div>
-                        <div className="flex items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                           <dt className={`inline-flex items-center gap-1.5 ${isPro ? 'text-slate-300' : 'text-slate-600'}`}>
                             <GoogleDriveLogo className="w-3.5 h-3.5 shrink-0" />
                             <span>Google Drive Receipt Vault</span>
@@ -1303,7 +1316,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                       </dl>
                       {/* Live Allowed & Locked Modules directly from Super Admin Package Settings */}
                       <div className="pt-4 border-t border-current/10 space-y-2.5">
-                        <div className="flex items-center justify-between text-xs font-semibold">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
                           <span className={isPro ? 'text-slate-200' : 'text-slate-700'}>
                             Included Modules ({pkg.unlockedCount}/{pkg.totalPermissions})
                           </span>
@@ -1362,7 +1375,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                         <button
                           type="button"
                           onClick={() => onOpenAuth('signup')}
-                          className="w-full py-3 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                          className="w-full py-3 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors text-center cursor-pointer"
                         >
                           Start Free Shop Account
                         </button>
@@ -1375,13 +1388,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                             )}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className={`w-full py-3 px-4 rounded-lg text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap ${
+                            className={`w-full py-3 px-3.5 sm:px-4 rounded-lg text-xs sm:text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 text-center ${
                               isPro
                                 ? 'bg-[#1E5631] hover:bg-[#15803D] text-white'
                                 : 'bg-[#1E5631] hover:bg-[#164225] text-white'
                             }`}
                           >
-                            <MessageCircle className="w-4 h-4" />
+                            <MessageCircle className="w-4 h-4 shrink-0" />
                             <span>Activate {pkg.label} ({CONTACT_DISPLAY})</span>
                           </a>
                           <a
@@ -1391,9 +1404,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                             )}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="w-full py-2.5 px-4 rounded-lg text-xs sm:text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap bg-emerald-50 hover:bg-emerald-100 text-[#1E5631] border border-emerald-200"
+                            className="w-full py-2.5 px-3.5 sm:px-4 rounded-lg text-xs sm:text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 text-center bg-emerald-50 hover:bg-emerald-100 text-[#1E5631] border border-emerald-200"
                           >
-                            <MessageCircle className="w-4 h-4" />
+                            <MessageCircle className="w-4 h-4 shrink-0" />
                             <span>WhatsApp {CONTACT_DISPLAY_2}</span>
                           </a>
                         </>
@@ -1407,9 +1420,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
             {/* =============================================================== */}
             {/* COMPLETE SHOP ADMIN PERMISSION-BASED TICK (✓) & CROSS (✕) TABLE */}
             {/* =============================================================== */}
-            <div id="permissions" className="pt-4 space-y-5">
+            <div id="permissions" className="pt-4 space-y-5 min-w-0 w-full max-w-full">
               <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 min-w-0">
                   <p className="text-xs font-semibold text-[#1E5631]">
                     Shop Admin Permission Matrix · Live Package Breakdown
                   </p>
@@ -1422,7 +1435,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 </div>
 
                 {/* Matrix Filter Buttons */}
-                <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200 self-start md:self-auto">
+                <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200 self-start md:self-auto max-w-full">
                   {[
                     { id: 'all', label: 'All Permissions' },
                     { id: 'free_only', label: 'Included in Free' },
@@ -1446,8 +1459,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 </div>
               </div>
 
-              <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white">
-                <div className="overflow-x-auto">
+              <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white w-full max-w-full min-w-0">
+                <div className="w-full max-w-full overflow-x-auto">
                   <table className="w-full text-left border-collapse min-w-[640px]">
                     <thead>
                       <tr className="bg-slate-900 text-white text-xs">
@@ -1574,7 +1587,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
               {/* Left Direct Contact & WhatsApp Desk */}
-              <div className="lg:col-span-5 space-y-6">
+              <div className="lg:col-span-5 space-y-6 min-w-0">
                 <div className="space-y-2.5">
                   <p className="text-xs font-semibold text-[#1E5631]">
                     Direct Sales, Setup &amp; Package Activation
@@ -1588,7 +1601,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 </div>
 
                 {/* High-Visibility Contact Card */}
-                <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
+                <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
                   <div className="space-y-1">
                     <p className="text-xs font-semibold text-slate-500">
                       Official Contact &amp; WhatsApp Numbers
@@ -1607,11 +1620,11 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="block text-2xl sm:text-3xl font-extrabold font-landing-mono text-slate-950 hover:text-[#1E5631] tracking-tight transition-colors whitespace-nowrap"
+                      className="block text-xl sm:text-3xl font-extrabold font-landing-mono text-slate-950 hover:text-[#1E5631] tracking-tight transition-colors break-words"
                     >
                       {CONTACT_DISPLAY}
                     </a>
-                    <div className="flex flex-col sm:flex-row gap-2.5">
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5">
                       <a
                         href={buildWhatsAppLink(
                           'Hi NH POS Team, I need help with NH POS Shop setup, 7-Day Free Trial, or package activation.',
@@ -1621,7 +1634,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                         rel="noopener noreferrer"
                         className="flex-1 py-2.5 px-4 bg-[#1E5631] hover:bg-[#164225] text-white text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
                       >
-                        <MessageCircle className="w-4 h-4" />
+                        <MessageCircle className="w-4 h-4 shrink-0" />
                         <span>WhatsApp Chat</span>
                       </a>
 
@@ -1629,7 +1642,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                         href={`tel:+${CONTACT_WA_INTL}`}
                         className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
                       >
-                        <Phone className="w-4 h-4 text-[#1E5631]" />
+                        <Phone className="w-4 h-4 text-[#1E5631] shrink-0" />
                         <span>Call Now</span>
                       </a>
 
@@ -1662,11 +1675,11 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="block text-2xl sm:text-3xl font-extrabold font-landing-mono text-slate-950 hover:text-[#1E5631] tracking-tight transition-colors whitespace-nowrap"
+                      className="block text-xl sm:text-3xl font-extrabold font-landing-mono text-slate-950 hover:text-[#1E5631] tracking-tight transition-colors break-words"
                     >
                       {CONTACT_DISPLAY_2}
                     </a>
-                    <div className="flex flex-col sm:flex-row gap-2.5">
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5">
                       <a
                         href={buildWhatsAppLink(
                           'Hi NH POS Team, I need help with NH POS Shop setup, 7-Day Free Trial, or package activation.',
@@ -1676,7 +1689,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                         rel="noopener noreferrer"
                         className="flex-1 py-2.5 px-4 bg-[#1E5631] hover:bg-[#164225] text-white text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
                       >
-                        <MessageCircle className="w-4 h-4" />
+                        <MessageCircle className="w-4 h-4 shrink-0" />
                         <span>WhatsApp Chat</span>
                       </a>
 
@@ -1684,7 +1697,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                         href={`tel:+${CONTACT_WA_INTL_2}`}
                         className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 text-sm font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
                       >
-                        <Phone className="w-4 h-4 text-[#1E5631]" />
+                        <Phone className="w-4 h-4 text-[#1E5631] shrink-0" />
                         <span>Call Now</span>
                       </a>
 
@@ -1710,17 +1723,17 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                 </div>
 
                 {/* Operational Highlights */}
-                <div className="grid grid-cols-2 gap-4 pt-1 text-xs text-slate-600">
-                  <div className="space-y-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 text-xs text-slate-600">
+                  <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                      <RefreshCw className="w-4 h-4 text-[#1E5631]" />
+                      <RefreshCw className="w-4 h-4 text-[#1E5631] shrink-0" />
                       <span>Offline-First Sync</span>
                     </div>
                     <p>Keep billing even when internet drops; data syncs automatically once online.</p>
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                      <Database className="w-4 h-4 text-[#1E5631]" />
+                      <Database className="w-4 h-4 text-[#1E5631] shrink-0" />
                       <span>Full Data Ownership</span>
                     </div>
                     <p>Export JSON backups, import SQL records, and archive receipts in your Google Drive.</p>
@@ -1729,7 +1742,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
               </div>
 
               {/* Right Validated Shop Activation Request Form */}
-              <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8">
+              <div className="lg:col-span-7 min-w-0 bg-white border border-slate-200 rounded-2xl p-5 sm:p-8">
                 <div className="space-y-1 mb-6">
                   <h3 className="text-lg sm:text-xl font-extrabold text-slate-950">
                     Request Package Activation or 7-Day Trial
@@ -1847,7 +1860,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                           href={leadSubmittedUrls.primary}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#1E5631] hover:bg-[#164225] text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
+                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#1E5631] hover:bg-[#164225] text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors text-center"
                         >
                           <MessageCircle className="w-4 h-4 shrink-0" />
                           <span>Send on WhatsApp ({CONTACT_DISPLAY})</span>
@@ -1856,7 +1869,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                           href={leadSubmittedUrls.secondary}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-emerald-100 text-[#1E5631] border border-emerald-300 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
+                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-emerald-100 text-[#1E5631] border border-emerald-300 text-xs sm:text-sm font-semibold rounded-lg transition-colors text-center"
                         >
                           <MessageCircle className="w-4 h-4 shrink-0" />
                           <span>Send on WhatsApp ({CONTACT_DISPLAY_2})</span>
@@ -1868,7 +1881,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <button
                       type="submit"
-                      className="px-6 py-3 bg-[#1E5631] hover:bg-[#164225] text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      className="px-6 py-3 bg-[#1E5631] hover:bg-[#164225] text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
                     >
                       Prepare WhatsApp Request
                     </button>
@@ -1876,7 +1889,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                     <button
                       type="button"
                       onClick={() => onOpenAuth('signup')}
-                      className="text-xs sm:text-sm font-semibold text-slate-700 hover:text-[#1E5631] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
+                      className="text-xs sm:text-sm font-semibold text-slate-700 hover:text-[#1E5631] hover:underline underline-offset-4 cursor-pointer text-left"
                     >
                       Or register your shop online immediately
                     </button>
@@ -1893,7 +1906,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
       {/* =================================================================== */}
       <footer className="bg-white border-t border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0 max-w-full">
             <div className="flex items-center gap-2 font-extrabold text-slate-950">
               <img
                 src="icon-192.png"
@@ -1977,7 +1990,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
         onClick={handleJumpToAiBotShowcase}
         aria-label="Learn about NH POS AI Smart Bot"
         title="Built-In AI Smart Bot — Click to view details"
-        className="fixed bottom-5 right-4 sm:right-6 z-40 group flex items-center gap-2.5 pl-3 pr-2 py-2 rounded-full bg-slate-900/95 hover:bg-slate-900 text-white shadow-2xl shadow-emerald-950/35 border border-emerald-400/50 backdrop-blur-md transition-all hover:scale-105 active:scale-95 cursor-pointer"
+        style={{
+          bottom:
+            !isAppInstalled && !isPwaBannerDismissed
+              ? 'calc(5.75rem + env(safe-area-inset-bottom, 0px))'
+              : 'calc(1.25rem + env(safe-area-inset-bottom, 0px))'
+        }}
+        className="fixed right-4 sm:right-6 z-50 group flex items-center gap-2.5 p-1.5 sm:pl-3 sm:pr-2 sm:py-2 max-w-[calc(100vw-2rem)] rounded-full bg-slate-900/95 hover:bg-slate-900 text-white shadow-2xl shadow-emerald-950/35 border border-emerald-400/50 transition-all hover:scale-105 active:scale-95 cursor-pointer"
       >
         <span className="hidden sm:flex flex-col items-end text-right leading-tight pl-1">
           <span className="text-[11px] font-extrabold text-white tracking-tight">
