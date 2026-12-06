@@ -41,6 +41,15 @@ export const WhatsNewModal: React.FC = () => {
             </p>
             <ul className="text-xs text-slate-700 space-y-3 list-disc pl-4 leading-relaxed">
               <li>
+                <span className="font-bold text-slate-900">Date-Wise Set Commissions (Shop Cash 8% &amp; EasyLoad 2.4%):</span> Admins can now customize Shop Cash Commission (default 8%) and per-network EasyLoad rates (Jazz, Telenor, Zong, Ufone — default 2.4%) directly inside EasyLoad Ledger with <strong>From Date Onward</strong> (auto carry-forward while keeping earlier dates safe), <strong>Single Date</strong>, and <strong>All Dates</strong> modes, synced live to Dashboard Profit Report, Daily Cash, Reports, CSV &amp; Print.
+              </li>
+              <li>
+                <span className="font-bold text-slate-900">Reports Center &amp; EasyLoad Purchase Auto-Reversal:</span> Added a central Reports hub in the Sidebar featuring date-wise &amp; network-wise EasyLoad Purchase reports, exact rate columns, CSV export, and printing—plus full automatic Dashboard &amp; Ledger reversal whenever an EasyLoad purchase entry is deleted or edited.
+              </li>
+              <li>
+                <span className="font-bold text-slate-900">Offline Smart Assistant &amp; Complete Bilingual User Guide (EN / اردو):</span> Added an offline-first, security-hardened Smart Assistant and full interactive User Guide with step-by-step instructions, FAQs, and real-world practical examples for every module in English and Urdu.
+              </li>
+              <li>
                 <span className="font-bold text-slate-900">Targeted System Maintenance Studio (Super Admin Always Exempt):</span> Maintenance mode now applies strictly to targeted user accounts and never locks out the Super Admin screen. Target All Shops (with VIP exclusions), Package-Wise (Free / Basic / Pro / 7-Day Trial), or Single/Multiple Shops, with role scopes, live countdown timers, and Urdu/English notice templates synced in real time.
               </li>
               <li>

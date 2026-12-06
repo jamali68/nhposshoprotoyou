@@ -75,7 +75,7 @@ export const USER_GUIDE_JAZZCASH_LOAD_PACK: GuideChapter[] = [
       }
     ],
     keywords: ['easyload', 'load', 'jazz', 'zong', 'ufone', 'telenor', 'sim', 'balance', 'commission', 'set commissions', 'shop cash commission', '8%', '2.4%', 'unsaved', 'closing', 'opening'],
-    addedInVersion: '18.7.0'
+    addedInVersion: '18.6.0'
   },
   {
     id: 'jazzcash_transfers',
