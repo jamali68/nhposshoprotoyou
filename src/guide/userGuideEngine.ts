@@ -20,7 +20,7 @@ import { USER_GUIDE_KARYANA_PACK } from './userGuideKaryanaPack';
 import { USER_GUIDE_JAZZCASH_LOAD_PACK } from './userGuideJazzCashLoadPack';
 import { DAY_ONE_SETUP_CHECKLIST, USER_GUIDE_ROLES_CHAPTERS } from './userGuideRoles';
 
-export const CURRENT_GUIDE_VERSION = '18.6.2';
+export const CURRENT_GUIDE_VERSION = '18.6.3';
 
 export const GUIDE_GROUPS: Array<{
   id: 'all' | GuideGroup;

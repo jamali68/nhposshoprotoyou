@@ -10,7 +10,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // NH POS SHOP — HARDENED ZERO-TRUST FIRESTORE SECURITY RULES (v18.6.1)
+    // NH POS SHOP — HARDENED ZERO-TRUST FIRESTORE SECURITY RULES (v18.6.3)
     // =========================================================================
     // Security Guarantees:
     //  1. Global platform_settings & system_settings are 100% Super-Admin-write-only.
@@ -50,8 +50,8 @@ service cloud.firestore {
     function isSuperAdmin() {
       return isVerifiedGoogleUser()
         && (
-          request.auth.token.email == 'helpgoodforyouofficial@gmail.com' ||
-          request.auth.token.email == 'aliimtiaz1126@gmail.com'
+          request.auth.token.email.lower() == 'helpgoodforyouofficial@gmail.com' ||
+          request.auth.token.email.lower() == 'aliimtiaz1126@gmail.com'
         );
     }
 
@@ -208,7 +208,12 @@ service cloud.firestore {
         || (
           nextData.daily_bypass_state is map
           && nextData.daily_bypass_state.keys().size() <= 20
-          && ('date' in nextData.daily_bypass_state && nextData.daily_bypass_state.date is string && nextData.daily_bypass_state.date.size() == 10)
+          && (
+            'date' in nextData.daily_bypass_state
+            && nextData.daily_bypass_state.date is string
+            && nextData.daily_bypass_state.date.size() == 10
+            && nextData.daily_bypass_state.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          )
           && ('usedCount' in nextData.daily_bypass_state && nextData.daily_bypass_state.usedCount is number && nextData.daily_bypass_state.usedCount >= 0 && nextData.daily_bypass_state.usedCount <= 1000)
           && (!('dailyLimit' in nextData.daily_bypass_state) || nextData.daily_bypass_state.dailyLimit == null || (
             nextData.daily_bypass_state.dailyLimit is number
@@ -229,10 +234,16 @@ service cloud.firestore {
             !('daily_bypass_state' in prevData)
             || !(prevData.daily_bypass_state is map)
             || !('date' in prevData.daily_bypass_state)
-            || prevData.daily_bypass_state.date != nextData.daily_bypass_state.date
-            || !('usedCount' in prevData.daily_bypass_state)
-            || !(prevData.daily_bypass_state.usedCount is number)
-            || nextData.daily_bypass_state.usedCount >= prevData.daily_bypass_state.usedCount
+            || !(prevData.daily_bypass_state.date is string)
+            || nextData.daily_bypass_state.date > prevData.daily_bypass_state.date
+            || (
+              nextData.daily_bypass_state.date == prevData.daily_bypass_state.date
+              && (
+                !('usedCount' in prevData.daily_bypass_state)
+                || !(prevData.daily_bypass_state.usedCount is number)
+                || nextData.daily_bypass_state.usedCount >= prevData.daily_bypass_state.usedCount
+              )
+            )
           )
         );
     }
@@ -354,7 +365,14 @@ service cloud.firestore {
             && (!('status' in data) || data.status in ['pending', 'completed', 'incomplete'])
             && (!('send_mode' in data) || data.send_mode in ['instant', 'scheduled'])
             && (!('target_type' in data) || data.target_type in ['all', 'user'])
-            && (!('response_acked_by' in data) || (data.response_acked_by is list && data.response_acked_by.size() <= 100))
+            && (
+              !('response_acked_by' in data)
+              || (
+                data.response_acked_by is list
+                && data.response_acked_by.size() <= 100
+                && (data.response_acked_by.size() == 0 || data.response_acked_by[0] is string)
+              )
+            )
           )
         );
     }

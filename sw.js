@@ -1,10 +1,10 @@
 /**
  * Service Worker for NH POS Shop PWA
- * Version: v18.6.2
+ * Version: v18.6.3
  * Smart Background Pre-Download, Non-Disruptive Updates & True Background Cloud Sync (GitHub Pages + Netlify)
  */
-const SW_VERSION = 'v18.6.2';
-const BUILD_ID = 'DHyNuiAA';
+const SW_VERSION = 'v18.6.3';
+const BUILD_ID = 'GkAg1RnV';
 const SMART_CACHE_PREFIX = 'nh-pos-smart-';
 const CACHE_NAME =
   SMART_CACHE_PREFIX +
@@ -27,7 +27,7 @@ const CORE_ASSETS = [
 ];
 
 const INJECTED_ASSETS = [
-    './assets/app-DHyNuiAA.js',
+    './assets/app-GkAg1RnV.js',
   './assets/apple-touch-icon.png',
   './assets/feature_cloud_drive_vault_1796097095776-BnB8ilZN.jpg',
   './assets/feature_team_pos_workflow_1796097096952-B7MWnKgC.jpg',
