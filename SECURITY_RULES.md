@@ -1,4 +1,4 @@
-# NH POS Shop — Security Constitution & Mandatory Version-Update Rules (`v18.5.2`)
+# NH POS Shop — Security Constitution & Mandatory Version-Update Rules (`v18.6.2`)
 
 > **MANDATORY PRE-RELEASE / VERSION-UPDATE GATE:**  
 > Whenever the owner requests a **Version Update** (or before launching/publishing any future code change), you **MUST** read this file first and verify that none of the 9 Hardened Security Rules or the Accounting Accuracy Rule below have been weakened, bypassed, or regressed.
