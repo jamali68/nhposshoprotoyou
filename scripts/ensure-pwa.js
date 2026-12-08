@@ -6,6 +6,7 @@ import { generatePWAAssets } from './generate-icons.js';
 generatePWAAssets();
 
 const MANIFEST_CONTENT = {
+  id: "./",
   name: "NH POS Shop",
   short_name: "NH POS Shop",
   start_url: "./",
@@ -109,7 +110,7 @@ targets.forEach((dir) => {
 
     // Extract SW_VERSION from public/sw.js
     const verMatch = swContent.match(/SW_VERSION\s*=\s*['"]([^'"]+)['"]/);
-    const appVersion = verMatch && verMatch[1] ? verMatch[1] : 'v18.2.1';
+    const appVersion = verMatch && verMatch[1] ? verMatch[1] : 'v18.6.1';
 
     swContent = swContent
       .replace(/\/\* __BUILD_ID__ \*\//g, buildId)
@@ -142,8 +143,11 @@ targets.forEach((dir) => {
       // Fix manifest link to point directly to manifest.json
       content = content.replace(/<link[^>]+rel="manifest"[^>]*>/i, '<link rel="manifest" href="manifest.json" />');
 
-      // Fix apple-touch-icon
-      content = content.replace(/<link[^>]+rel="apple-touch-icon"[^>]*>/i, '<link rel="apple-touch-icon" href="icon-192.png" />');
+      // Preserve iOS 180x180 apple-touch-icon cleanly
+      content = content.replace(
+        /<link[^>]+rel="apple-touch-icon"[^>]*>/i,
+        '<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />'
+      );
 
       fs.writeFileSync(htmlPath, content, 'utf8');
     }

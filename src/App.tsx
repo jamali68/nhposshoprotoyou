@@ -46,6 +46,7 @@ import { MonthlySummaryView } from './views/MonthlySummaryView';
 import { GoogleDriveVaultView } from './views/GoogleDriveVaultView';
 import { RemindersView } from './views/RemindersView';
 import { ReportsView } from './views/ReportsView';
+import { ExpensesView } from './views/ExpensesView';
 import { UserGuideView } from './views/UserGuideView';
 import { SmartAssistantWidget } from './components/SmartAssistantWidget';
 import { SuperAdminView } from './superadmin/SuperAdminView';
@@ -420,6 +421,8 @@ const MainAppContent: React.FC = () => {
         return <RemindersView />;
       case 'reports':
         return <ReportsView />;
+      case 'expenses':
+        return <ExpensesView />;
       case 'user_guide':
         return <UserGuideView />;
       case 'super_admin':
@@ -624,7 +627,10 @@ const MainAppContent: React.FC = () => {
         )}
 
         {/* Top Sticky Navbar */}
-        <header className="bg-white px-3 sm:px-4 py-2.5 sm:py-3 border-b border-slate-200/80 sticky top-0 z-20 flex items-center justify-between gap-3 shadow-xs">
+        <header
+          className="bg-white px-3 sm:px-4 pb-2.5 sm:pb-3 border-b border-slate-200/80 sticky top-0 z-20 flex items-center justify-between gap-2 sm:gap-3 shadow-xs"
+          style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}
+        >
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 pr-1">
             <button
               type="button"
@@ -918,7 +924,10 @@ const MainAppContent: React.FC = () => {
       </header>
 
         {/* View Content Container */}
-        <main className="p-3 sm:p-5 max-w-4xl mx-auto w-full flex-1">
+        <main
+          className="p-3 sm:p-5 max-w-4xl mx-auto w-full flex-1"
+          style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}
+        >
           {renderActiveView()}
         </main>
       </div>

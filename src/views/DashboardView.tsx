@@ -148,17 +148,24 @@ export const DashboardView: React.FC = () => {
     return isCurrency ? `Rs. ${val.toLocaleString()}` : val.toLocaleString();
   };
 
-  const formattedDate = new Date(filterDate).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric'
-  });
+  const formattedDate = (() => {
+    const parts = (filterDate || '').split('-').map(Number);
+    const localDate =
+      parts.length === 3 && !parts.some(Number.isNaN)
+        ? new Date(parts[0], parts[1] - 1, parts[2])
+        : new Date();
+    return localDate.toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric'
+    });
+  })();
 
   return (
-    <div className="space-y-4 pb-10">
+    <div className="space-y-3.5 sm:space-y-4 pb-24 sm:pb-12">
       {/* Welcome Card with Date Picker */}
-      <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-xs border border-slate-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
-        <div className="w-full sm:w-auto">
+      <div className="bg-white rounded-2xl p-3.5 sm:p-5 shadow-xs border border-slate-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
+        <div className="w-full sm:w-auto min-w-0">
           <p className="text-xs sm:text-sm font-bold text-emerald-700 tracking-wide">
             Assalam-o-Alaikum 👋
           </p>
@@ -168,7 +175,7 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* Dynamic Date Navigator (< Date > + Today + Eye on Right) */}
-        <div className="w-full sm:w-auto">
+        <div className="w-full sm:w-auto min-w-0">
           <DateNavigator
             value={filterDate}
             onChange={setFilterDate}
@@ -180,7 +187,7 @@ export const DashboardView: React.FC = () => {
                 onClick={handleMasterPrivacyToggle}
                 title={areAllHidden ? 'Show All Values' : 'Hide All Values (Privacy)'}
                 aria-label={areAllHidden ? 'Show All Values' : 'Hide All Values'}
-                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-bold transition-colors shrink-0 cursor-pointer border ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-colors shrink-0 cursor-pointer border ${
                   areAllHidden
                     ? 'bg-amber-100 text-amber-800 border-amber-200 hover:bg-amber-200'
                     : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
@@ -194,14 +201,14 @@ export const DashboardView: React.FC = () => {
       </div>
 
       {/* Main Dashboard Stats Grid */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
         {/* Back Cash Box */}
-        <div className="relative rounded-2xl p-4 text-center text-white bg-[#2980b9] shadow-md shadow-[#2980b9]/20 flex flex-col justify-center min-h-[105px]">
+        <div className="relative rounded-2xl px-3 pt-7 pb-3.5 sm:p-4 text-center text-white bg-[#2980b9] shadow-md shadow-[#2980b9]/20 flex flex-col justify-center min-h-[104px] min-w-0 overflow-hidden">
           <button
             type="button"
             onClick={(e) => toggleSingleBoxPrivacy('backCash', e)}
             title={boxPrivacy.backCash ? 'Show Back Cash' : 'Hide Back Cash'}
-            className="absolute top-2 left-2 w-6 h-6 rounded-full bg-black/20 flex items-center justify-center hover:bg-black/30 transition-colors z-10"
+            className="absolute top-2 left-2 w-6 h-6 rounded-full bg-black/20 flex items-center justify-center hover:bg-black/30 transition-colors z-10 cursor-pointer"
           >
             {boxPrivacy.backCash ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
           </button>
@@ -213,9 +220,9 @@ export const DashboardView: React.FC = () => {
           )}
           <div
             onClick={() => setActiveView('back_cash')}
-            className="cursor-pointer select-none group"
+            className="cursor-pointer select-none group min-w-0"
           >
-            <h3 className="text-lg sm:text-xl font-extrabold tracking-tight group-hover:scale-105 transition-transform">
+            <h3 className="text-base sm:text-xl font-extrabold tracking-tight leading-snug break-words group-hover:scale-105 transition-transform">
               {formatBoxAmount(backCashTotal, boxPrivacy.backCash)}
             </h3>
             <p className="text-[10px] sm:text-xs font-bold uppercase tracking-wider mt-1 opacity-90">
@@ -225,12 +232,12 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* Shop Cash Box */}
-        <div className="relative rounded-2xl p-4 text-center text-white bg-[#27ae60] shadow-md shadow-[#27ae60]/20 flex flex-col justify-center min-h-[105px]">
+        <div className="relative rounded-2xl px-3 pt-7 pb-3.5 sm:p-4 text-center text-white bg-[#27ae60] shadow-md shadow-[#27ae60]/20 flex flex-col justify-center min-h-[104px] min-w-0 overflow-hidden">
           <button
             type="button"
             onClick={(e) => toggleSingleBoxPrivacy('shopCash', e)}
             title={boxPrivacy.shopCash ? 'Show Shop Counter Cash' : 'Hide Shop Counter Cash'}
-            className="absolute top-2 left-2 w-6 h-6 rounded-full bg-black/20 flex items-center justify-center hover:bg-black/30 transition-colors z-10"
+            className="absolute top-2 left-2 w-6 h-6 rounded-full bg-black/20 flex items-center justify-center hover:bg-black/30 transition-colors z-10 cursor-pointer"
           >
             {boxPrivacy.shopCash ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
           </button>
@@ -242,9 +249,9 @@ export const DashboardView: React.FC = () => {
           )}
           <div
             onClick={() => setActiveView('daily_cash')}
-            className="cursor-pointer select-none group"
+            className="cursor-pointer select-none group min-w-0"
           >
-            <h3 className="text-lg sm:text-xl font-extrabold tracking-tight group-hover:scale-105 transition-transform">
+            <h3 className="text-base sm:text-xl font-extrabold tracking-tight leading-snug break-words group-hover:scale-105 transition-transform">
               {formatBoxAmount(shopStats.balance, boxPrivacy.shopCash)}
             </h3>
             <p className="text-[10px] sm:text-xs font-bold uppercase tracking-wider mt-1 opacity-90">
@@ -254,12 +261,12 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* Pending Box (Yellow / Orange Box) */}
-        <div className="relative rounded-2xl p-4 text-center text-white bg-[#e67e22] shadow-md shadow-[#e67e22]/20 flex flex-col justify-center min-h-[105px]">
+        <div className="relative rounded-2xl px-3 pt-7 pb-3.5 sm:p-4 text-center text-white bg-[#e67e22] shadow-md shadow-[#e67e22]/20 flex flex-col justify-center min-h-[104px] min-w-0 overflow-hidden">
           <button
             type="button"
             onClick={(e) => toggleSingleBoxPrivacy('pending', e)}
             title={boxPrivacy.pending ? 'Show Pending Market' : 'Hide Pending Market'}
-            className="absolute top-2 left-2 w-6 h-6 rounded-full bg-black/20 flex items-center justify-center hover:bg-black/30 transition-colors z-10"
+            className="absolute top-2 left-2 w-6 h-6 rounded-full bg-black/20 flex items-center justify-center hover:bg-black/30 transition-colors z-10 cursor-pointer"
           >
             {boxPrivacy.pending ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
           </button>
@@ -271,9 +278,9 @@ export const DashboardView: React.FC = () => {
           )}
           <div
             onClick={() => setActiveView('customer')}
-            className="cursor-pointer select-none group"
+            className="cursor-pointer select-none group min-w-0"
           >
-            <h3 className="text-lg sm:text-xl font-extrabold tracking-tight group-hover:scale-105 transition-transform">
+            <h3 className="text-base sm:text-xl font-extrabold tracking-tight leading-snug break-words group-hover:scale-105 transition-transform">
               {formatBoxAmount(pendingBalance, boxPrivacy.pending)}
             </h3>
             <p className="text-[10px] sm:text-xs font-bold uppercase tracking-wider mt-1 opacity-90">
@@ -283,12 +290,12 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* Pets / Bottle Stock Box */}
-        <div className="relative rounded-2xl p-4 text-center text-white bg-[#2c3e50] shadow-md shadow-[#2c3e50]/20 flex flex-col justify-center min-h-[105px]">
+        <div className="relative rounded-2xl px-3 pt-7 pb-3.5 sm:p-4 text-center text-white bg-[#2c3e50] shadow-md shadow-[#2c3e50]/20 flex flex-col justify-center min-h-[104px] min-w-0 overflow-hidden">
           <button
             type="button"
             onClick={(e) => toggleSingleBoxPrivacy('petsStock', e)}
             title={boxPrivacy.petsStock ? 'Show Pets Stock' : 'Hide Pets Stock'}
-            className="absolute top-2 left-2 w-6 h-6 rounded-full bg-black/20 flex items-center justify-center hover:bg-black/30 transition-colors z-10"
+            className="absolute top-2 left-2 w-6 h-6 rounded-full bg-black/20 flex items-center justify-center hover:bg-black/30 transition-colors z-10 cursor-pointer"
           >
             {boxPrivacy.petsStock ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
           </button>
@@ -300,9 +307,9 @@ export const DashboardView: React.FC = () => {
           )}
           <div
             onClick={() => setActiveView('bottle_stock')}
-            className="cursor-pointer select-none group"
+            className="cursor-pointer select-none group min-w-0"
           >
-            <h3 className="text-lg sm:text-xl font-extrabold tracking-tight group-hover:scale-105 transition-transform">
+            <h3 className="text-base sm:text-xl font-extrabold tracking-tight leading-snug break-words group-hover:scale-105 transition-transform">
               {formatBoxAmount(remainingPets, boxPrivacy.petsStock, false)} <span className="text-xs font-normal">Pets</span>
             </h3>
             <p className="text-[10px] sm:text-xs font-bold uppercase tracking-wider mt-1 opacity-90">
@@ -358,112 +365,112 @@ export const DashboardView: React.FC = () => {
         </div>
 
         {/* 4 Network Cards */}
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
           {/* Jazz */}
-          <div className="p-3 rounded-xl border-l-4 border-amber-400 bg-amber-50/60 text-xs space-y-1">
+          <div className="p-2.5 sm:p-3 rounded-xl border-l-4 border-amber-400 bg-amber-50/60 text-[11px] sm:text-xs space-y-1 min-w-0 overflow-hidden">
             <span className="font-bold text-amber-800 flex items-center gap-1">
-              <Bolt className="w-3.5 h-3.5" /> JAZZ
+              <Bolt className="w-3.5 h-3.5 shrink-0" /> JAZZ
             </span>
-            <div className="flex justify-between text-slate-500">
-              <span>Open:</span>
-              <b>Rs. {(currentLoadRecord.jazz_opening || 0).toLocaleString()}</b>
+            <div className="flex justify-between gap-1 text-slate-500">
+              <span className="truncate">Open:</span>
+              <b className="whitespace-nowrap">Rs. {(currentLoadRecord.jazz_opening || 0).toLocaleString()}</b>
             </div>
-            <div className="flex justify-between text-blue-600">
-              <span>Purchase:</span>
-              <b>Rs. {(currentLoadRecord.jazz_purchase || 0).toLocaleString()}</b>
+            <div className="flex justify-between gap-1 text-blue-600">
+              <span className="truncate">Purchase:</span>
+              <b className="whitespace-nowrap">Rs. {(currentLoadRecord.jazz_purchase || 0).toLocaleString()}</b>
             </div>
-            <div className="flex justify-between text-slate-500">
-              <span>Close:</span>
-              <b>Rs. {(currentLoadRecord.jazz_closing || 0).toLocaleString()}</b>
+            <div className="flex justify-between gap-1 text-slate-500">
+              <span className="truncate">Close:</span>
+              <b className="whitespace-nowrap">Rs. {(currentLoadRecord.jazz_closing || 0).toLocaleString()}</b>
             </div>
-            <div className="pt-1 border-t border-amber-200/60 flex justify-between font-bold text-emerald-700">
-              <span>Today Sale:</span>
-              <span>Rs. {easyloadToday.jazz.toLocaleString()}</span>
+            <div className="pt-1 border-t border-amber-200/60 flex justify-between gap-1 font-bold text-emerald-700">
+              <span className="truncate">Today:</span>
+              <span className="whitespace-nowrap">Rs. {easyloadToday.jazz.toLocaleString()}</span>
             </div>
-            <div className="flex justify-between text-[10px] text-slate-400">
-              <span>Yest Sale:</span>
-              <span>Rs. {easyloadYesterday.jazz.toLocaleString()}</span>
+            <div className="flex justify-between gap-1 text-[10px] text-slate-400">
+              <span className="truncate">Yest:</span>
+              <span className="whitespace-nowrap">Rs. {easyloadYesterday.jazz.toLocaleString()}</span>
             </div>
           </div>
 
           {/* Telenor */}
-          <div className="p-3 rounded-xl border-l-4 border-blue-500 bg-blue-50/60 text-xs space-y-1">
+          <div className="p-2.5 sm:p-3 rounded-xl border-l-4 border-blue-500 bg-blue-50/60 text-[11px] sm:text-xs space-y-1 min-w-0 overflow-hidden">
             <span className="font-bold text-blue-700 flex items-center gap-1">
-              <Circle className="w-3.5 h-3.5" /> TELENOR
+              <Circle className="w-3.5 h-3.5 shrink-0" /> TELENOR
             </span>
-            <div className="flex justify-between text-slate-500">
-              <span>Open:</span>
-              <b>Rs. {(currentLoadRecord.telenor_opening || 0).toLocaleString()}</b>
+            <div className="flex justify-between gap-1 text-slate-500">
+              <span className="truncate">Open:</span>
+              <b className="whitespace-nowrap">Rs. {(currentLoadRecord.telenor_opening || 0).toLocaleString()}</b>
             </div>
-            <div className="flex justify-between text-blue-600">
-              <span>Purchase:</span>
-              <b>Rs. {(currentLoadRecord.telenor_purchase || 0).toLocaleString()}</b>
+            <div className="flex justify-between gap-1 text-blue-600">
+              <span className="truncate">Purchase:</span>
+              <b className="whitespace-nowrap">Rs. {(currentLoadRecord.telenor_purchase || 0).toLocaleString()}</b>
             </div>
-            <div className="flex justify-between text-slate-500">
-              <span>Close:</span>
-              <b>Rs. {(currentLoadRecord.telenor_closing || 0).toLocaleString()}</b>
+            <div className="flex justify-between gap-1 text-slate-500">
+              <span className="truncate">Close:</span>
+              <b className="whitespace-nowrap">Rs. {(currentLoadRecord.telenor_closing || 0).toLocaleString()}</b>
             </div>
-            <div className="pt-1 border-t border-blue-200/60 flex justify-between font-bold text-emerald-700">
-              <span>Today Sale:</span>
-              <span>Rs. {easyloadToday.telenor.toLocaleString()}</span>
+            <div className="pt-1 border-t border-blue-200/60 flex justify-between gap-1 font-bold text-emerald-700">
+              <span className="truncate">Today:</span>
+              <span className="whitespace-nowrap">Rs. {easyloadToday.telenor.toLocaleString()}</span>
             </div>
-            <div className="flex justify-between text-[10px] text-slate-400">
-              <span>Yest Sale:</span>
-              <span>Rs. {easyloadYesterday.telenor.toLocaleString()}</span>
+            <div className="flex justify-between gap-1 text-[10px] text-slate-400">
+              <span className="truncate">Yest:</span>
+              <span className="whitespace-nowrap">Rs. {easyloadYesterday.telenor.toLocaleString()}</span>
             </div>
           </div>
 
           {/* Zong */}
-          <div className="p-3 rounded-xl border-l-4 border-emerald-500 bg-emerald-50/60 text-xs space-y-1">
+          <div className="p-2.5 sm:p-3 rounded-xl border-l-4 border-emerald-500 bg-emerald-50/60 text-[11px] sm:text-xs space-y-1 min-w-0 overflow-hidden">
             <span className="font-bold text-emerald-700 flex items-center gap-1">
-              <Leaf className="w-3.5 h-3.5" /> ZONG
+              <Leaf className="w-3.5 h-3.5 shrink-0" /> ZONG
             </span>
-            <div className="flex justify-between text-slate-500">
-              <span>Open:</span>
-              <b>Rs. {(currentLoadRecord.zong_opening || 0).toLocaleString()}</b>
+            <div className="flex justify-between gap-1 text-slate-500">
+              <span className="truncate">Open:</span>
+              <b className="whitespace-nowrap">Rs. {(currentLoadRecord.zong_opening || 0).toLocaleString()}</b>
             </div>
-            <div className="flex justify-between text-blue-600">
-              <span>Purchase:</span>
-              <b>Rs. {(currentLoadRecord.zong_purchase || 0).toLocaleString()}</b>
+            <div className="flex justify-between gap-1 text-blue-600">
+              <span className="truncate">Purchase:</span>
+              <b className="whitespace-nowrap">Rs. {(currentLoadRecord.zong_purchase || 0).toLocaleString()}</b>
             </div>
-            <div className="flex justify-between text-slate-500">
-              <span>Close:</span>
-              <b>Rs. {(currentLoadRecord.zong_closing || 0).toLocaleString()}</b>
+            <div className="flex justify-between gap-1 text-slate-500">
+              <span className="truncate">Close:</span>
+              <b className="whitespace-nowrap">Rs. {(currentLoadRecord.zong_closing || 0).toLocaleString()}</b>
             </div>
-            <div className="pt-1 border-t border-emerald-200/60 flex justify-between font-bold text-emerald-700">
-              <span>Today Sale:</span>
-              <span>Rs. {easyloadToday.zong.toLocaleString()}</span>
+            <div className="pt-1 border-t border-emerald-200/60 flex justify-between gap-1 font-bold text-emerald-700">
+              <span className="truncate">Today:</span>
+              <span className="whitespace-nowrap">Rs. {easyloadToday.zong.toLocaleString()}</span>
             </div>
-            <div className="flex justify-between text-[10px] text-slate-400">
-              <span>Yest Sale:</span>
-              <span>Rs. {easyloadYesterday.zong.toLocaleString()}</span>
+            <div className="flex justify-between gap-1 text-[10px] text-slate-400">
+              <span className="truncate">Yest:</span>
+              <span className="whitespace-nowrap">Rs. {easyloadYesterday.zong.toLocaleString()}</span>
             </div>
           </div>
 
           {/* Ufone */}
-          <div className="p-3 rounded-xl border-l-4 border-orange-500 bg-orange-50/60 text-xs space-y-1">
+          <div className="p-2.5 sm:p-3 rounded-xl border-l-4 border-orange-500 bg-orange-50/60 text-[11px] sm:text-xs space-y-1 min-w-0 overflow-hidden">
             <span className="font-bold text-orange-700 flex items-center gap-1">
-              <Radio className="w-3.5 h-3.5" /> UFONE
+              <Radio className="w-3.5 h-3.5 shrink-0" /> UFONE
             </span>
-            <div className="flex justify-between text-slate-500">
-              <span>Open:</span>
-              <b>Rs. {(currentLoadRecord.ufone_opening || 0).toLocaleString()}</b>
+            <div className="flex justify-between gap-1 text-slate-500">
+              <span className="truncate">Open:</span>
+              <b className="whitespace-nowrap">Rs. {(currentLoadRecord.ufone_opening || 0).toLocaleString()}</b>
             </div>
-            <div className="flex justify-between text-blue-600">
-              <span>Purchase:</span>
-              <b>Rs. {(currentLoadRecord.ufone_purchase || 0).toLocaleString()}</b>
+            <div className="flex justify-between gap-1 text-blue-600">
+              <span className="truncate">Purchase:</span>
+              <b className="whitespace-nowrap">Rs. {(currentLoadRecord.ufone_purchase || 0).toLocaleString()}</b>
             </div>
-            <div className="flex justify-between text-slate-500">
-              <span>Close:</span>
-              <b>Rs. {(currentLoadRecord.ufone_closing || 0).toLocaleString()}</b>
+            <div className="flex justify-between gap-1 text-slate-500">
+              <span className="truncate">Close:</span>
+              <b className="whitespace-nowrap">Rs. {(currentLoadRecord.ufone_closing || 0).toLocaleString()}</b>
             </div>
-            <div className="pt-1 border-t border-orange-200/60 flex justify-between font-bold text-emerald-700">
-              <span>Today Sale:</span>
-              <span>Rs. {easyloadToday.ufone.toLocaleString()}</span>
+            <div className="pt-1 border-t border-orange-200/60 flex justify-between gap-1 font-bold text-emerald-700">
+              <span className="truncate">Today:</span>
+              <span className="whitespace-nowrap">Rs. {easyloadToday.ufone.toLocaleString()}</span>
             </div>
-            <div className="flex justify-between text-[10px] text-slate-400">
-              <span>Yest Sale:</span>
-              <span>Rs. {easyloadYesterday.ufone.toLocaleString()}</span>
+            <div className="flex justify-between gap-1 text-[10px] text-slate-400">
+              <span className="truncate">Yest:</span>
+              <span className="whitespace-nowrap">Rs. {easyloadYesterday.ufone.toLocaleString()}</span>
             </div>
           </div>
         </div>
@@ -489,19 +496,19 @@ export const DashboardView: React.FC = () => {
 
       {/* Yesterday Report / Calculation Boxes Layout (3 purple boxes) */}
       <div className="grid grid-cols-3 gap-2">
-        <div className="bg-[#7d3c98] text-white p-3 rounded-xl text-center shadow-xs">
-          <h4 className="text-xs font-extrabold sm:text-sm">Rs. {yesterdayOpening.toLocaleString()}</h4>
-          <p className="text-[9px] font-bold uppercase tracking-wider opacity-90 mt-0.5">Yest. Opening</p>
+        <div className="bg-[#7d3c98] text-white px-2 py-2.5 sm:p-3 rounded-xl text-center shadow-xs min-w-0 overflow-hidden">
+          <h4 className="text-[11px] sm:text-sm font-extrabold truncate">Rs. {yesterdayOpening.toLocaleString()}</h4>
+          <p className="text-[9px] font-bold uppercase tracking-wider opacity-90 mt-0.5 truncate">Yest. Opening</p>
         </div>
 
-        <div className="bg-[#6c3483] text-white p-3 rounded-xl text-center shadow-xs">
-          <h4 className="text-xs font-extrabold sm:text-sm">Rs. {yesterdayClosing.toLocaleString()}</h4>
-          <p className="text-[9px] font-bold uppercase tracking-wider opacity-90 mt-0.5">Yest. Closing</p>
+        <div className="bg-[#6c3483] text-white px-2 py-2.5 sm:p-3 rounded-xl text-center shadow-xs min-w-0 overflow-hidden">
+          <h4 className="text-[11px] sm:text-sm font-extrabold truncate">Rs. {yesterdayClosing.toLocaleString()}</h4>
+          <p className="text-[9px] font-bold uppercase tracking-wider opacity-90 mt-0.5 truncate">Yest. Closing</p>
         </div>
 
-        <div className="bg-[#512e5f] text-white p-3 rounded-xl text-center shadow-xs">
-          <h4 className="text-xs font-extrabold sm:text-sm">Rs. {todayOpening.toLocaleString()}</h4>
-          <p className="text-[9px] font-bold uppercase tracking-wider opacity-90 mt-0.5">Today Opening</p>
+        <div className="bg-[#512e5f] text-white px-2 py-2.5 sm:p-3 rounded-xl text-center shadow-xs min-w-0 overflow-hidden">
+          <h4 className="text-[11px] sm:text-sm font-extrabold truncate">Rs. {todayOpening.toLocaleString()}</h4>
+          <p className="text-[9px] font-bold uppercase tracking-wider opacity-90 mt-0.5 truncate">Today Opening</p>
         </div>
       </div>
 

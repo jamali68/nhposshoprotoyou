@@ -3,16 +3,30 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  BarChart3,
+  BellRing,
+  BookOpen,
+  Boxes,
+  Building2,
   Calendar,
   Download,
   FileBarChart2,
+  HardDrive,
+  History,
   Printer,
+  Receipt,
   RotateCcw,
   Search,
-  Smartphone
+  ShoppingCart,
+  Signal,
+  Smartphone,
+  Tag,
+  Truck,
+  UserCheck,
+  Users
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import {
@@ -21,10 +35,223 @@ import {
   buildEasyloadPurchaseCsv,
   buildEasyloadPurchaseReport
 } from '../core/easyloadPurchaseEngine';
+import {
+  ExpenseAccountCategory,
+  buildExpenseIncomeCsv,
+  buildExpenseIncomeReport
+} from '../core/expenseReportEngine';
+import {
+  buildAuditLogsCsv,
+  buildAuditLogsReport,
+  buildBackCashWalletCsv,
+  buildBackCashWalletReport,
+  buildCustomerKhataCsv,
+  buildCustomerKhataReport,
+  buildDailyCashBookCsv,
+  buildDailyCashBookReport,
+  buildDriveVaultLogCsv,
+  buildDriveVaultLogReport,
+  buildEasyloadDailySaleCsv,
+  buildEasyloadDailySaleReport,
+  buildInventoryValuationCsv,
+  buildInventoryValuationReport,
+  buildMonthlyAnalyticsCsv,
+  buildMonthlyAnalyticsReport,
+  buildPosSalesCsv,
+  buildPosSalesReport,
+  buildPriceMarginSheetCsv,
+  buildPriceMarginSheetReport,
+  buildRemindersFollowUpCsv,
+  buildRemindersFollowUpReport,
+  buildStaffPerformanceCsv,
+  buildStaffPerformanceReport,
+  buildWholesalerPayablesCsv,
+  buildWholesalerPayablesReport
+} from '../core/allModulesReportsEngine';
+import { loadLocalShopReceipts } from '../services/googleDriveVaultService';
+import { superAdminService } from '../superadmin/superAdminService';
+import type { ControllableModuleId } from '../superadmin/types';
+import { ExpenseIncomeReportSection } from '../components/ExpenseIncomeReportSection';
+import {
+  BackCashWalletSection,
+  DailyCashBookSection,
+  EasyloadDailySaleSection,
+  MonthlyAnalyticsSection
+} from '../components/reports/CashWalletReportsSection';
+import {
+  CustomerKhataSection,
+  InventoryValuationSection,
+  PosSalesSection,
+  PriceMarginSheetSection,
+  WholesalerPayablesSection
+} from '../components/reports/KhataSalesStockReportsSection';
+import {
+  AuditLogsSection,
+  DriveVaultLogSection,
+  RemindersFollowUpSection,
+  StaffPerformanceSection
+} from '../components/reports/OpsAuditVaultReportsSection';
 
-type ReportTabId = 'easyload_purchase';
+type ReportTabId =
+  | 'daily_cash_book'
+  | 'back_cash_wallet'
+  | 'easyload_purchase'
+  | 'easyload_sale'
+  | 'expense_income'
+  | 'customer_khata'
+  | 'wholesaler_payables'
+  | 'pos_sales'
+  | 'inventory_valuation'
+  | 'price_margin'
+  | 'monthly_analytics'
+  | 'reminders_followup'
+  | 'audit_logs'
+  | 'staff_performance'
+  | 'drive_vault_log';
+
 type DatePreset = 'all' | 'today' | '7d' | 'month' | 'last_month' | 'custom';
 type TableMode = 'detailed' | 'date_wise';
+
+interface ReportTabMeta {
+  id: ReportTabId;
+  label: string;
+  shortLabel: string;
+  group: 'cash' | 'khata_stock' | 'analytics_audit';
+  moduleId?: ControllableModuleId;
+  ownerOnly?: boolean;
+  managerOrOwner?: boolean;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const ALL_REPORT_TABS: ReportTabMeta[] = [
+  {
+    id: 'daily_cash_book',
+    label: 'Daily Cash Book (روزنامچہ)',
+    shortLabel: 'Daily Cash',
+    group: 'cash',
+    moduleId: 'daily_cash',
+    icon: BookOpen
+  },
+  {
+    id: 'back_cash_wallet',
+    label: 'Back Cash & Wallet (بیک کیش)',
+    shortLabel: 'Back Cash',
+    group: 'cash',
+    moduleId: 'back_cash',
+    managerOrOwner: true,
+    icon: Building2
+  },
+  {
+    id: 'easyload_purchase',
+    label: 'EasyLoad Purchase (لوڈ خریداری)',
+    shortLabel: 'Load Purchase',
+    group: 'cash',
+    moduleId: 'easyload',
+    icon: Smartphone
+  },
+  {
+    id: 'easyload_sale',
+    label: 'EasyLoad Sale & Comm (لوڈ سیل)',
+    shortLabel: 'Load Sale',
+    group: 'cash',
+    moduleId: 'easyload',
+    icon: Signal
+  },
+  {
+    id: 'expense_income',
+    label: 'Expense & Income (آمدن و اخراجات)',
+    shortLabel: 'Expenses',
+    group: 'cash',
+    moduleId: 'expenses',
+    icon: Receipt
+  },
+  {
+    id: 'customer_khata',
+    label: 'Customer Udhar Khata (کسٹمر ادھار)',
+    shortLabel: 'Customer Khata',
+    group: 'khata_stock',
+    moduleId: 'customer',
+    icon: Users
+  },
+  {
+    id: 'wholesaler_payables',
+    label: 'Wholesaler Payables (ہول سیلر)',
+    shortLabel: 'Wholesalers',
+    group: 'khata_stock',
+    moduleId: 'wholesaler',
+    icon: Truck
+  },
+  {
+    id: 'pos_sales',
+    label: 'POS Counter Sales (کاؤنٹر سیل)',
+    shortLabel: 'POS Sales',
+    group: 'khata_stock',
+    moduleId: 'pos',
+    icon: ShoppingCart
+  },
+  {
+    id: 'inventory_valuation',
+    label: 'Bottle Stock & Valuation (اسٹاک)',
+    shortLabel: 'Stock & Value',
+    group: 'khata_stock',
+    moduleId: 'bottle_stock',
+    icon: Boxes
+  },
+  {
+    id: 'price_margin',
+    label: 'Items Price & Margin (ریٹ لسٹ)',
+    shortLabel: 'Price Margin',
+    group: 'khata_stock',
+    moduleId: 'items_price',
+    icon: Tag
+  },
+  {
+    id: 'monthly_analytics',
+    label: 'Monthly Bachat Analytics (ماہانہ)',
+    shortLabel: 'Monthly',
+    group: 'analytics_audit',
+    moduleId: 'monthly_summary',
+    ownerOnly: true,
+    icon: BarChart3
+  },
+  {
+    id: 'reminders_followup',
+    label: 'Reminders Follow-Up (ریمائنڈرز)',
+    shortLabel: 'Reminders',
+    group: 'analytics_audit',
+    moduleId: 'reminders',
+    icon: BellRing
+  },
+  {
+    id: 'audit_logs',
+    label: 'Audit, Edit & Deleted Logs (آڈٹ)',
+    shortLabel: 'Audit Logs',
+    group: 'analytics_audit',
+    moduleId: 'deleted_history',
+    ownerOnly: true,
+    icon: History
+  },
+  {
+    id: 'staff_performance',
+    label: 'Staff Activity & Performance (اسٹاف)',
+    shortLabel: 'Staff Activity',
+    group: 'analytics_audit',
+    moduleId: 'staff_management',
+    ownerOnly: true,
+    icon: UserCheck
+  },
+  {
+    id: 'drive_vault_log',
+    label: 'Drive Receipt Vault Log (رسید والٹ)',
+    shortLabel: 'Drive Vault',
+    group: 'analytics_audit',
+    moduleId: 'google_drive_vault',
+    managerOrOwner: true,
+    icon: HardDrive
+  }
+];
+
+const VALID_TAB_IDS = new Set<ReportTabId>(ALL_REPORT_TABS.map(t => t.id));
 
 const NETWORK_META: Record<
   EasyloadNetwork,
@@ -100,18 +327,97 @@ export const ReportsView: React.FC = () => {
     currentShop,
     currentUser,
     dailyTransactions,
+    backCashTransactions,
+    customers,
+    wholesalers,
     easyloadRecords,
     easyloadCommissionConfig,
+    bottleItems,
+    stockTransactions,
+    editHistory,
+    deletedHistory,
+    staffAccounts,
+    reminders,
     setActiveView
   } = usePOS();
 
-  const [activeReportTab, setActiveReportTab] = useState<ReportTabId>('easyload_purchase');
+  const isStoreAdmin = Boolean(
+    currentUser?.isGoogleUser ||
+      currentUser?.role === 'admin' ||
+      currentUser?.role === 'super_admin'
+  );
+  const isManagerOrAdmin = isStoreAdmin || currentUser?.role === 'manager';
+
+  const myUserKey = String(
+    (currentUser?.username && currentUser.username.toLowerCase().startsWith('nh-')
+      ? currentUser.username
+      : '') ||
+      currentUser?.name ||
+      currentUser?.username ||
+      'admin'
+  )
+    .trim()
+    .toLowerCase();
+
+  // Compute RBAC + Super Admin / Shop Module Lock permissions
+  const permittedTabs = useMemo(() => {
+    const userWithShop = {
+      ...currentUser,
+      shopId: currentShop?.id || currentUser?.shopId || 'default_shop'
+    };
+    return ALL_REPORT_TABS.filter(tab => {
+      if (tab.ownerOnly && !isStoreAdmin) return false;
+      if (tab.managerOrOwner && !isManagerOrAdmin) return false;
+      if (tab.moduleId) {
+        const lock = superAdminService.isModuleUnlockedForUser(tab.moduleId, userWithShop);
+        if (!lock.unlocked) return false;
+      }
+      return true;
+    });
+  }, [currentShop?.id, currentUser, isManagerOrAdmin, isStoreAdmin]);
+
+  const [activeReportTab, setActiveReportTab] = useState<ReportTabId>(() => {
+    try {
+      const requested = sessionStorage.getItem('nh_reports_initial_tab') as ReportTabId | null;
+      if (requested && VALID_TAB_IDS.has(requested)) {
+        sessionStorage.removeItem('nh_reports_initial_tab');
+        return requested;
+      }
+    } catch {}
+    return 'daily_cash_book';
+  });
+
+  // Fallback to first permitted tab if user lacks permission for active tab
+  useEffect(() => {
+    if (permittedTabs.length > 0 && !permittedTabs.some(t => t.id === activeReportTab)) {
+      setActiveReportTab(permittedTabs[0].id);
+    }
+  }, [activeReportTab, permittedTabs]);
+
+  // Shared Date & Search Filters
   const [datePreset, setDatePreset] = useState<DatePreset>('all');
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
-  const [networkFilter, setNetworkFilter] = useState<'all' | EasyloadNetwork>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [tableMode, setTableMode] = useState<TableMode>('detailed');
+
+  // Module-Specific Filters
+  const [networkFilter, setNetworkFilter] = useState<'all' | EasyloadNetwork>('all');
+  const [expAccountFilter, setExpAccountFilter] = useState<'all' | ExpenseAccountCategory>('all');
+  const [expUserFilter, setExpUserFilter] = useState<string>('all');
+  const [expTypeFilter, setExpTypeFilter] = useState<string>('all');
+  const [dailyCashTypeFilter, setDailyCashTypeFilter] = useState<string>('all');
+  const [backCashTypeFilter, setBackCashTypeFilter] = useState<string>('all');
+  const [customerStatusFilter, setCustomerStatusFilter] = useState<'all' | 'pending' | 'paid'>('all');
+  const [wholesalerStatusFilter, setWholesalerStatusFilter] = useState<'all' | 'pending' | 'paid'>('all');
+  const [stockStatusFilter, setStockStatusFilter] = useState<'all' | 'low' | 'out' | 'healthy'>('all');
+  const [priceCategoryFilter, setPriceCategoryFilter] = useState<string>('all');
+  const [monthlyYearFilter, setMonthlyYearFilter] = useState<string>('all');
+  const [reminderStatusFilter, setReminderStatusFilter] = useState<
+    'all' | 'pending' | 'overdue' | 'completed' | 'incomplete'
+  >('all');
+  const [reminderTypeFilter, setReminderTypeFilter] = useState<string>('all');
+  const [driveCategoryFilter, setDriveCategoryFilter] = useState<string>('all');
 
   const handlePresetClick = (preset: DatePreset) => {
     setDatePreset(preset);
@@ -126,11 +432,29 @@ export const ReportsView: React.FC = () => {
     setDatePreset('all');
     setFromDate('');
     setToDate('');
-    setNetworkFilter('all');
     setSearchQuery('');
+    setNetworkFilter('all');
+    setExpAccountFilter('all');
+    setExpUserFilter('all');
+    setExpTypeFilter('all');
+    setDailyCashTypeFilter('all');
+    setBackCashTypeFilter('all');
+    setCustomerStatusFilter('all');
+    setWholesalerStatusFilter('all');
+    setStockStatusFilter('all');
+    setPriceCategoryFilter('all');
+    setMonthlyYearFilter('all');
+    setReminderStatusFilter('all');
+    setReminderTypeFilter('all');
+    setDriveCategoryFilter('all');
   };
 
-  const report = useMemo(
+  const effectiveExpUserFilter = isStoreAdmin ? expUserFilter : myUserKey;
+
+  // --------------------------------------------------------------------------
+  // Computed Reports (100% Offline-First, Memoized per active tab + inputs)
+  // --------------------------------------------------------------------------
+  const easyloadPurchaseReport = useMemo(
     () =>
       buildEasyloadPurchaseReport({
         dailyTransactions,
@@ -141,20 +465,204 @@ export const ReportsView: React.FC = () => {
         networkFilter,
         searchQuery
       }),
+    [dailyTransactions, easyloadRecords, easyloadCommissionConfig, fromDate, toDate, networkFilter, searchQuery]
+  );
+
+  const expenseIncomeReport = useMemo(
+    () =>
+      buildExpenseIncomeReport({
+        dailyTransactions,
+        backCashTransactions,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        accountFilter: expAccountFilter,
+        userFilter: effectiveExpUserFilter,
+        expenseTypeFilter: expTypeFilter,
+        searchQuery,
+        includeLegacyCashOut: true
+      }),
     [
       dailyTransactions,
-      easyloadRecords,
-      easyloadCommissionConfig,
+      backCashTransactions,
       fromDate,
       toDate,
-      networkFilter,
+      expAccountFilter,
+      effectiveExpUserFilter,
+      expTypeFilter,
       searchQuery
     ]
   );
 
+  const dailyCashReport = useMemo(
+    () =>
+      buildDailyCashBookReport({
+        dailyTransactions,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        txTypeFilter: dailyCashTypeFilter,
+        searchQuery
+      }),
+    [dailyTransactions, fromDate, toDate, dailyCashTypeFilter, searchQuery]
+  );
+
+  const backCashReport = useMemo(
+    () =>
+      buildBackCashWalletReport({
+        backCashTransactions,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        typeFilter: backCashTypeFilter,
+        searchQuery
+      }),
+    [backCashTransactions, fromDate, toDate, backCashTypeFilter, searchQuery]
+  );
+
+  const easyloadSaleReport = useMemo(
+    () =>
+      buildEasyloadDailySaleReport({
+        easyloadRecords,
+        commissionConfig: easyloadCommissionConfig,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        networkFilter,
+        searchQuery
+      }),
+    [easyloadRecords, easyloadCommissionConfig, fromDate, toDate, networkFilter, searchQuery]
+  );
+
+  const customerKhataReport = useMemo(
+    () =>
+      buildCustomerKhataReport({
+        customers,
+        dailyTransactions,
+        statusFilter: customerStatusFilter,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        searchQuery
+      }),
+    [customers, dailyTransactions, customerStatusFilter, fromDate, toDate, searchQuery]
+  );
+
+  const wholesalerReport = useMemo(
+    () =>
+      buildWholesalerPayablesReport({
+        wholesalers,
+        dailyTransactions,
+        statusFilter: wholesalerStatusFilter,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        searchQuery
+      }),
+    [wholesalers, dailyTransactions, wholesalerStatusFilter, fromDate, toDate, searchQuery]
+  );
+
+  const posSalesReport = useMemo(
+    () =>
+      buildPosSalesReport({
+        dailyTransactions,
+        stockTransactions,
+        bottleItems,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        searchQuery
+      }),
+    [dailyTransactions, stockTransactions, bottleItems, fromDate, toDate, searchQuery]
+  );
+
+  const inventoryReport = useMemo(
+    () =>
+      buildInventoryValuationReport({
+        bottleItems,
+        stockTransactions,
+        stockStatusFilter,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        searchQuery
+      }),
+    [bottleItems, stockTransactions, stockStatusFilter, fromDate, toDate, searchQuery]
+  );
+
+  const priceMarginReport = useMemo(
+    () =>
+      buildPriceMarginSheetReport({
+        bottleItems,
+        categoryFilter: priceCategoryFilter,
+        searchQuery
+      }),
+    [bottleItems, priceCategoryFilter, searchQuery]
+  );
+
+  const monthlyAnalyticsReport = useMemo(
+    () =>
+      buildMonthlyAnalyticsReport({
+        dailyTransactions,
+        backCashTransactions,
+        easyloadRecords,
+        commissionConfig: easyloadCommissionConfig,
+        yearFilter: monthlyYearFilter
+      }),
+    [dailyTransactions, backCashTransactions, easyloadRecords, easyloadCommissionConfig, monthlyYearFilter]
+  );
+
+  const remindersReport = useMemo(
+    () =>
+      buildRemindersFollowUpReport({
+        reminders,
+        statusFilter: reminderStatusFilter,
+        typeFilter: reminderTypeFilter,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        searchQuery
+      }),
+    [reminders, reminderStatusFilter, reminderTypeFilter, fromDate, toDate, searchQuery]
+  );
+
+  const auditLogsReport = useMemo(
+    () =>
+      buildAuditLogsReport({
+        editHistory,
+        deletedHistory,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        searchQuery
+      }),
+    [editHistory, deletedHistory, fromDate, toDate, searchQuery]
+  );
+
+  const staffPerfReport = useMemo(
+    () =>
+      buildStaffPerformanceReport({
+        staffAccounts,
+        dailyTransactions,
+        backCashTransactions,
+        stockTransactions,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        searchQuery
+      }),
+    [staffAccounts, dailyTransactions, backCashTransactions, stockTransactions, fromDate, toDate, searchQuery]
+  );
+
+  const driveVaultReceipts = useMemo(() => {
+    const shopId = currentShop?.id || currentUser?.shopId || 'default_shop';
+    return loadLocalShopReceipts(shopId);
+  }, [currentShop?.id, currentUser?.shopId, activeReportTab]);
+
+  const driveVaultReport = useMemo(
+    () =>
+      buildDriveVaultLogReport({
+        receipts: driveVaultReceipts,
+        categoryFilter: driveCategoryFilter,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        searchQuery
+      }),
+    [driveVaultReceipts, driveCategoryFilter, fromDate, toDate, searchQuery]
+  );
+
   const dateRateLabels = useMemo(() => {
     const map = new Map<string, Set<number>>();
-    for (const entry of report.entries) {
+    for (const entry of easyloadPurchaseReport.entries) {
       let set = map.get(entry.date);
       if (!set) {
         set = new Set<number>();
@@ -169,20 +677,152 @@ export const ReportsView: React.FC = () => {
         sorted.length === 1 ? `${sorted[0]}%` : `${sorted[0]}%–${sorted[sorted.length - 1]}%`;
     });
     return labels;
-  }, [report.entries]);
+  }, [easyloadPurchaseReport.entries]);
 
   const hasActiveFilters =
-    datePreset !== 'all' || Boolean(fromDate) || Boolean(toDate) || networkFilter !== 'all' || Boolean(searchQuery.trim());
+    datePreset !== 'all' ||
+    Boolean(fromDate) ||
+    Boolean(toDate) ||
+    networkFilter !== 'all' ||
+    dailyCashTypeFilter !== 'all' ||
+    backCashTypeFilter !== 'all' ||
+    customerStatusFilter !== 'all' ||
+    wholesalerStatusFilter !== 'all' ||
+    stockStatusFilter !== 'all' ||
+    priceCategoryFilter !== 'all' ||
+    reminderStatusFilter !== 'all' ||
+    reminderTypeFilter !== 'all' ||
+    driveCategoryFilter !== 'all' ||
+    Boolean(searchQuery.trim());
+
+  const activeTabHasRows = useMemo(() => {
+    switch (activeReportTab) {
+      case 'daily_cash_book':
+        return dailyCashReport.entries.length > 0;
+      case 'back_cash_wallet':
+        return backCashReport.entries.length > 0;
+      case 'easyload_purchase':
+        return easyloadPurchaseReport.entries.length > 0;
+      case 'easyload_sale':
+        return easyloadSaleReport.rows.length > 0;
+      case 'expense_income':
+        return expenseIncomeReport.expenses.length > 0 || expenseIncomeReport.incomes.length > 0;
+      case 'customer_khata':
+        return customerKhataReport.bills.length > 0 || customerKhataReport.recoveryHistory.length > 0;
+      case 'wholesaler_payables':
+        return wholesalerReport.bills.length > 0 || wholesalerReport.paymentHistory.length > 0;
+      case 'pos_sales':
+        return posSalesReport.invoices.length > 0 || posSalesReport.topItems.length > 0;
+      case 'inventory_valuation':
+        return inventoryReport.items.length > 0 || inventoryReport.movements.length > 0;
+      case 'price_margin':
+        return priceMarginReport.items.length > 0;
+      case 'monthly_analytics':
+        return monthlyAnalyticsReport.months.length > 0;
+      case 'reminders_followup':
+        return remindersReport.items.length > 0;
+      case 'audit_logs':
+        return auditLogsReport.edits.length > 0 || auditLogsReport.deletes.length > 0;
+      case 'staff_performance':
+        return staffPerfReport.rows.length > 0;
+      case 'drive_vault_log':
+        return driveVaultReport.receipts.length > 0;
+      default:
+        return false;
+    }
+  }, [
+    activeReportTab,
+    dailyCashReport,
+    backCashReport,
+    easyloadPurchaseReport,
+    easyloadSaleReport,
+    expenseIncomeReport,
+    customerKhataReport,
+    wholesalerReport,
+    posSalesReport,
+    inventoryReport,
+    priceMarginReport,
+    monthlyAnalyticsReport,
+    remindersReport,
+    auditLogsReport,
+    staffPerfReport,
+    driveVaultReport
+  ]);
 
   const handleExportCsv = () => {
-    if (report.entries.length === 0) return;
-    const csv = buildEasyloadPurchaseCsv(report.entries);
+    if (!activeTabHasRows) return;
+    const dateStamp = formatLocalDate(new Date());
+    let csv = '';
+    let filename = `nh-pos-report-${dateStamp}.csv`;
+
+    switch (activeReportTab) {
+      case 'daily_cash_book':
+        csv = buildDailyCashBookCsv(dailyCashReport);
+        filename = `daily-cash-book-${dateStamp}.csv`;
+        break;
+      case 'back_cash_wallet':
+        csv = buildBackCashWalletCsv(backCashReport);
+        filename = `back-cash-wallet-${dateStamp}.csv`;
+        break;
+      case 'easyload_purchase':
+        csv = buildEasyloadPurchaseCsv(easyloadPurchaseReport.entries);
+        filename = `easyload-purchase-report-${dateStamp}.csv`;
+        break;
+      case 'easyload_sale':
+        csv = buildEasyloadDailySaleCsv(easyloadSaleReport);
+        filename = `easyload-daily-sale-${dateStamp}.csv`;
+        break;
+      case 'expense_income':
+        csv = buildExpenseIncomeCsv(expenseIncomeReport);
+        filename = `expense-income-report-${dateStamp}.csv`;
+        break;
+      case 'customer_khata':
+        csv = buildCustomerKhataCsv(customerKhataReport);
+        filename = `customer-udhar-khata-${dateStamp}.csv`;
+        break;
+      case 'wholesaler_payables':
+        csv = buildWholesalerPayablesCsv(wholesalerReport);
+        filename = `wholesaler-payables-${dateStamp}.csv`;
+        break;
+      case 'pos_sales':
+        csv = buildPosSalesCsv(posSalesReport);
+        filename = `pos-counter-sales-${dateStamp}.csv`;
+        break;
+      case 'inventory_valuation':
+        csv = buildInventoryValuationCsv(inventoryReport);
+        filename = `inventory-valuation-${dateStamp}.csv`;
+        break;
+      case 'price_margin':
+        csv = buildPriceMarginSheetCsv(priceMarginReport);
+        filename = `items-price-margin-${dateStamp}.csv`;
+        break;
+      case 'monthly_analytics':
+        csv = buildMonthlyAnalyticsCsv(monthlyAnalyticsReport);
+        filename = `monthly-analytics-${dateStamp}.csv`;
+        break;
+      case 'reminders_followup':
+        csv = buildRemindersFollowUpCsv(remindersReport);
+        filename = `reminders-followup-${dateStamp}.csv`;
+        break;
+      case 'audit_logs':
+        csv = buildAuditLogsCsv(auditLogsReport);
+        filename = `audit-edit-deleted-logs-${dateStamp}.csv`;
+        break;
+      case 'staff_performance':
+        csv = buildStaffPerformanceCsv(staffPerfReport);
+        filename = `staff-activity-performance-${dateStamp}.csv`;
+        break;
+      case 'drive_vault_log':
+        csv = buildDriveVaultLogCsv(driveVaultReport);
+        filename = `drive-receipt-vault-log-${dateStamp}.csv`;
+        break;
+    }
+
     const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    const dateStamp = formatLocalDate(new Date());
     link.href = url;
-    link.download = `easyload-purchase-report-${dateStamp}.csv`;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -196,10 +836,19 @@ export const ReportsView: React.FC = () => {
   };
 
   const shopTitle = currentShop?.shop_name || currentUser?.shopName || 'NH POS Shop';
+  const activeTabMeta = ALL_REPORT_TABS.find(t => t.id === activeReportTab);
+
+  // Use shared Date + Search bar for tabs that consume fromDate/toDate/searchQuery
+  // (exclude easyload_purchase, expense_income which have custom bars, and monthly_analytics which uses yearFilter only)
+  const showSharedFilterBar =
+    activeReportTab !== 'easyload_purchase' &&
+    activeReportTab !== 'expense_income' &&
+    activeReportTab !== 'monthly_analytics';
+  const showSharedDateControls = activeReportTab !== 'price_margin';
 
   return (
     <div className="space-y-4 pb-16">
-      {/* Top Bar */}
+      {/* Top Bar + Multi-Module Report Directory */}
       <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -219,7 +868,7 @@ export const ReportsView: React.FC = () => {
                 </h1>
               </div>
               <p className="text-xs text-slate-500 mt-0.5 truncate">
-                {shopTitle} · Complete date-wise &amp; network-wise business reports
+                {shopTitle} · {permittedTabs.length} offline reports · 0 extra server reads
               </p>
             </div>
           </div>
@@ -227,7 +876,7 @@ export const ReportsView: React.FC = () => {
           <div className="flex items-center gap-2 shrink-0 print:hidden">
             <button
               type="button"
-              disabled={report.entries.length === 0}
+              disabled={!activeTabHasRows}
               onClick={handleExportCsv}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
@@ -236,7 +885,7 @@ export const ReportsView: React.FC = () => {
             </button>
             <button
               type="button"
-              disabled={report.entries.length === 0}
+              disabled={!activeTabHasRows}
               onClick={handlePrint}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
@@ -246,29 +895,197 @@ export const ReportsView: React.FC = () => {
           </div>
         </div>
 
-        {/* Central Report Directory Tabs (Extensible Hub for All Shop Reports) */}
-        <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-2 overflow-x-auto print:hidden">
-          <button
-            type="button"
-            onClick={() => setActiveReportTab('easyload_purchase')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
-              activeReportTab === 'easyload_purchase'
-                ? 'bg-emerald-600 text-white border-emerald-600'
-                : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
-            }`}
-          >
-            <Smartphone className="w-3.5 h-3.5" />
-            <span>EasyLoad Purchase Report (ایزی لوڈ خریداری)</span>
-          </button>
+        {/* Print Heading */}
+        <div className="hidden print:block mt-3 pt-2 border-t border-slate-200">
+          <div className="text-sm font-bold text-slate-900">{activeTabMeta?.label}</div>
+          <div className="text-xs text-slate-500">
+            Range: {fromDate || toDate ? `${fromDate || 'Start'} → ${toDate || 'Today'}` : 'All Dates'}
+          </div>
+        </div>
+
+        {/* All 15 Reports Switcher (Responsive Scroll + Quick Select on Mobile) */}
+        <div className="mt-4 pt-3 border-t border-slate-100 space-y-2 print:hidden">
+          <div className="sm:hidden">
+            <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+              Select Report ({permittedTabs.length} Available)
+            </label>
+            <select
+              value={activeReportTab}
+              onChange={e => setActiveReportTab(e.target.value as ReportTabId)}
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-900"
+            >
+              {permittedTabs.map(tab => (
+                <option key={tab.id} value={tab.id}>
+                  {tab.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="hidden sm:flex flex-wrap items-center gap-1.5">
+            {permittedTabs.map(tab => {
+              const Icon = tab.icon;
+              const isActive = activeReportTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveReportTab(tab.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+                    isActive
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tab.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 
-      {/* EasyLoad Purchase Report */}
+      {/* Shared Date Presets + Custom Dates + Search Bar */}
+      {showSharedFilterBar && (
+        <section className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 print:hidden">
+          {showSharedDateControls ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {(
+                  [
+                    { id: 'all', label: 'All Dates' },
+                    { id: 'today', label: 'Today' },
+                    { id: '7d', label: 'Last 7 Days' },
+                    { id: 'month', label: 'This Month' },
+                    { id: 'last_month', label: 'Last Month' }
+                  ] as const
+                ).map(p => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handlePresetClick(p.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      datePreset === p.id
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            hasActiveFilters && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
+              </div>
+            )
+          )}
+
+          <div
+            className={`grid grid-cols-1 gap-2.5 ${
+              showSharedDateControls ? 'sm:grid-cols-3' : 'sm:grid-cols-1'
+            }`}
+          >
+            {showSharedDateControls && (
+              <>
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1 mb-1">
+                    <Calendar className="w-3 h-3" />
+                    <span>From Date</span>
+                  </span>
+                  <input
+                    type="date"
+                    value={fromDate}
+                    onChange={e => {
+                      setFromDate(e.target.value);
+                      setDatePreset('custom');
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs font-mono text-slate-800 focus:outline-none focus:border-emerald-500"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1 mb-1">
+                    <Calendar className="w-3 h-3" />
+                    <span>To Date</span>
+                  </span>
+                  <input
+                    type="date"
+                    value={toDate}
+                    onChange={e => {
+                      setToDate(e.target.value);
+                      setDatePreset('custom');
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs font-mono text-slate-800 focus:outline-none focus:border-emerald-500"
+                  />
+                </label>
+              </>
+            )}
+
+            <label className="block">
+              <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1 mb-1">
+                <Search className="w-3 h-3" />
+                <span>Search Name / Note / Amount</span>
+              </span>
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="Name, phone, invoice, note..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-emerald-500"
+              />
+            </label>
+          </div>
+        </section>
+      )}
+
+      {/* 1.1 Daily Cash Book */}
+      {activeReportTab === 'daily_cash_book' && (
+        <DailyCashBookSection
+          report={dailyCashReport}
+          txTypeFilter={dailyCashTypeFilter}
+          onTxTypeFilterChange={setDailyCashTypeFilter}
+          onResetFilters={handleResetFilters}
+          hasActiveFilters={hasActiveFilters || dailyCashTypeFilter !== 'all'}
+        />
+      )}
+
+      {/* 1.2 Back Cash & Wallet */}
+      {activeReportTab === 'back_cash_wallet' && (
+        <BackCashWalletSection
+          report={backCashReport}
+          typeFilter={backCashTypeFilter}
+          onTypeFilterChange={setBackCashTypeFilter}
+          onResetFilters={handleResetFilters}
+          hasActiveFilters={hasActiveFilters || backCashTypeFilter !== 'all'}
+        />
+      )}
+
+      {/* EasyLoad Purchase Report (Existing) */}
       {activeReportTab === 'easyload_purchase' && (
         <>
-          {/* Filters Panel */}
           <section className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 print:hidden">
-            {/* Quick Date Presets */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                 {(
@@ -307,7 +1124,6 @@ export const ReportsView: React.FC = () => {
               )}
             </div>
 
-            {/* Custom Date Range + Search */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <label className="block">
                 <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1 mb-1">
@@ -356,7 +1172,6 @@ export const ReportsView: React.FC = () => {
               </label>
             </div>
 
-            {/* Network Segmented Filter + View Switcher */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pt-1">
               <div className="flex items-center gap-1.5 overflow-x-auto">
                 <button
@@ -417,136 +1232,52 @@ export const ReportsView: React.FC = () => {
             </div>
           </section>
 
-          {/* Grand Summary Metrics Strip */}
           <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="bg-white rounded-2xl border border-slate-200 p-3.5">
-              <div className="text-[11px] font-semibold text-slate-500">
-                Total Cash Paid (نقد ادا)
-              </div>
+              <div className="text-[11px] font-semibold text-slate-500">Total Cash Paid (نقد ادا)</div>
               <div className="text-base sm:text-lg font-bold font-mono tabular-nums text-slate-900 mt-1">
-                {formatRs(report.grandTotals.totalPaid)}
+                {formatRs(easyloadPurchaseReport.grandTotals.totalPaid)}
               </div>
             </div>
-
             <div className="bg-white rounded-2xl border border-slate-200 p-3.5">
-              <div className="text-[11px] font-semibold text-slate-500">
-                SIM Balance Received (کل لوڈ)
-              </div>
+              <div className="text-[11px] font-semibold text-slate-500">SIM Balance Received (کل لوڈ)</div>
               <div className="text-base sm:text-lg font-bold font-mono tabular-nums text-emerald-700 mt-1">
-                {formatRs(report.grandTotals.totalReceived)}
+                {formatRs(easyloadPurchaseReport.grandTotals.totalReceived)}
               </div>
             </div>
-
             <div className="bg-white rounded-2xl border border-slate-200 p-3.5">
               <div className="text-[11px] font-semibold text-slate-500">
-                Commission Earned ({report.grandTotals.rateSummaryLabel})
+                Commission Earned ({easyloadPurchaseReport.grandTotals.rateSummaryLabel})
               </div>
               <div className="text-base sm:text-lg font-bold font-mono tabular-nums text-amber-700 mt-1">
-                {formatRs(report.grandTotals.totalCommission)}
+                {formatRs(easyloadPurchaseReport.grandTotals.totalCommission)}
               </div>
-              {report.grandTotals.hasMixedRates && (
-                <div className="text-[10.5px] font-mono text-slate-400 mt-0.5">
-                  Avg {report.grandTotals.effectiveCommissionPercent}%
-                </div>
-              )}
             </div>
-
             <div className="bg-white rounded-2xl border border-slate-200 p-3.5">
-              <div className="text-[11px] font-semibold text-slate-500">
-                Entries / Active Days
-              </div>
+              <div className="text-[11px] font-semibold text-slate-500">Entries / Active Days</div>
               <div className="text-base sm:text-lg font-bold font-mono tabular-nums text-slate-900 mt-1">
-                {report.grandTotals.totalEntries}{' '}
+                {easyloadPurchaseReport.grandTotals.totalEntries}{' '}
                 <span className="text-xs font-sans font-medium text-slate-500">
-                  / {report.grandTotals.activeDays}d
+                  / {easyloadPurchaseReport.grandTotals.activeDays}d
                 </span>
               </div>
             </div>
           </section>
 
-          {/* 4-Network Breakdown Table Strip */}
-          <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                Network-Wise Breakdown (نیٹ ورک کے مطابق خریداری)
-              </h2>
-              <span className="text-[11px] font-mono text-slate-400">
-                {fromDate || toDate ? `${fromDate || 'Start'} → ${toDate || 'Today'}` : 'All Dates'}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
-              {EASYLOAD_NETWORKS.map(net => {
-                const meta = NETWORK_META[net];
-                const tot = report.networkTotals[net];
-                return (
-                  <div key={net} className="p-3.5 space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`text-xs font-bold ${meta.textClass}`}>
-                        {meta.label}
-                      </span>
-                      <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                        {tot.count}x
-                      </span>
-                    </div>
-                    <div className="text-sm font-bold font-mono tabular-nums text-slate-900">
-                      {formatRs(tot.received)}
-                    </div>
-                    <div className="text-[11px] font-mono tabular-nums text-slate-500 flex items-center justify-between">
-                      <span>Paid: {formatRs(tot.paid)}</span>
-                    </div>
-                    <div className="text-[11px] font-mono tabular-nums text-emerald-700">
-                      Comm: +{formatRs(tot.commission)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Data Grid Section */}
           <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-slate-900">
                 {tableMode === 'detailed'
-                  ? `EasyLoad Purchase History (${report.entries.length})`
-                  : `Date-Wise Purchase Summary (${report.dateSummaries.length} days)`}
+                  ? `EasyLoad Purchase History (${easyloadPurchaseReport.entries.length})`
+                  : `Date-Wise Purchase Summary (${easyloadPurchaseReport.dateSummaries.length} days)`}
               </h2>
-              <span className="text-[11px] text-slate-500">
-                {tableMode === 'detailed'
-                  ? 'Har purchase entry ki mukammal detail'
-                  : 'Har tareekh ka network-wise total'}
-              </span>
             </div>
 
-            {report.entries.length === 0 ? (
+            {easyloadPurchaseReport.entries.length === 0 ? (
               <div className="p-8 text-center space-y-3">
                 <p className="text-sm font-semibold text-slate-700">
-                  {hasActiveFilters
-                    ? 'Is filter ya date range mein koi EasyLoad purchase entry nahi mili.'
-                    : 'Abhi tak koi EasyLoad purchase entry record nahi hui.'}
+                  No EasyLoad purchase entries found.
                 </p>
-                <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  Daily Cash Book mein ja kar EasyLoad Purchase darj karein — har entry ki date-wise aur network-wise report yahan automatically show hogi.
-                </p>
-                <div className="flex items-center justify-center gap-2 pt-1">
-                  {hasActiveFilters ? (
-                    <button
-                      type="button"
-                      onClick={handleResetFilters}
-                      className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer transition-colors"
-                    >
-                      Reset Filters
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setActiveView('daily_cash')}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition-colors"
-                    >
-                      Open Daily Cash Book
-                    </button>
-                  )}
-                </div>
               </div>
             ) : tableMode === 'detailed' ? (
               <div className="overflow-x-auto">
@@ -564,7 +1295,7 @@ export const ReportsView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {report.entries.map(row => {
+                    {easyloadPurchaseReport.entries.map(row => {
                       const meta = NETWORK_META[row.network];
                       return (
                         <tr key={row.id} className="hover:bg-slate-50/80 transition-colors">
@@ -572,9 +1303,7 @@ export const ReportsView: React.FC = () => {
                             {row.date}
                           </td>
                           <td className="py-2.5 px-3.5 whitespace-nowrap">
-                            <span className={`font-bold ${meta.textClass}`}>
-                              {meta.label}
-                            </span>
+                            <span className={`font-bold ${meta.textClass}`}>{meta.label}</span>
                           </td>
                           <td className="py-2.5 px-3.5 text-right font-mono font-semibold tabular-nums text-slate-600 whitespace-nowrap">
                             {row.commissionPercent}%
@@ -588,7 +1317,7 @@ export const ReportsView: React.FC = () => {
                           <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-amber-700 whitespace-nowrap">
                             +{formatRs(row.commissionEarned)}
                           </td>
-                          <td className="py-2.5 px-3.5 text-slate-600 max-w-[200px] truncate" title={row.note || '-'}>
+                          <td className="py-2.5 px-3.5 text-slate-600 max-w-[200px] truncate">
                             {row.note || '—'}
                           </td>
                           <td className="py-2.5 px-3.5 text-slate-500 whitespace-nowrap">
@@ -598,23 +1327,6 @@ export const ReportsView: React.FC = () => {
                       );
                     })}
                   </tbody>
-                  <tfoot>
-                    <tr className="bg-slate-50 border-t border-slate-200 text-xs font-bold text-slate-900">
-                      <td className="py-2.5 px-3.5" colSpan={3}>
-                        Total ({report.grandTotals.totalEntries}) · {report.grandTotals.rateSummaryLabel}
-                      </td>
-                      <td className="py-2.5 px-3.5 text-right font-mono tabular-nums whitespace-nowrap">
-                        {formatRs(report.grandTotals.totalPaid)}
-                      </td>
-                      <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
-                        {formatRs(report.grandTotals.totalReceived)}
-                      </td>
-                      <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-amber-700 whitespace-nowrap">
-                        +{formatRs(report.grandTotals.totalCommission)}
-                      </td>
-                      <td colSpan={2} />
-                    </tr>
-                  </tfoot>
                 </table>
               </div>
             ) : (
@@ -634,36 +1346,33 @@ export const ReportsView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {report.dateSummaries.map(day => (
+                    {easyloadPurchaseReport.dateSummaries.map(day => (
                       <tr key={day.date} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-2.5 px-3.5 font-mono font-semibold tabular-nums text-slate-800 whitespace-nowrap">
                           {day.date}
-                          <span className="ml-1.5 text-[10px] font-normal text-slate-400">
-                            ({day.count})
-                          </span>
                         </td>
-                        <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-slate-700">
                           {day.jazz > 0 ? formatRs(day.jazz) : '—'}
                         </td>
-                        <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-slate-700">
                           {day.telenor > 0 ? formatRs(day.telenor) : '—'}
                         </td>
-                        <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-slate-700">
                           {day.zong > 0 ? formatRs(day.zong) : '—'}
                         </td>
-                        <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-slate-700">
                           {day.ufone > 0 ? formatRs(day.ufone) : '—'}
                         </td>
-                        <td className="py-2.5 px-3.5 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                        <td className="py-2.5 px-3.5 text-right font-mono font-semibold tabular-nums text-slate-900">
                           {formatRs(day.totalPaid)}
                         </td>
-                        <td className="py-2.5 px-3.5 text-right font-mono font-bold tabular-nums text-emerald-700 whitespace-nowrap">
+                        <td className="py-2.5 px-3.5 text-right font-mono font-bold tabular-nums text-emerald-700">
                           {formatRs(day.totalReceived)}
                         </td>
-                        <td className="py-2.5 px-3.5 text-right font-mono font-semibold tabular-nums text-slate-600 whitespace-nowrap">
-                          {dateRateLabels[day.date] || report.grandTotals.rateSummaryLabel}
+                        <td className="py-2.5 px-3.5 text-right font-mono font-semibold tabular-nums text-slate-600">
+                          {dateRateLabels[day.date] || easyloadPurchaseReport.grandTotals.rateSummaryLabel}
                         </td>
-                        <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-amber-700 whitespace-nowrap">
+                        <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-amber-700">
                           +{formatRs(day.totalCommission)}
                         </td>
                       </tr>
@@ -674,6 +1383,133 @@ export const ReportsView: React.FC = () => {
             )}
           </section>
         </>
+      )}
+
+      {/* 1.3 EasyLoad Daily Sale & Commission */}
+      {activeReportTab === 'easyload_sale' && (
+        <EasyloadDailySaleSection
+          report={easyloadSaleReport}
+          networkFilter={networkFilter}
+          onNetworkFilterChange={setNetworkFilter}
+          onResetFilters={handleResetFilters}
+          hasActiveFilters={hasActiveFilters}
+        />
+      )}
+
+      {/* Expense & Income Report (Existing) */}
+      {activeReportTab === 'expense_income' && (
+        <ExpenseIncomeReportSection
+          report={expenseIncomeReport}
+          datePreset={datePreset}
+          fromDate={fromDate}
+          toDate={toDate}
+          accountFilter={expAccountFilter}
+          userFilter={effectiveExpUserFilter}
+          expenseTypeFilter={expTypeFilter}
+          searchQuery={searchQuery}
+          isStoreAdmin={isStoreAdmin}
+          currentUserLabel={`${currentUser?.name || currentUser?.username || 'Staff'} (${currentUser?.role || 'user'})`}
+          onPresetClick={handlePresetClick}
+          onFromDateChange={val => {
+            setDatePreset('custom');
+            setFromDate(val);
+          }}
+          onToDateChange={val => {
+            setDatePreset('custom');
+            setToDate(val);
+          }}
+          onAccountFilterChange={setExpAccountFilter}
+          onUserFilterChange={setExpUserFilter}
+          onExpenseTypeFilterChange={setExpTypeFilter}
+          onSearchQueryChange={setSearchQuery}
+          onResetFilters={handleResetFilters}
+        />
+      )}
+
+      {/* 1.4 Customer Udhar Khata */}
+      {activeReportTab === 'customer_khata' && (
+        <CustomerKhataSection
+          report={customerKhataReport}
+          statusFilter={customerStatusFilter}
+          onStatusFilterChange={setCustomerStatusFilter}
+          onResetFilters={handleResetFilters}
+          hasActiveFilters={hasActiveFilters || customerStatusFilter !== 'all'}
+        />
+      )}
+
+      {/* 1.5 Wholesaler Payables */}
+      {activeReportTab === 'wholesaler_payables' && (
+        <WholesalerPayablesSection
+          report={wholesalerReport}
+          statusFilter={wholesalerStatusFilter}
+          onStatusFilterChange={setWholesalerStatusFilter}
+          onResetFilters={handleResetFilters}
+          hasActiveFilters={hasActiveFilters || wholesalerStatusFilter !== 'all'}
+        />
+      )}
+
+      {/* 1.6 POS Counter Sales */}
+      {activeReportTab === 'pos_sales' && (
+        <PosSalesSection
+          report={posSalesReport}
+          onResetFilters={handleResetFilters}
+          hasActiveFilters={hasActiveFilters}
+        />
+      )}
+
+      {/* 1.7 Bottle Stock & Inventory Valuation */}
+      {activeReportTab === 'inventory_valuation' && (
+        <InventoryValuationSection
+          report={inventoryReport}
+          stockStatusFilter={stockStatusFilter}
+          onStockStatusFilterChange={setStockStatusFilter}
+        />
+      )}
+
+      {/* 1.8 Items Price List & Margin Sheet */}
+      {activeReportTab === 'price_margin' && (
+        <PriceMarginSheetSection
+          report={priceMarginReport}
+          categoryFilter={priceCategoryFilter}
+          onCategoryFilterChange={setPriceCategoryFilter}
+        />
+      )}
+
+      {/* 1.9 Monthly Analytics */}
+      {activeReportTab === 'monthly_analytics' && (
+        <MonthlyAnalyticsSection
+          report={monthlyAnalyticsReport}
+          yearFilter={monthlyYearFilter}
+          onYearFilterChange={setMonthlyYearFilter}
+        />
+      )}
+
+      {/* 1.10 Reminders Follow-Up */}
+      {activeReportTab === 'reminders_followup' && (
+        <RemindersFollowUpSection
+          report={remindersReport}
+          statusFilter={reminderStatusFilter}
+          onStatusFilterChange={setReminderStatusFilter}
+          typeFilter={reminderTypeFilter}
+          onTypeFilterChange={setReminderTypeFilter}
+        />
+      )}
+
+      {/* 1.11 Audit, Edit History & Deleted Logs */}
+      {activeReportTab === 'audit_logs' && <AuditLogsSection report={auditLogsReport} />}
+
+      {/* 1.12 Staff Activity & Counter Performance */}
+      {activeReportTab === 'staff_performance' && (
+        <StaffPerformanceSection report={staffPerfReport} />
+      )}
+
+      {/* 1.13 Google Drive Receipt Vault Log */}
+      {activeReportTab === 'drive_vault_log' && (
+        <DriveVaultLogSection
+          report={driveVaultReport}
+          categoryFilter={driveCategoryFilter}
+          onCategoryFilterChange={setDriveCategoryFilter}
+        />
       )}
     </div>
   );

@@ -41,6 +41,18 @@ export const WhatsNewModal: React.FC = () => {
             </p>
             <ul className="text-xs text-slate-700 space-y-3 list-disc pl-4 leading-relaxed">
               <li>
+                <span className="font-bold text-slate-900">Expenses Manager &amp; Income/Expense Reports (Shop Cash vs Back Cash):</span> Dedicated <strong>Expenses (اخراجات)</strong> screen where Admin and Staff can record expenses separately under <strong>Shop Cash</strong> or <strong>Back Cash</strong> (account selector right at the top before Expense Type + custom types), with separate, user-wise, and merged Grand Total reports in Reports Center.
+              </li>
+              <li>
+                <span className="font-bold text-slate-900">Complete All-Modules Reports Suite (15/15 Reports):</span> Added Daily Cash Book, Back Cash &amp; Wallet, EasyLoad Purchase &amp; Sale, Expense &amp; Income, Customer Udhar Khata, Wholesaler Payables, POS Counter Sales, Bottle Stock Valuation, Price Margin Sheet, Monthly Bachat Analytics, Reminders Follow-Up, Audit Logs, Staff Activity, and Drive Vault Log with CSV &amp; Print support.
+              </li>
+              <li>
+                <span className="font-bold text-slate-900">All-Browser PWA Install &amp; Cross-Device Responsive UI:</span> Fixed iPhone Safari/Chrome Home Screen install guide, Android/Desktop 1-click PWA install, and cross-device <code>DateNavigator</code> layout so date arrows never overlap on iPhone or Android.
+              </li>
+              <li>
+                <span className="font-bold text-slate-900">Khata Reversal Guard, Admin Password Reveal, Loan Banks &amp; 90-Day Archive:</span> Added pre-reversal validation guard on delete/restore, encrypted Admin-only Staff password reveal, Google Drive Loan Repayment custom banks (Akhuwat, Kashf, Halan + custom), and Super Admin 90-day Delete Entries archive.
+              </li>
+              <li>
                 <span className="font-bold text-slate-900">Date-Wise Set Commissions (Shop Cash 8% &amp; EasyLoad 2.4%):</span> Admins can now customize Shop Cash Commission (default 8%) and per-network EasyLoad rates (Jazz, Telenor, Zong, Ufone — default 2.4%) directly inside EasyLoad Ledger with <strong>From Date Onward</strong> (auto carry-forward while keeping earlier dates safe), <strong>Single Date</strong>, and <strong>All Dates</strong> modes, synced live to Dashboard Profit Report, Daily Cash, Reports, CSV &amp; Print.
               </li>
               <li>
@@ -92,7 +104,7 @@ export const WhatsNewModal: React.FC = () => {
                 <span className="font-bold text-slate-900">Super Admin Master Portal &amp; Server Core:</span> Secure master control with Netlify Functions (`authCore.js`), PBKDF2-SHA256 password encryption, live multi-shop database management, and module controls.
               </li>
               <li>
-                <span className="font-bold text-slate-900">Progressive Web App (PWA v17.3.1):</span> Enhanced offline caching, fast background updates, and full compatibility across AI Studio, GitHub Pages, and Netlify.
+                <span className="font-bold text-slate-900">Progressive Web App (PWA {appVersion}):</span> Enhanced offline caching, fast background updates, iPhone/Android/Desktop install support, and full compatibility across AI Studio, GitHub Pages, and Netlify.
               </li>
             </ul>
           </div>

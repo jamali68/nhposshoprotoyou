@@ -117,6 +117,41 @@
         "startedAt": { "type": "string", "maxLength": 64 },
         "endsAt": { "type": "string", "maxLength": 64 }
       }
+    },
+    "PermanentDeleteArchiveEntry": {
+      "title": "PermanentDeleteArchiveEntry",
+      "description": "Super Admin 90-day append-only archive of permanently deleted shop records (zero credentials stored)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
+        "shop_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
+        "shop_name": { "type": "string", "maxLength": 200 },
+        "owner_name": { "type": "string", "maxLength": 160 },
+        "owner_email": { "type": "string", "maxLength": 160 },
+        "original_id": { "type": "string", "maxLength": 128 },
+        "deleted_log_id": { "type": "string", "maxLength": 128 },
+        "source": {
+          "type": "string",
+          "enum": ["shop_cash", "back_cash", "wholesaler_khata", "customer_khata", "bottle_item", "staff_account", "reminder", "other"]
+        },
+        "type": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 2000 },
+        "transaction_date": { "type": "string", "maxLength": 32 },
+        "party_type": { "type": "string", "enum": ["customer", "wholesaler", "none"] },
+        "bill_id": { "type": "string", "maxLength": 128 },
+        "originally_deleted_by": { "type": "string", "maxLength": 160 },
+        "originally_deleted_at": { "type": "string", "maxLength": 64 },
+        "permanently_deleted_by": { "type": "string", "maxLength": 160 },
+        "permanently_deleted_by_role": { "type": "string", "maxLength": 40 },
+        "permanently_deleted_at": { "type": "string", "maxLength": 64 },
+        "permanently_deleted_at_ms": { "type": "number" },
+        "expires_at": { "type": "string", "maxLength": 64 },
+        "expires_at_ms": { "type": "number" },
+        "retention_days": { "type": "number" },
+        "extra_summary": { "type": "string", "maxLength": 4000 }
+      },
+      "required": ["id", "shop_id", "source", "type", "amount", "permanently_deleted_at_ms", "expires_at_ms"]
     }
   },
   "firestore": {
@@ -159,6 +194,10 @@
     "/auth_audit_logs/{logId}": {
       "schema": "ShopLedgerRecord",
       "description": "Append-only authentication audit logs readable and manageable only by Super Admin"
+    },
+    "/super_admin_deleted_entries/{entryId}": {
+      "schema": "PermanentDeleteArchiveEntry",
+      "description": "90-day append-only archive of permanently deleted entries across active shops; readable and manageable strictly by Super Admin"
     }
   }
 }

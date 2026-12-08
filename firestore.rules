@@ -387,6 +387,48 @@ service cloud.firestore {
         && (!('success' in data) || data.success is bool);
     }
 
+    function isValidPermanentDeleteArchiveData(data) {
+      return isValidPayload(28)
+        && hasNoEscalatedRole(data)
+        && !('password' in data)
+        && !('passwordHash' in data)
+        && !('passwordSalt' in data)
+        && !('passwordCipher' in data)
+        && ('id' in data && data.id is string && isValidId(data.id))
+        && ('shop_id' in data && data.shop_id is string && isValidId(data.shop_id))
+        && ('source' in data && data.source in [
+          'shop_cash',
+          'back_cash',
+          'wholesaler_khata',
+          'customer_khata',
+          'bottle_item',
+          'staff_account',
+          'reminder',
+          'other'
+        ])
+        && ('type' in data && data.type is string && data.type.size() >= 1 && data.type.size() <= 80)
+        && ('amount' in data && data.amount is number)
+        && ('permanently_deleted_at_ms' in data && data.permanently_deleted_at_ms is number && data.permanently_deleted_at_ms > 0)
+        && ('expires_at_ms' in data && data.expires_at_ms is number && data.expires_at_ms > data.permanently_deleted_at_ms)
+        && isOptionalBoundedString(data, 'shop_name', 200)
+        && isOptionalBoundedString(data, 'owner_name', 160)
+        && isOptionalBoundedString(data, 'owner_email', 160)
+        && isOptionalBoundedString(data, 'original_id', 128)
+        && isOptionalBoundedString(data, 'deleted_log_id', 128)
+        && isOptionalBoundedString(data, 'note', 2000)
+        && isOptionalBoundedString(data, 'transaction_date', 32)
+        && (!('party_type' in data) || data.party_type in ['customer', 'wholesaler', 'none'])
+        && isOptionalBoundedString(data, 'bill_id', 128)
+        && isOptionalBoundedString(data, 'originally_deleted_by', 160)
+        && isOptionalBoundedString(data, 'originally_deleted_at', 64)
+        && isOptionalBoundedString(data, 'permanently_deleted_by', 160)
+        && isOptionalBoundedString(data, 'permanently_deleted_by_role', 40)
+        && isOptionalBoundedString(data, 'permanently_deleted_at', 64)
+        && isOptionalBoundedString(data, 'expires_at', 64)
+        && (!('retention_days' in data) || (data.retention_days is number && data.retention_days >= 1 && data.retention_days <= 365))
+        && isOptionalBoundedString(data, 'extra_summary', 4000);
+    }
+
     // =========================================================================
     // 1. PLATFORM & SYSTEM SETTINGS (Strictly Super-Admin-Writable Only!)
     // =========================================================================
@@ -626,6 +668,19 @@ service cloud.firestore {
       allow get, list: if isSuperAdmin();
       allow create: if isValidId(logId) && isValidAuditLogData(incoming());
       allow update, delete: if isSuperAdmin();
+    }
+
+    // 90-Day Permanent Delete Archive — Append-only from active shops, readable & purgeable strictly by Super Admin
+    match /super_admin_deleted_entries/{entryId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isValidId(entryId)
+        && incoming().id == entryId
+        && isValidPermanentDeleteArchiveData(incoming())
+        && (isSuperAdmin() || (shopExistsAndActive(incoming().shop_id) && canAccessShopById(incoming().shop_id)));
+      allow update: if isSuperAdmin()
+        && isValidId(entryId)
+        && isValidPermanentDeleteArchiveData(incoming());
+      allow delete: if isSuperAdmin() && isValidId(entryId);
     }
 
     // =========================================================================

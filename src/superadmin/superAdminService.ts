@@ -178,7 +178,8 @@ export const ALL_CONTROLLABLE_MODULES: Array<{
   { id: 'staff_management', label: 'Staff & User Accounts', urduLabel: 'عملہ اور یوزر اکاؤنٹس', description: 'Create and manage NH- staff logins and role permissions' },
   { id: 'deleted_history', label: 'Deleted Logs (Trash)', urduLabel: 'ڈیلیٹ شدہ ریکارڈز', description: 'Trash bin recovery and permanent deletion logs' },
   { id: 'google_drive_vault', label: '15GB Google Drive Receipt Vault', urduLabel: 'گوگل ڈرائیو 15GB رسید والٹ', description: 'Save Sending, Receiving & Bill payment screenshots in user’s own 15GB Google Drive' },
-  { id: 'reminders', label: 'Reminders & Push Alerts', urduLabel: 'ریمائنڈر اور پش الرٹ', description: 'Transaction & team reminders with instant/scheduled push alerts and Complete/Incomplete remarks' }
+  { id: 'reminders', label: 'Reminders & Push Alerts', urduLabel: 'ریمائنڈر اور پش الرٹ', description: 'Transaction & team reminders with instant/scheduled push alerts and Complete/Incomplete remarks' },
+  { id: 'expenses', label: 'Expenses Manager (Shop & Back Cash)', urduLabel: 'اخراجات مینیجر (شاپ و بیک کیش)', description: 'Track separate Shop Cash and Back Cash expenses per user and expense type' }
 ];
 
 export const DEFAULT_PACKAGE_POLICIES: Record<ShopPackageType, ShopPackagePolicy> = {
@@ -205,7 +206,8 @@ export const DEFAULT_PACKAGE_POLICIES: Record<ShopPackageType, ShopPackagePolicy
       staff_management: false,
       sql_import: false,
       google_drive_vault: false,
-      reminders: true
+      reminders: true,
+      expenses: true
     },
     originalPricePkr: 0,
     isSpecialOfferActive: false,
@@ -235,7 +237,8 @@ export const DEFAULT_PACKAGE_POLICIES: Record<ShopPackageType, ShopPackagePolicy
       staff_management: true,
       sql_import: true,
       google_drive_vault: false,
-      reminders: true
+      reminders: true,
+      expenses: true
     },
     originalPricePkr: 500,
     isSpecialOfferActive: false,
@@ -265,7 +268,8 @@ export const DEFAULT_PACKAGE_POLICIES: Record<ShopPackageType, ShopPackagePolicy
       staff_management: true,
       sql_import: true,
       google_drive_vault: true,
-      reminders: true
+      reminders: true,
+      expenses: true
     },
     originalPricePkr: 1000,
     isSpecialOfferActive: false,
@@ -431,7 +435,8 @@ export const DEFAULT_SHOP_STAFF_PERMISSIONS: ShopStaffPermissionsConfig = {
         monthly_summary: true,
         deleted_history: false,
         google_drive_vault: true,
-        reminders: true
+        reminders: true,
+        expenses: true
       },
       actions: {
         allowAddEntry: true,
@@ -455,7 +460,8 @@ export const DEFAULT_SHOP_STAFF_PERMISSIONS: ShopStaffPermissionsConfig = {
         monthly_summary: false,
         deleted_history: false,
         google_drive_vault: true,
-        reminders: true
+        reminders: true,
+        expenses: true
       },
       actions: {
         allowAddEntry: true,
@@ -479,7 +485,8 @@ export const DEFAULT_SHOP_STAFF_PERMISSIONS: ShopStaffPermissionsConfig = {
         monthly_summary: false,
         deleted_history: false,
         google_drive_vault: true,
-        reminders: true
+        reminders: true,
+        expenses: true
       },
       actions: {
         allowAddEntry: true,
@@ -509,7 +516,8 @@ export const DEFAULT_MODULE_CONTROL_CONFIG: PlatformModuleControlConfig = {
     staff_management: true,
     deleted_history: true,
     google_drive_vault: true,
-    reminders: true
+    reminders: true,
+    expenses: true
   },
   shopOverrides: {},
   packageDefaults: DEFAULT_PACKAGE_POLICIES,

@@ -48,13 +48,18 @@ import {
   Eye,
   ArrowLeft,
   HardDrive,
-  Filter
+  Filter,
+  Plus,
+  Building2
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { superAdminService } from '../superadmin/superAdminService';
 import {
   DriveReceiptRecord,
   ReceiptCategory,
+  DEFAULT_LOAN_REPAYMENT_BANKS,
+  loadLoanRepaymentBanks,
+  addCustomLoanRepaymentBank,
   DriveStorageQuotaInfo,
   ConnectedStaffDriveAccount,
   initDriveVaultAuth,
@@ -110,6 +115,12 @@ const CATEGORY_META: Record<
     urduLabel: 'بل ادائیگی (Bill Payment)',
     badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
     dotClass: 'bg-indigo-500'
+  },
+  loan_repayment: {
+    label: 'Loan Repayment',
+    urduLabel: 'قرض ادائیگی (Loan Repayment)',
+    badgeClass: 'bg-violet-50 text-violet-700 border-violet-200',
+    dotClass: 'bg-violet-500'
   },
   easyload: {
     label: 'EasyLoad / Mobile',
@@ -220,8 +231,28 @@ export const GoogleDriveVaultView: React.FC = () => {
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'all' | ReceiptCategory>('all');
+  const [selectedLoanBankFilter, setSelectedLoanBankFilter] = useState<string>('all');
   const [selectedStaffFilter, setSelectedStaffFilter] = useState<string>('all');
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>('');
+
+  // Loan Repayment Banks (Defaults: Akhuwat, Kashf, Halan + Shop Custom Banks)
+  const [loanBanks, setLoanBanks] = useState<string[]>(() => loadLoanRepaymentBanks(shopId));
+  const [selectedLoanBank, setSelectedLoanBank] = useState<string>(DEFAULT_LOAN_REPAYMENT_BANKS[0]);
+  const [showAddLoanBankInput, setShowAddLoanBankInput] = useState(false);
+  const [newLoanBankInput, setNewLoanBankInput] = useState('');
+
+  useEffect(() => {
+    setLoanBanks(loadLoanRepaymentBanks(shopId));
+  }, [shopId]);
+
+  const handleAddCustomLoanBank = () => {
+    const { banks, addedName } = addCustomLoanRepaymentBank(shopId, newLoanBankInput);
+    if (!addedName) return;
+    setLoanBanks(banks);
+    setSelectedLoanBank(addedName);
+    setNewLoanBankInput('');
+    setShowAddLoanBankInput(false);
+  };
 
   // Upload Form / Modal State
   const [showUploadModal, setShowUploadModal] = useState(false);
@@ -230,7 +261,10 @@ export const GoogleDriveVaultView: React.FC = () => {
   const [uploadTitle, setUploadTitle] = useState('');
   const [uploadCategory, setUploadCategory] = useState<ReceiptCategory>('sending');
   const [uploadAmount, setUploadAmount] = useState('');
-  const [uploadDate, setUploadDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [uploadDate, setUploadDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
   const [uploadReferenceNote, setUploadReferenceNote] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -740,6 +774,11 @@ export const GoogleDriveVaultView: React.FC = () => {
     let activeToken = accessToken || (await getDriveAccessToken(shopId, currentUsername));
     let activeDriveEmail = connectedEmail || getConnectedDriveEmailInMemory(shopId, currentUsername);
 
+    const resolvedLoanBank =
+      uploadCategory === 'loan_repayment'
+        ? (selectedLoanBank || DEFAULT_LOAN_REPAYMENT_BANKS[0]).trim()
+        : undefined;
+
     const queueForOfflineAutoSync = async () => {
       const queuedItem = await enqueueOfflineDriveUpload({
         shopId,
@@ -748,6 +787,7 @@ export const GoogleDriveVaultView: React.FC = () => {
         file: selectedFile,
         title: uploadTitle.trim() || 'Payment Receipt Screenshot',
         category: uploadCategory,
+        loanBankName: resolvedLoanBank,
         amount: Number(uploadAmount) || 0,
         transactionDate: uploadDate || new Date().toISOString().slice(0, 10),
         referenceNote: uploadReferenceNote.trim(),
@@ -841,6 +881,7 @@ export const GoogleDriveVaultView: React.FC = () => {
           file: selectedFile,
           title: uploadTitle.trim() || 'Payment Receipt Screenshot',
           category: uploadCategory,
+          loanBankName: resolvedLoanBank,
           amount: Number(uploadAmount) || 0,
           transactionDate: uploadDate || new Date().toISOString().slice(0, 10),
           referenceNote: uploadReferenceNote.trim(),
@@ -1043,21 +1084,31 @@ export const GoogleDriveVaultView: React.FC = () => {
         return false;
       }
 
+      // Loan Repayment bank sub-filter
+      if (
+        selectedCategory === 'loan_repayment' &&
+        selectedLoanBankFilter !== 'all' &&
+        (r.loanBankName || '').toLowerCase() !== selectedLoanBankFilter.toLowerCase()
+      ) {
+        return false;
+      }
+
       // Date filter
       if (selectedDateFilter && r.transactionDate !== selectedDateFilter) {
         return false;
       }
 
-      // Search query (Title, TID/Reference, Staff Name, Gmail, Amount)
+      // Search query (Title, Bank Name, TID/Reference, Staff Name, Gmail, Amount)
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const matchTitle = (r.title || '').toLowerCase().includes(q);
+        const matchBank = (r.loanBankName || '').toLowerCase().includes(q);
         const matchRef = (r.referenceNote || '').toLowerCase().includes(q);
         const matchUser = (r.uploadedByName || '').toLowerCase().includes(q) ||
           (r.uploadedByUsername || '').toLowerCase().includes(q);
         const matchEmail = (r.uploaderDriveEmail || '').toLowerCase().includes(q);
         const matchAmount = String(r.amount || '').includes(q);
-        if (!matchTitle && !matchRef && !matchUser && !matchEmail && !matchAmount) {
+        if (!matchTitle && !matchBank && !matchRef && !matchUser && !matchEmail && !matchAmount) {
           return false;
         }
       }
@@ -1068,6 +1119,7 @@ export const GoogleDriveVaultView: React.FC = () => {
     receipts,
     selectedStaffFilter,
     selectedCategory,
+    selectedLoanBankFilter,
     selectedDateFilter,
     searchQuery,
     currentUsername
@@ -1840,7 +1892,13 @@ export const GoogleDriveVaultView: React.FC = () => {
                     <button
                       key={catKey}
                       type="button"
-                      onClick={() => setSelectedCategory(isSelected ? 'all' : catKey)}
+                      onClick={() => {
+                        const nextCat = isSelected ? 'all' : catKey;
+                        setSelectedCategory(nextCat);
+                        if (nextCat !== 'loan_repayment') {
+                          setSelectedLoanBankFilter('all');
+                        }
+                      }}
                       className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all shrink-0 cursor-pointer flex items-center gap-1.5 ${
                         isSelected
                           ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
@@ -1857,6 +1915,50 @@ export const GoogleDriveVaultView: React.FC = () => {
                   );
                 })}
               </div>
+
+              {selectedCategory === 'loan_repayment' && (
+                <div className="w-full flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                  <span className="text-[10px] font-black text-violet-700 uppercase shrink-0 flex items-center gap-1">
+                    <Building2 className="w-3 h-3" />
+                    Bank:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedLoanBankFilter('all')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border shrink-0 cursor-pointer transition-colors ${
+                      selectedLoanBankFilter === 'all'
+                        ? 'bg-violet-600 text-white border-violet-600'
+                        : 'bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100'
+                    }`}
+                  >
+                    All Banks
+                  </button>
+                  {Array.from(
+                    new Set([
+                      ...loanBanks,
+                      ...receipts
+                        .filter(r => r.category === 'loan_repayment' && r.loanBankName)
+                        .map(r => r.loanBankName as string)
+                    ])
+                  ).map(bank => {
+                    const activeBank = selectedLoanBankFilter.toLowerCase() === bank.toLowerCase();
+                    return (
+                      <button
+                        key={bank}
+                        type="button"
+                        onClick={() => setSelectedLoanBankFilter(activeBank ? 'all' : bank)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border shrink-0 cursor-pointer transition-colors ${
+                          activeBank
+                            ? 'bg-violet-600 text-white border-violet-600'
+                            : 'bg-white text-violet-700 border-violet-200 hover:bg-violet-50'
+                        }`}
+                      >
+                        {bank}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="flex items-center gap-3 text-[11px] font-bold text-slate-600">
                 <span>
@@ -1938,6 +2040,12 @@ export const GoogleDriveVaultView: React.FC = () => {
                       >
                         {catMeta.urduLabel}
                       </span>
+                      {receipt.category === 'loan_repayment' && receipt.loanBankName && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-md border border-violet-300 bg-violet-100 text-violet-800 font-extrabold inline-flex items-center gap-1">
+                          <Building2 className="w-3 h-3" />
+                          {receipt.loanBankName}
+                        </span>
+                      )}
                       <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
                         <Calendar className="w-3 h-3" />
                         {receipt.transactionDate}
@@ -2092,6 +2200,13 @@ export const GoogleDriveVaultView: React.FC = () => {
                       {receipt.title}
                     </h3>
 
+                    {receipt.category === 'loan_repayment' && receipt.loanBankName && (
+                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-50 border border-violet-200 text-violet-800 text-[10px] font-extrabold max-w-full truncate">
+                        <Building2 className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{receipt.loanBankName}</span>
+                      </div>
+                    )}
+
                     {!isCompact3x && receipt.referenceNote && (
                       <p className="text-[11px] text-slate-600 truncate">
                         TID: <strong>{receipt.referenceNote}</strong>
@@ -2236,7 +2351,12 @@ export const GoogleDriveVaultView: React.FC = () => {
                       <button
                         key={catKey}
                         type="button"
-                        onClick={() => setUploadCategory(catKey)}
+                        onClick={() => {
+                          setUploadCategory(catKey);
+                          if (catKey === 'loan_repayment' && !selectedLoanBank) {
+                            setSelectedLoanBank(loanBanks[0] || DEFAULT_LOAN_REPAYMENT_BANKS[0]);
+                          }
+                        }}
                         className={`px-2.5 py-2 rounded-xl text-[11px] font-bold border text-left transition-all cursor-pointer flex items-center gap-1.5 ${
                           active
                             ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
@@ -2254,6 +2374,73 @@ export const GoogleDriveVaultView: React.FC = () => {
                   })}
                 </div>
               </div>
+
+              {/* Loan Repayment Bank / Institution Selector (Akhuwat, Kashf, Halan + Add New) */}
+              {uploadCategory === 'loan_repayment' && (
+                <div className="rounded-2xl border border-violet-200 bg-violet-50/70 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-black text-violet-900 flex items-center gap-1.5">
+                      <Building2 className="w-3.5 h-3.5 text-violet-600" />
+                      <span>بینک / ادارے کا نام (Loan Bank / Institution)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddLoanBankInput(prev => !prev)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-extrabold shadow-xs transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add New</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {loanBanks.map(bankName => {
+                      const isSelected = selectedLoanBank.toLowerCase() === bankName.toLowerCase();
+                      return (
+                        <button
+                          key={bankName}
+                          type="button"
+                          onClick={() => setSelectedLoanBank(bankName)}
+                          className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-violet-700 text-white border-violet-700 shadow-sm'
+                              : 'bg-white text-violet-800 border-violet-200 hover:bg-violet-100'
+                          }`}
+                        >
+                          {bankName}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {showAddLoanBankInput && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={newLoanBankInput}
+                        onChange={e => setNewLoanBankInput(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCustomLoanBank();
+                          }
+                        }}
+                        placeholder="Enter bank / institution name (e.g. NRSP, Khushhali)"
+                        className="flex-1 px-3 py-1.5 bg-white border border-violet-300 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-violet-600"
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddCustomLoanBank}
+                        disabled={!newLoanBankInput.trim()}
+                        className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Title / Party Name & Amount */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2358,6 +2545,12 @@ export const GoogleDriveVaultView: React.FC = () => {
                 <h3 className="text-sm sm:text-base font-black text-white truncate">
                   {inspectedReceipt.title}
                 </h3>
+                {inspectedReceipt.category === 'loan_repayment' && inspectedReceipt.loanBankName && (
+                  <span className="px-2 py-0.5 rounded-md bg-violet-500/25 text-violet-200 border border-violet-400/40 text-xs font-extrabold inline-flex items-center gap-1">
+                    <Building2 className="w-3 h-3" />
+                    {inspectedReceipt.loanBankName}
+                  </span>
+                )}
                 <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-xs font-black">
                   Rs. {(Number(inspectedReceipt.amount) || 0).toLocaleString()}
                 </span>

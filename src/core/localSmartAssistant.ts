@@ -29,6 +29,7 @@ import {
   buildEasyloadPurchaseReport,
   normalizeEasyloadCommissionConfig
 } from './easyloadPurchaseEngine';
+import { buildExpenseIncomeReport } from './expenseReportEngine';
 
 export const SMART_BOT_STORAGE_KEY = 'nh_smart_bot_enabled';
 export const SMART_BOT_TOGGLE_EVENT = 'nh_smart_bot_toggled';
@@ -641,39 +642,66 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
       };
     }
 
-    // 4B. Expenses / Kharcha (STRICT OWNER-ONLY RBAC)
+    // 4B. Expenses / Kharcha (Admin sees all Shop + Back + Merged; Staff sees strictly their own expenses)
     if (/\b(expense|expenses|kharcha|kharchay|spending|cash\s*out|kitna\s+kharch)\b|خرچہ|اخراجات|کیش\s*آؤٹ/i.test(query)) {
-      if (!isOwner) {
-        return buildRbacBlockedReply(lang, 'Shop Expense & Cost reports', 'دکان کے کل اخراجات');
-      }
-      const mod = checkModule('daily_cash', ctx.isModuleUnlocked);
+      const mod = checkModule('expenses', ctx.isModuleUnlocked);
       if (!mod.unlocked) {
-        return buildModuleLockedReply(lang, mod.lockedBy, 'Daily Cash Book', 'روزانہ کیش بک');
+        return buildModuleLockedReply(lang, mod.lockedBy, 'Expenses Manager', 'اخراجات مینیجر');
       }
 
-      const todayOut = data.dailyTransactions.filter(
-        t => t.transaction_date === data.todayDate && t.type === 'out'
-      );
-      const monthOut = data.dailyTransactions.filter(
-        t => t.transaction_date?.startsWith(data.monthPrefix) && t.type === 'out'
-      );
-      const todayTotal = todayOut.reduce((s, t) => s + (Number(t.amount) || 0), 0);
-      const monthTotal = monthOut.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+      const myUserKey = String(ctx.username || '').trim().toLowerCase();
+      const userFilter = isOwner ? 'all' : myUserKey || 'staff';
+      const todayExp = buildExpenseIncomeReport({
+        dailyTransactions: data.dailyTransactions,
+        backCashTransactions: data.backCashTransactions,
+        fromDate: data.todayDate,
+        toDate: data.todayDate,
+        userFilter
+      });
+      const monthFrom = `${data.monthPrefix}-01`;
+      const monthExp = buildExpenseIncomeReport({
+        dailyTransactions: data.dailyTransactions,
+        backCashTransactions: data.backCashTransactions,
+        fromDate: monthFrom,
+        toDate: data.todayDate,
+        userFilter
+      });
 
       return {
         intent: 'expenses',
         usesRecords: true,
-        title: lang === 'ur' ? 'دکان کے اخراجات (کیش آؤٹ)' : 'Shop Expenses Summary',
-        body:
-          lang === 'ur'
-            ? `${greetingPrefix}آج (${data.todayDate}) اور اس مہینے کے کل اخراجات:`
-            : `${greetingPrefix}Today’s and monthly cash expenses from Daily Cash Book:`,
+        title: lang === 'ur' ? 'اخراجات کا خلاصہ (شاپ و بیک کیش)' : 'Expenses Summary (Shop & Back Cash)',
+        body: isOwner
+          ? lang === 'ur'
+            ? `${greetingPrefix}آج (${data.todayDate}) اور اس مہینے کے شاپ کیش و بیک کیش اخراجات:`
+            : `${greetingPrefix}Today’s and monthly Shop Cash & Back Cash expenses:`
+          : lang === 'ur'
+          ? `${greetingPrefix}آپ کے اپنے ریکارڈ کردہ اخراجات (${data.todayDate} اور اس مہینے):`
+          : `${greetingPrefix}Your own recorded expenses (today and this month):`,
         rows: [
-          { label: lang === 'ur' ? 'آج کا خرچہ' : "Today's Expenses", value: `${formatPkr(todayTotal)} (${todayOut.length})`, emphasis: todayTotal > 0 ? 'warning' : 'neutral' },
-          { label: lang === 'ur' ? 'اس مہینے کا کل خرچہ' : 'This Month Expenses', value: `${formatPkr(monthTotal)} (${monthOut.length})`, emphasis: 'danger' }
+          {
+            label: lang === 'ur' ? 'آج شاپ کیش خرچ' : "Today's Shop Cash Expense",
+            value: `${formatPkr(todayExp.shopCash.expenseTotal)} (${todayExp.shopCash.expenseCount})`,
+            emphasis: todayExp.shopCash.expenseTotal > 0 ? 'warning' : 'neutral'
+          },
+          {
+            label: lang === 'ur' ? 'آج بیک کیش خرچ' : "Today's Back Cash Expense",
+            value: `${formatPkr(todayExp.backCash.expenseTotal)} (${todayExp.backCash.expenseCount})`,
+            emphasis: todayExp.backCash.expenseTotal > 0 ? 'warning' : 'neutral'
+          },
+          {
+            label: lang === 'ur' ? 'آج کل مجموعی خرچ' : "Today's Merged Total",
+            value: `${formatPkr(todayExp.merged.expenseTotal)} (${todayExp.merged.expenseCount})`,
+            emphasis: 'danger'
+          },
+          {
+            label: lang === 'ur' ? 'اس مہینے کا مجموعی خرچ' : 'This Month Merged Total',
+            value: `${formatPkr(monthExp.merged.expenseTotal)} (${monthExp.merged.expenseCount})`,
+            emphasis: 'danger'
+          }
         ],
-        actionView: safeAction('daily_cash'),
-        actionLabel: lang === 'ur' ? 'کیش بک کھولیں ←' : 'Open Daily Cash Book →',
+        actionView: safeAction('expenses'),
+        actionLabel: lang === 'ur' ? 'اخراجات مینیجر کھولیں ←' : 'Open Expenses →',
         verifiedLabel
       };
     }
@@ -947,7 +975,7 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
         .filter(t => t.type === 'receiving')
         .reduce((s, t) => s + (Number(t.amount) || 0), 0);
       const walletSending = todayWallet
-        .filter(t => t.type === 'out')
+        .filter(t => t.type === 'out' && t.extra_fields?.is_expense !== true)
         .reduce((s, t) => s + (Number(t.amount) || 0), 0);
       const walletCommission = todayWallet
         .filter(t => t.type === 'commission')
@@ -1009,7 +1037,8 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
       const recoveries = data.dailyTransactions.filter(
         t =>
           t.transaction_date === data.todayDate &&
-          (t.type === 'payment' || (t.type === 'in' && t.party_type === 'customer'))
+          ((t.type === 'payment' && t.party_type !== 'wholesaler') ||
+            (t.type === 'in' && t.party_type === 'customer'))
       );
       const totalRecovery = recoveries.reduce((s, t) => s + (Number(t.amount) || 0), 0);
 

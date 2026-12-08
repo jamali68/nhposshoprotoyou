@@ -42,7 +42,8 @@ import {
   X,
   BookOpen,
   Bot,
-  FileBarChart2
+  FileBarChart2,
+  Receipt
 } from 'lucide-react';
 import { useAppVersion, refreshAppVersion } from '../utils/version';
 import { usePOS, ActiveView } from '../context/POSContext';
@@ -56,6 +57,11 @@ import {
   MAINTENANCE_NOTICE_PRESETS,
   MAINTENANCE_DURATION_PRESETS
 } from '../superadmin/superAdminService';
+import {
+  SA_DELETED_ENTRIES_UPDATED_EVENT,
+  fetchSuperAdminDeletedEntries,
+  getCachedDeletedEntriesCount
+} from '../superadmin/permanentDeleteArchiveService';
 import { TenantShopInfo, ShopPackageType } from '../superadmin/types';
 import { getOsNotificationPermission, requestOsNotificationPermission } from '../utils/pushNotifications';
 import {
@@ -255,6 +261,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   const [isLoadingMaintShops, setIsLoadingMaintShops] = useState(false);
   const [maintSaveFeedback, setMaintSaveFeedback] = useState<string | null>(null);
   const [smartBotEnabled, setSmartBotEnabledState] = useState<boolean>(() => getSmartBotEnabled());
+  const [saDeletedEntriesCount, setSaDeletedEntriesCount] = useState<number>(() =>
+    getCachedDeletedEntriesCount()
+  );
 
   useEffect(() => {
     const syncSmartBot = (ev: Event) => {
@@ -308,6 +317,22 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     window.addEventListener('taj_module_control_updated', handleModuleUpdate);
     return () => window.removeEventListener('taj_module_control_updated', handleModuleUpdate);
   }, []);
+
+  // Keep Super Admin's 90-day Delete Entries sidebar count badge synced
+  useEffect(() => {
+    if (currentUser?.role !== 'super_admin') return;
+    const syncCount = () => setSaDeletedEntriesCount(getCachedDeletedEntriesCount());
+    syncCount();
+    window.addEventListener(SA_DELETED_ENTRIES_UPDATED_EVENT, syncCount);
+    if (isOpen) {
+      void fetchSuperAdminDeletedEntries()
+        .then(res => setSaDeletedEntriesCount(res.entries.length))
+        .catch(() => {});
+    }
+    return () => {
+      window.removeEventListener(SA_DELETED_ENTRIES_UPDATED_EVENT, syncCount);
+    };
+  }, [currentUser?.role, isOpen]);
 
   useEffect(() => {
     setRelativeTimeStr(formatRelativeTime(lastSyncTime));
@@ -389,6 +414,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     { id: 'dashboard', label: 'Dashboard', icon: Home },
     { id: 'daily_cash', label: 'Daily Cash Book', icon: Wallet },
     { id: 'back_cash', label: 'Back Cash Manager', icon: Building2 },
+    { id: 'expenses', label: 'Expenses (اخراجات)', icon: Receipt },
     { id: 'easyload', label: 'Easy Load Ledger', icon: Smartphone },
     { id: 'bottle_stock', label: 'Bottle Stock', icon: Wine },
     { id: 'items_price', label: 'Items Price List', icon: Tags },
@@ -907,6 +933,38 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                 </div>
                 <span className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/30 text-rose-200 font-black uppercase shrink-0">
                   Ads
+                </span>
+              </button>
+
+              {/* Super Admin ONLY: 90-Day Permanent Delete Archive ("Delete Entries") */}
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    sessionStorage.setItem('nh_superadmin_initial_tab', 'deleted_entries');
+                  } catch {}
+                  window.dispatchEvent(
+                    new CustomEvent('nh_superadmin_open_tab', { detail: 'deleted_entries' })
+                  );
+                  setActiveView('super_admin');
+                  onClose();
+                }}
+                className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-bold text-rose-100 bg-gradient-to-r from-rose-950/75 via-slate-900/80 to-rose-950/60 hover:from-rose-900/80 hover:to-rose-900/70 border border-rose-500/35 rounded-xl transition-all cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />
+                  <div className="text-left min-w-0">
+                    <span className="block truncate text-white font-bold">Delete Entries</span>
+                    <span className="block text-[10px] text-rose-300/90 truncate">
+                      90-Day Permanent Delete Archive
+                    </span>
+                  </div>
+                </div>
+                <span
+                  className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/30 text-rose-100 border border-rose-400/40 font-mono font-black shrink-0"
+                  title={`${saDeletedEntriesCount} permanently deleted entries stored for 90 days`}
+                >
+                  {saDeletedEntriesCount}
                 </span>
               </button>
 

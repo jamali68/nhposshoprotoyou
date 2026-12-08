@@ -96,6 +96,10 @@ import {
   subscribeToShopReminders
 } from '../services/reminderService';
 import {
+  archivePermanentDeleteEntry,
+  flushPendingPermanentDeleteArchives
+} from '../superadmin/permanentDeleteArchiveService';
+import {
   getTodayDateString,
   getYesterdayDateString,
   initialBottleItems,
@@ -119,7 +123,14 @@ import {
   verifySealedUserSession
 } from '../utils/deviceSecurity';
 import { authApi, isBannedDefaultPassword } from '../services/authApi';
-import { showAppAlert } from '../components/AppDialogHost';
+import { showAppAlert, showAppNotice } from '../components/AppDialogHost';
+import {
+  OrphanedTransactionException,
+  buildOrphanedAuthAuditPayload,
+  buildOrphanedEditHistoryPayload,
+  executeWithPreReversalGuard,
+  validateParentKhataExists
+} from '../utils/khataReversalGuard';
 import { superAdminService, MASTER_SUPER_ADMIN_EMAILS } from '../superadmin/superAdminService';
 import { StaffPermissionActionId, MaintenanceConfig } from '../superadmin/types';
 import {
@@ -169,6 +180,7 @@ export type ActiveView =
   | 'google_drive_vault'
   | 'reminders'
   | 'reports'
+  | 'expenses'
   | 'user_guide'
   | 'super_admin';
 
@@ -388,7 +400,8 @@ interface POSContextType {
   deleteBottleItem: (id: string) => void;
   updateItemStock: (itemId: string, qty: number, type: 'add' | 'remove', note?: string) => boolean;
 
-  restoreDeletedEntry: (id: string, targetDate?: string) => void;
+  preValidateDeletedEntryRestore: (id: string) => boolean;
+  restoreDeletedEntry: (id: string, targetDate?: string) => boolean;
   permanentDeleteEntry: (id: string) => void;
   markAllEditsAsRead: () => void;
 
@@ -796,19 +809,49 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     [currentShopId, currentUser, isDemoMode]
   );
 
+  // Flush any offline-queued 90-day Super Admin permanent delete archive records when online
+  useEffect(() => {
+    if (isDemoMode || !currentShopId || currentShopId === 'demo_shop_shared') return;
+    void flushPendingPermanentDeleteArchives();
+  }, [currentShopId, isDemoMode]);
+
   const deleteReminder = useCallback(
     async (reminderId: string) => {
       if (!currentShopId) return;
+      const targetReminder = remindersRef.current.find(r => r.id === reminderId);
       setReminders(prev => {
         const next = prev.filter(r => r.id !== reminderId);
         saveLocalReminders(currentShopId, next);
         return next;
       });
+      if (!isDemoMode && currentShopId !== 'demo_shop_shared' && targetReminder) {
+        archivePermanentDeleteEntry({
+          shopId: currentShopId,
+          shopName: currentShop?.shop_name || currentUser?.shopName || 'Shop',
+          ownerName: currentShop?.owner_name || '',
+          ownerEmail: currentShop?.owner_email || currentUser?.email || '',
+          originalId: targetReminder.id,
+          source: 'reminder',
+          type: targetReminder.type || 'reminder',
+          amount: Number(targetReminder.linked_amount || 0),
+          note: targetReminder.message || targetReminder.linked_summary || 'Reminder deleted',
+          transactionDate: targetReminder.scheduled_date || getTodayDateString(),
+          originallyDeletedBy: currentUser?.name || currentUser?.username || 'admin',
+          originallyDeletedAt: new Date().toISOString(),
+          permanentlyDeletedBy: currentUser?.name || currentUser?.username || 'admin',
+          permanentlyDeletedByRole: currentUser?.role || 'user',
+          extraFields: {
+            target_user: targetReminder.target_user_name,
+            status: targetReminder.status,
+            linked_summary: targetReminder.linked_summary || ''
+          }
+        });
+      }
       if (!isDemoMode) {
         await deleteReminderFromCloud(currentShopId, reminderId);
       }
     },
-    [currentShopId, isDemoMode]
+    [currentShopId, currentShop, currentUser, isDemoMode]
   );
 
   const [activeView, setActiveViewState] = useState<ActiveView>(() => {
@@ -1019,11 +1062,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     // 2. Sync if early script captured prompt before React mounted
     if ((window as any).deferredInstallPrompt) {
       setInstallPromptEvent((window as any).deferredInstallPrompt);
-      if (isRunningStandalone() || localStorage.getItem('taj_pos_installed') === 'true') {
+      if (isRunningStandalone()) {
         setIsAppInstalled(true);
         setShowTopInstallBanner(false);
         const banner = document.getElementById('pwa-install-btn');
         if (banner) banner.style.display = 'none';
+      } else {
+        setIsAppInstalled(false);
+        setShowTopInstallBanner(true);
       }
     }
 
@@ -1101,11 +1147,11 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         await promptToUse.prompt();
         const choice = await promptToUse.userChoice;
+        (window as any).deferredInstallPrompt = null;
+        setInstallPromptEvent(null);
         if (choice?.outcome === 'accepted') {
           setIsAppInstalled(true);
           setShowTopInstallBanner(false);
-          (window as any).deferredInstallPrompt = null;
-          setInstallPromptEvent(null);
           try { localStorage.setItem('taj_pos_installed', 'true'); } catch {}
           const banner = document.getElementById('pwa-install-btn');
           if (banner) banner.style.display = 'none';
@@ -1113,15 +1159,25 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
         return false;
       } catch (err) {
+        (window as any).deferredInstallPrompt = null;
+        setInstallPromptEvent(null);
         console.warn('Install prompt error:', err);
       }
     }
 
-    if (typeof (window as any).triggerPwaInstall === 'function') {
+    if (typeof (window as any).triggerPwaInstall === 'function' && (window as any).deferredInstallPrompt) {
       try {
-        await (window as any).triggerPwaInstall();
-        return true;
-      } catch (e) {}
+        const installed = await (window as any).triggerPwaInstall();
+        if (installed) {
+          setIsAppInstalled(true);
+          setShowTopInstallBanner(false);
+          setInstallPromptEvent(null);
+          return true;
+        }
+        return false;
+      } catch (e) {
+        return false;
+      }
     }
 
     return false;
@@ -6667,6 +6723,29 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (isDemoMode || currentShopId === 'demo_shop_shared') {
           return;
         }
+        if (staff && currentShopId) {
+          archivePermanentDeleteEntry({
+            shopId: currentShopId,
+            shopName: currentShop?.shop_name || currentUser?.shopName || 'Shop',
+            ownerName: currentShop?.owner_name || '',
+            ownerEmail: currentShop?.owner_email || currentUser?.email || '',
+            originalId: staff.id,
+            source: 'staff_account',
+            type: 'staff_delete',
+            amount: 0,
+            note: `Staff Account: ${staff.name} (@${staff.username}) — Role: ${staff.role}`,
+            transactionDate: getTodayDateString(),
+            originallyDeletedBy: currentUser?.name || currentUser?.username || 'admin',
+            originallyDeletedAt: new Date().toISOString(),
+            permanentlyDeletedBy: currentUser?.name || currentUser?.username || 'admin',
+            permanentlyDeletedByRole: currentUser?.role || 'admin',
+            extraFields: {
+              username: staff.username,
+              staff_role: staff.role,
+              phone: staff.phone || ''
+            }
+          });
+        }
         deleteDocFromShop('staff_accounts', id);
         try {
           const existingGlobal = JSON.parse(localStorage.getItem('taj_pos_staff_accounts') || '[]');
@@ -7864,6 +7943,39 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   };
 
+  const handleOrphanedReversalException = (exception: OrphanedTransactionException) => {
+    const role = currentUser?.role || 'user';
+    const name = currentUser?.name || currentUser?.username || '';
+    const actor = `${role.toUpperCase()}${name ? ` (${name})` : ''}`;
+
+    const authAuditDoc = buildOrphanedAuthAuditPayload(exception, actor);
+    saveDocToShop('auth_audit_logs', authAuditDoc.id, authAuditDoc);
+
+    const editAuditDoc = buildOrphanedEditHistoryPayload(exception, actor);
+    setEditHistory(prev => [editAuditDoc, ...prev]);
+    saveDocToShop('edit_history', editAuditDoc.id, editAuditDoc);
+
+    console.warn('[NH POS][OrphanedTransactionException]', {
+      code: exception.code,
+      partyType: exception.partyType,
+      billId: exception.billId,
+      transactionId: exception.transactionId,
+      operation: exception.operation,
+      amount: exception.amount,
+      message: exception.userMessage
+    });
+
+    showAppNotice({
+      title: 'Reversal Aborted',
+      message: exception.userMessage,
+      detail:
+        'The associated account does not exist anymore. Reversal has been cancelled and no cash drawer or ledger balance was modified.',
+      entrySummary: `${exception.description || 'Ledger Entry'} — Rs. ${exception.amount.toLocaleString()}`,
+      buttonText: 'OK',
+      variant: 'danger'
+    });
+  };
+
   const deleteDailyTransaction = (id: string) => {
     if (!ensureStaffActionUnlocked('allowDeleteEntry', '🔒 انٹری ڈیلیٹ کرنے کی اجازت لاک (Locked) ہے۔')) {
       return;
@@ -7871,93 +7983,216 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const tx = dailyTransactions.find(t => t.id === id);
     if (!tx) return;
 
-    scheduleDataMutation(
-      'delete',
-      'کیش ریکارڈ حذف کیا جا رہا ہے...',
-      'Deleting Cash Entry...',
-      () => {
-        const delRecord: DeletedHistoryRecord = {
-          id: `del-${Date.now()}`,
-          original_id: id,
-          source: tx.party_type === 'customer' ? 'customer_khata' : tx.party_type === 'wholesaler' ? 'wholesaler_khata' : 'shop_cash',
-          type: tx.type,
-          amount: tx.amount,
-          note: tx.description,
-          transaction_date: tx.transaction_date,
-          deleted_by: currentUser?.role || 'user',
-          deleted_at: new Date().toISOString(),
-          bill_id: tx.bill_id,
-          party_type: tx.party_type,
-          ...(tx.extra_fields ? { extra_fields: tx.extra_fields } : {})
-        };
-        setDeletedHistory(prev => [delRecord, ...prev]);
-        saveDocToShop('deleted_history', delRecord.id, delRecord);
+    executeWithPreReversalGuard({
+      target: {
+        id: tx.id,
+        billId: tx.bill_id,
+        partyType: tx.party_type,
+        transactionType: tx.type,
+        amount: tx.amount,
+        description: tx.description,
+        transactionDate: tx.transaction_date
+      },
+      operation: 'delete_daily_transaction',
+      store: { customers, wholesalers },
+      onOrphanedException: handleOrphanedReversalException,
+      onExecute: () => {
+        scheduleDataMutation(
+          'delete',
+          'کیش ریکارڈ حذف کیا جا رہا ہے...',
+          'Deleting Cash Entry...',
+          () => {
+            let khataReversalExtra: Record<string, any> | undefined;
 
-        // Automatically reverse EasyLoad Purchase & Commission on Dashboard & EasyLoad Ledger
-        const easyloadPurchaseMeta = parseEasyloadPurchaseFromTransaction(tx);
-        if (easyloadPurchaseMeta) {
-          setEasyloadRecords(prevLoad => {
-            const { nextRecords, updatedRecord } = applyEasyloadPurchaseDelta(
-              prevLoad,
-              tx.transaction_date,
-              easyloadPurchaseMeta.network,
-              -easyloadPurchaseMeta.simBalanceAdded,
-              -easyloadPurchaseMeta.commissionEarned
-            );
-            saveDocToShop('easyload_records', tx.transaction_date, updatedRecord);
-            return nextRecords;
-          });
-        }
-
-        if (tx.party_type === 'wholesaler' && tx.bill_id) {
-          if (tx.type === 'out') {
-            setWholesalers(prev =>
-              prev.map(w => {
-                if (w.id === tx.bill_id) {
-                  const prevPaid = Number(w.total_paid) || 0;
-                  const updated = {
-                    ...w,
-                    remaining_balance: (Number(w.remaining_balance) || 0) + tx.amount,
-                    total_paid: Math.max(0, prevPaid - tx.amount),
-                    status: 'pending' as const
+            if (tx.party_type === 'wholesaler' && tx.bill_id) {
+              if (tx.type === 'out') {
+                setWholesalers(prev =>
+                  prev.map(w => {
+                    if (w.id === tx.bill_id) {
+                      const prevTotal = Math.max(0, Number(w.total_bill) || 0);
+                      const prevRem = Math.max(0, Number(w.remaining_balance) || 0);
+                      const prevPaid =
+                        typeof w.total_paid === 'number'
+                          ? Math.max(0, w.total_paid)
+                          : Math.max(0, prevTotal - prevRem);
+                      const nextRem = prevRem + tx.amount;
+                      const nextPaid = Math.max(0, prevPaid - tx.amount);
+                      const nextTotal = Math.max(prevTotal, nextPaid + nextRem);
+                      const updated = {
+                        ...w,
+                        total_bill: nextTotal,
+                        total_paid: nextPaid,
+                        remaining_balance: nextRem,
+                        status: (nextRem <= 0 ? 'paid' : 'pending') as 'paid' | 'pending'
+                      };
+                      saveDocToShop('wholesaler_bills', updated.id, updated);
+                      return updated;
+                    }
+                    return w;
+                  })
+                );
+              } else if (tx.type === 'bill_add') {
+                const targetW = wholesalers.find(w => w.id === tx.bill_id);
+                if (targetW) {
+                  const prevTotal = Math.max(0, Number(targetW.total_bill) || 0);
+                  const prevRem = Math.max(0, Number(targetW.remaining_balance) || 0);
+                  const prevPaid =
+                    typeof targetW.total_paid === 'number'
+                      ? Math.max(0, targetW.total_paid)
+                      : Math.max(0, prevTotal - prevRem);
+                  const nextRem = Math.max(0, prevRem - tx.amount);
+                  const nextTotal = Math.max(prevPaid + nextRem, prevTotal - tx.amount);
+                  khataReversalExtra = {
+                    khata_reversed_on_delete: true,
+                    khata_reversed_rem_delta: prevRem - nextRem,
+                    khata_reversed_total_delta: prevTotal - nextTotal
                   };
-                  saveDocToShop('wholesaler_bills', updated.id, updated);
-                  return updated;
+                  setWholesalers(prev =>
+                    prev.map(w => {
+                      if (w.id === tx.bill_id) {
+                        const pTotal = Math.max(0, Number(w.total_bill) || 0);
+                        const pRem = Math.max(0, Number(w.remaining_balance) || 0);
+                        const pPaid =
+                          typeof w.total_paid === 'number'
+                            ? Math.max(0, w.total_paid)
+                            : Math.max(0, pTotal - pRem);
+                        const nRem = Math.max(0, pRem - tx.amount);
+                        const nTotal = Math.max(pPaid + nRem, pTotal - tx.amount);
+                        const updated = {
+                          ...w,
+                          total_bill: nTotal,
+                          total_paid: pPaid,
+                          remaining_balance: nRem,
+                          status: (nRem <= 0 ? 'paid' : 'pending') as 'paid' | 'pending'
+                        };
+                        saveDocToShop('wholesaler_bills', updated.id, updated);
+                        return updated;
+                      }
+                      return w;
+                    })
+                  );
                 }
-                return w;
-              })
-            );
-          }
-        } else if (tx.party_type === 'customer' && tx.bill_id) {
-          if (tx.type === 'in') {
-            setCustomers(prev =>
-              prev.map(c => {
-                if (c.id === tx.bill_id) {
-                  const prevRec = Number(c.total_received) || 0;
-                  const updated = {
-                    ...c,
-                    remaining_balance: (Number(c.remaining_balance) || 0) + tx.amount,
-                    total_received: Math.max(0, prevRec - tx.amount),
-                    status: 'pending' as const
+              }
+            } else if (tx.party_type === 'customer' && tx.bill_id) {
+              if (tx.type === 'in') {
+                setCustomers(prev =>
+                  prev.map(c => {
+                    if (c.id === tx.bill_id) {
+                      const prevTotal = Math.max(0, Number(c.total_bill) || 0);
+                      const prevRem = Math.max(0, Number(c.remaining_balance) || 0);
+                      const prevRec =
+                        typeof c.total_received === 'number'
+                          ? Math.max(0, c.total_received)
+                          : Math.max(0, prevTotal - prevRem);
+                      const nextRem = prevRem + tx.amount;
+                      const nextRec = Math.max(0, prevRec - tx.amount);
+                      const nextTotal = Math.max(prevTotal, nextRec + nextRem);
+                      const updated = {
+                        ...c,
+                        total_bill: nextTotal,
+                        total_received: nextRec,
+                        remaining_balance: nextRem,
+                        status: (nextRem <= 0 ? 'paid' : 'pending') as 'paid' | 'pending'
+                      };
+                      saveDocToShop('customer_bills', updated.id, updated);
+                      return updated;
+                    }
+                    return c;
+                  })
+                );
+              } else if (tx.type === 'out' || tx.type === 'bill_add') {
+                const targetC = customers.find(c => c.id === tx.bill_id);
+                if (targetC) {
+                  const prevTotal = Math.max(0, Number(targetC.total_bill) || 0);
+                  const prevRem = Math.max(0, Number(targetC.remaining_balance) || 0);
+                  const prevRec =
+                    typeof targetC.total_received === 'number'
+                      ? Math.max(0, targetC.total_received)
+                      : Math.max(0, prevTotal - prevRem);
+                  const nextRem = Math.max(0, prevRem - tx.amount);
+                  const nextTotal = Math.max(prevRec + nextRem, prevTotal - tx.amount);
+                  khataReversalExtra = {
+                    khata_reversed_on_delete: true,
+                    khata_reversed_rem_delta: prevRem - nextRem,
+                    khata_reversed_total_delta: prevTotal - nextTotal
                   };
-                  saveDocToShop('customer_bills', updated.id, updated);
-                  return updated;
+                  setCustomers(prev =>
+                    prev.map(c => {
+                      if (c.id === tx.bill_id) {
+                        const pTotal = Math.max(0, Number(c.total_bill) || 0);
+                        const pRem = Math.max(0, Number(c.remaining_balance) || 0);
+                        const pRec =
+                          typeof c.total_received === 'number'
+                            ? Math.max(0, c.total_received)
+                            : Math.max(0, pTotal - pRem);
+                        const nRem = Math.max(0, pRem - tx.amount);
+                        const nTotal = Math.max(pRec + nRem, pTotal - tx.amount);
+                        const updated = {
+                          ...c,
+                          total_bill: nTotal,
+                          total_received: pRec,
+                          remaining_balance: nRem,
+                          status: (nRem <= 0 ? 'paid' : 'pending') as 'paid' | 'pending'
+                        };
+                        saveDocToShop('customer_bills', updated.id, updated);
+                        return updated;
+                      }
+                      return c;
+                    })
+                  );
                 }
-                return c;
-              })
-            );
+              }
+            }
+
+            const mergedExtraFields =
+              tx.extra_fields || khataReversalExtra
+                ? { ...(tx.extra_fields || {}), ...(khataReversalExtra || {}) }
+                : undefined;
+
+            const delRecord: DeletedHistoryRecord = {
+              id: `del-${Date.now()}`,
+              original_id: id,
+              source: tx.party_type === 'customer' ? 'customer_khata' : tx.party_type === 'wholesaler' ? 'wholesaler_khata' : 'shop_cash',
+              type: tx.type,
+              amount: tx.amount,
+              note: tx.description,
+              transaction_date: tx.transaction_date,
+              deleted_by: currentUser?.role || 'user',
+              deleted_at: new Date().toISOString(),
+              bill_id: tx.bill_id,
+              party_type: tx.party_type,
+              ...(mergedExtraFields ? { extra_fields: mergedExtraFields } : {})
+            };
+            setDeletedHistory(prev => [delRecord, ...prev]);
+            saveDocToShop('deleted_history', delRecord.id, delRecord);
+
+            // Automatically reverse EasyLoad Purchase & Commission on Dashboard & EasyLoad Ledger
+            const easyloadPurchaseMeta = parseEasyloadPurchaseFromTransaction(tx);
+            if (easyloadPurchaseMeta) {
+              setEasyloadRecords(prevLoad => {
+                const { nextRecords, updatedRecord } = applyEasyloadPurchaseDelta(
+                  prevLoad,
+                  tx.transaction_date,
+                  easyloadPurchaseMeta.network,
+                  -easyloadPurchaseMeta.simBalanceAdded,
+                  -easyloadPurchaseMeta.commissionEarned
+                );
+                saveDocToShop('easyload_records', tx.transaction_date, updatedRecord);
+                return nextRecords;
+              });
+            }
+
+            if (tx.linked_transfer_id) {
+              setBackCashTransactions(prev => prev.filter(b => b.id !== tx.linked_transfer_id && b.linked_transfer_id !== id));
+              deleteDocFromShop('back_cash_transactions', tx.linked_transfer_id);
+            }
+
+            setDailyTransactions(prev => prev.filter(t => t.id !== id));
+            deleteDocFromShop('daily_transactions', id);
           }
-        }
-
-        if (tx.linked_transfer_id) {
-          setBackCashTransactions(prev => prev.filter(b => b.id !== tx.linked_transfer_id && b.linked_transfer_id !== id));
-          deleteDocFromShop('back_cash_transactions', tx.linked_transfer_id);
-        }
-
-        setDailyTransactions(prev => prev.filter(t => t.id !== id));
-        deleteDocFromShop('daily_transactions', id);
+        );
       }
-    );
+    });
   };
 
   // Back Cash
@@ -8091,7 +8326,8 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           note: tx.note,
           transaction_date: tx.transaction_date,
           deleted_by: currentUser?.role || 'user',
-          deleted_at: new Date().toISOString()
+          deleted_at: new Date().toISOString(),
+          ...(tx.extra_fields ? { extra_fields: tx.extra_fields } : {})
         };
         setDeletedHistory(prev => [delRecord, ...prev]);
         saveDocToShop('deleted_history', delRecord.id, delRecord);
@@ -8348,11 +8584,33 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!ensureStaffActionUnlocked('allowDeleteEntry', '🔒 ہول سیلر کھاتہ ڈیلیٹ کرنے کی اجازت لاک (Locked) ہے۔')) {
       return;
     }
+    const target = wholesalers.find(w => w.id === id);
+    if (!target) return;
+
     scheduleDataMutation(
       'delete',
       'ہول سیلر کھاتہ حذف کیا جا رہا ہے...',
       'Deleting Wholesaler Account...',
       () => {
+        const delRecord: DeletedHistoryRecord = {
+          id: `del-${Date.now()}`,
+          original_id: target.id,
+          source: 'wholesaler_khata',
+          type: 'khata_account',
+          amount: Math.max(0, Number(target.remaining_balance) || 0),
+          note: `Khata Deleted (Wholesaler): ${target.customer_name}`,
+          transaction_date: target.created_date || filterDate,
+          deleted_by: currentUser?.role || 'user',
+          deleted_at: new Date().toISOString(),
+          bill_id: target.id,
+          party_type: 'wholesaler',
+          extra_fields: {
+            deleted_khata_snapshot: { ...target }
+          }
+        };
+        setDeletedHistory(prev => [delRecord, ...prev]);
+        saveDocToShop('deleted_history', delRecord.id, delRecord);
+
         setWholesalers(prev => prev.filter(w => w.id !== id));
         deleteDocFromShop('wholesaler_bills', id);
       }
@@ -8523,11 +8781,33 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!ensureStaffActionUnlocked('allowDeleteEntry', '🔒 کسٹمر کھاتہ ڈیلیٹ کرنے کی اجازت لاک (Locked) ہے۔')) {
       return;
     }
+    const target = customers.find(c => c.id === id);
+    if (!target) return;
+
     scheduleDataMutation(
       'delete',
       'کسٹمر کھاتہ حذف کیا جا رہا ہے...',
       'Deleting Customer Account...',
       () => {
+        const delRecord: DeletedHistoryRecord = {
+          id: `del-${Date.now()}`,
+          original_id: target.id,
+          source: 'customer_khata',
+          type: 'khata_account',
+          amount: Math.max(0, Number(target.remaining_balance) || 0),
+          note: `Khata Deleted (Customer): ${target.customer_name}`,
+          transaction_date: target.created_date || filterDate,
+          deleted_by: currentUser?.role || 'user',
+          deleted_at: new Date().toISOString(),
+          bill_id: target.id,
+          party_type: 'customer',
+          extra_fields: {
+            deleted_khata_snapshot: { ...target }
+          }
+        };
+        setDeletedHistory(prev => [delRecord, ...prev]);
+        saveDocToShop('deleted_history', delRecord.id, delRecord);
+
         setCustomers(prev => prev.filter(c => c.id !== id));
         deleteDocFromShop('customer_bills', id);
       }
@@ -8823,11 +9103,37 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     ) {
       return;
     }
+    const targetItem = bottleItems.find(b => b.id === id);
     scheduleDataMutation(
       'delete',
       'آئٹم حذف کیا جا رہا ہے...',
       'Deleting Item...',
       () => {
+        if (!isDemoMode && currentShopId && currentShopId !== 'demo_shop_shared' && targetItem) {
+          archivePermanentDeleteEntry({
+            shopId: currentShopId,
+            shopName: currentShop?.shop_name || currentUser?.shopName || 'Shop',
+            ownerName: currentShop?.owner_name || '',
+            ownerEmail: currentShop?.owner_email || currentUser?.email || '',
+            originalId: targetItem.id,
+            source: 'bottle_item',
+            type: 'item_delete',
+            amount: Number(targetItem.unit_price || 0),
+            note: `Item: ${targetItem.item_name} (${targetItem.category || 'General'}) — Stock: ${targetItem.total_stock}, Retail: Rs.${targetItem.unit_price}, Wholesale: Rs.${targetItem.commission_per_unit}`,
+            transactionDate: getTodayDateString(),
+            originallyDeletedBy: currentUser?.name || currentUser?.username || 'admin',
+            originallyDeletedAt: new Date().toISOString(),
+            permanentlyDeletedBy: currentUser?.name || currentUser?.username || 'admin',
+            permanentlyDeletedByRole: currentUser?.role || 'user',
+            extraFields: {
+              category: targetItem.category,
+              total_stock: targetItem.total_stock,
+              unit_price: targetItem.unit_price,
+              wholesale_price: targetItem.commission_per_unit,
+              salesman_price: targetItem.salesman_price
+            }
+          });
+        }
         setBottleItems(prev => prev.filter(b => b.id !== id));
         deleteDocFromShop('bottle_items', id);
       }
@@ -8881,118 +9187,376 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   // Trash & Audit
-  const restoreDeletedEntry = (id: string, targetDate?: string) => {
+  const preValidateDeletedEntryRestore = (id: string): boolean => {
     const item = deletedHistory.find(d => d.id === id);
-    if (!item) return;
+    if (!item) return false;
+
+    const validation = validateParentKhataExists(
+      {
+        id: item.id,
+        billId: item.bill_id,
+        partyType: item.party_type,
+        source: item.source,
+        transactionType: item.type,
+        amount: item.amount,
+        description: item.note,
+        transactionDate: item.transaction_date
+      },
+      'restore_deleted_entry',
+      { customers, wholesalers }
+    );
+
+    if (!validation.valid) {
+      handleOrphanedReversalException(validation.exception);
+      return false;
+    }
+
+    return true;
+  };
+
+  const restoreDeletedEntry = (id: string, targetDate?: string): boolean => {
+    const item = deletedHistory.find(d => d.id === id);
+    if (!item) return false;
 
     const restoreDate =
       targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)
         ? targetDate
         : item.transaction_date;
 
-    scheduleDataMutation(
-      'edit',
-      'ڈیلیٹ شدہ ریکارڈ بحال کیا جا رہا ہے...',
-      'Restoring Deleted Entry...',
-      () => {
-        if (item.source === 'shop_cash') {
-          addDailyTransaction({
-            type: item.type as any,
-            amount: item.amount,
-            description: item.note,
-            transaction_date: restoreDate,
-            bill_id: item.bill_id,
-            party_type: item.party_type,
-            ...(item.extra_fields ? { extra_fields: item.extra_fields } : {})
-          });
+    const guardResult = executeWithPreReversalGuard({
+      target: {
+        id: item.id,
+        billId: item.bill_id,
+        partyType: item.party_type,
+        source: item.source,
+        transactionType: item.type,
+        amount: item.amount,
+        description: item.note,
+        transactionDate: restoreDate
+      },
+      operation: 'restore_deleted_entry',
+      store: { customers, wholesalers },
+      onOrphanedException: handleOrphanedReversalException,
+      onExecute: () => {
+        scheduleDataMutation(
+          'edit',
+          'ڈیلیٹ شدہ ریکارڈ بحال کیا جا رہا ہے...',
+          'Restoring Deleted Entry...',
+          () => {
+            if (item.source === 'shop_cash') {
+              addDailyTransaction({
+                type: item.type as any,
+                amount: item.amount,
+                description: item.note,
+                transaction_date: restoreDate,
+                bill_id: item.bill_id,
+                party_type: item.party_type,
+                ...(item.extra_fields ? { extra_fields: item.extra_fields } : {})
+              });
 
-          // If restoring a deleted EasyLoad Purchase, re-apply its SIM balance & commission cleanly
-          const restoredLoadMeta = parseEasyloadPurchaseFromTransaction({
-            type: item.type,
-            amount: item.amount,
-            note: item.note,
-            extra_fields: item.extra_fields
-          });
-          if (restoredLoadMeta) {
-            setEasyloadRecords(prevLoad => {
-              const { nextRecords, updatedRecord } = applyEasyloadPurchaseDelta(
-                prevLoad,
-                restoreDate,
-                restoredLoadMeta.network,
-                restoredLoadMeta.simBalanceAdded,
-                restoredLoadMeta.commissionEarned
-              );
-              saveDocToShop('easyload_records', restoreDate, updatedRecord);
-              return nextRecords;
-            });
-          }
-        } else if (item.source === 'back_cash') {
-          addBackCash({
-            type: item.type as any,
-            amount: item.amount,
-            note: item.note,
-            transaction_date: restoreDate
-          });
-        } else if (item.source === 'customer_khata') {
-          addDailyTransaction({
-            type: item.type as any,
-            amount: item.amount,
-            description: item.note,
-            transaction_date: restoreDate,
-            bill_id: item.bill_id,
-            party_type: item.party_type || 'customer'
-          });
-          if (item.bill_id && item.type === 'in') {
-            setCustomers(prev =>
-              prev.map(c => {
-                if (c.id === item.bill_id) {
-                  const newRem = Math.max(0, (c.remaining_balance || 0) - item.amount);
-                  const newStatus = newRem <= 0 ? ('paid' as const) : ('pending' as const);
-                  const updated = { ...c, remaining_balance: newRem, status: newStatus };
-                  saveDocToShop('customer_bills', updated.id, updated);
-                  return updated;
-                }
-                return c;
-              })
-            );
-          }
-        } else if (item.source === 'wholesaler_khata') {
-          addDailyTransaction({
-            type: item.type as any,
-            amount: item.amount,
-            description: item.note,
-            transaction_date: restoreDate,
-            bill_id: item.bill_id,
-            party_type: item.party_type || 'wholesaler'
-          });
-          if (item.bill_id && item.type === 'out') {
-            setWholesalers(prev =>
-              prev.map(w => {
-                if (w.id === item.bill_id) {
-                  const newRem = Math.max(0, (w.remaining_balance || 0) - item.amount);
-                  const newStatus = newRem <= 0 ? ('paid' as const) : ('pending' as const);
-                  const updated = { ...w, remaining_balance: newRem, status: newStatus };
-                  saveDocToShop('wholesaler_bills', updated.id, updated);
-                  return updated;
-                }
-                return w;
-              })
-            );
-          }
-        }
+              // If restoring a deleted EasyLoad Purchase, re-apply its SIM balance & commission cleanly
+              const restoredLoadMeta = parseEasyloadPurchaseFromTransaction({
+                type: item.type,
+                amount: item.amount,
+                note: item.note,
+                extra_fields: item.extra_fields
+              });
+              if (restoredLoadMeta) {
+                setEasyloadRecords(prevLoad => {
+                  const { nextRecords, updatedRecord } = applyEasyloadPurchaseDelta(
+                    prevLoad,
+                    restoreDate,
+                    restoredLoadMeta.network,
+                    restoredLoadMeta.simBalanceAdded,
+                    restoredLoadMeta.commissionEarned
+                  );
+                  saveDocToShop('easyload_records', restoreDate, updatedRecord);
+                  return nextRecords;
+                });
+              }
+            } else if (item.source === 'back_cash') {
+              addBackCash({
+                type: item.type as any,
+                amount: item.amount,
+                note: item.note,
+                transaction_date: restoreDate,
+                ...(item.extra_fields ? { extra_fields: item.extra_fields } : {})
+              });
+            } else if (item.source === 'customer_khata') {
+              if (item.type === 'khata_account') {
+                const snap = item.extra_fields?.deleted_khata_snapshot as Partial<CustomerBill> | undefined;
+                const restoredId = snap?.id || item.bill_id || item.original_id || `c-${Date.now()}`;
+                const restoredRem = Math.max(0, Number(snap?.remaining_balance ?? item.amount) || 0);
+                const restoredRec = Math.max(0, Number(snap?.total_received) || 0);
+                const restoredTotal = Math.max(
+                  Number(snap?.total_bill) || 0,
+                  restoredRec + restoredRem
+                );
+                const fallbackName =
+                  (item.note || '').replace(/^Khata Deleted \(Customer\):\s*/i, '').trim() || 'Restored Customer';
+                const restoredCustomer: CustomerBill = {
+                  ...(snap || {}),
+                  id: restoredId,
+                  customer_name: snap?.customer_name || fallbackName,
+                  total_bill: restoredTotal,
+                  total_received: restoredRec,
+                  remaining_balance: restoredRem,
+                  created_date: snap?.created_date || restoreDate,
+                  status: restoredRem <= 0 ? 'paid' : 'pending'
+                };
+                setCustomers(prev =>
+                  prev.some(c => c.id === restoredCustomer.id)
+                    ? prev.map(c => (c.id === restoredCustomer.id ? restoredCustomer : c))
+                    : [restoredCustomer, ...prev]
+                );
+                saveDocToShop('customer_bills', restoredCustomer.id, restoredCustomer);
+              } else {
+                const stripKhataReversalMeta = (extra?: Record<string, any>) => {
+                  if (!extra) return undefined;
+                  const {
+                    khata_reversed_on_delete: _rev,
+                    khata_reversed_rem_delta: _remDelta,
+                    khata_reversed_total_delta: _totalDelta,
+                    ...rest
+                  } = extra;
+                  return Object.keys(rest).length > 0 ? rest : undefined;
+                };
+                const cleanedExtra = stripKhataReversalMeta(item.extra_fields);
 
-        setDeletedHistory(prev => prev.filter(d => d.id !== id));
-        deleteDocFromShop('deleted_history', id);
+                addDailyTransaction({
+                  type: item.type as any,
+                  amount: item.amount,
+                  description: item.note,
+                  transaction_date: restoreDate,
+                  bill_id: item.bill_id,
+                  party_type: item.party_type || 'customer',
+                  ...(cleanedExtra ? { extra_fields: cleanedExtra } : {})
+                });
+                if (item.bill_id && item.type === 'in') {
+                  setCustomers(prev =>
+                    prev.map(c => {
+                      if (c.id === item.bill_id) {
+                        const prevTotal = Math.max(0, Number(c.total_bill) || 0);
+                        const prevRem = Math.max(0, Number(c.remaining_balance) || 0);
+                        const prevRec =
+                          typeof c.total_received === 'number'
+                            ? Math.max(0, c.total_received)
+                            : Math.max(0, prevTotal - prevRem);
+                        const newRem = Math.max(0, prevRem - item.amount);
+                        const nextRec = prevRec + item.amount;
+                        const nextTotal = Math.max(prevTotal, nextRec + newRem);
+                        const newStatus = newRem <= 0 ? ('paid' as const) : ('pending' as const);
+                        const updated = {
+                          ...c,
+                          total_bill: nextTotal,
+                          total_received: nextRec,
+                          remaining_balance: newRem,
+                          status: newStatus
+                        };
+                        saveDocToShop('customer_bills', updated.id, updated);
+                        return updated;
+                      }
+                      return c;
+                    })
+                  );
+                } else if (
+                  item.bill_id &&
+                  (item.type === 'out' || item.type === 'bill_add') &&
+                  item.extra_fields?.khata_reversed_on_delete === true
+                ) {
+                  const remRestore =
+                    typeof item.extra_fields?.khata_reversed_rem_delta === 'number'
+                      ? Math.max(0, item.extra_fields.khata_reversed_rem_delta)
+                      : item.amount;
+                  const totalRestore =
+                    typeof item.extra_fields?.khata_reversed_total_delta === 'number'
+                      ? Math.max(0, item.extra_fields.khata_reversed_total_delta)
+                      : item.amount;
+                  setCustomers(prev =>
+                    prev.map(c => {
+                      if (c.id === item.bill_id) {
+                        const prevTotal = Math.max(0, Number(c.total_bill) || 0);
+                        const prevRem = Math.max(0, Number(c.remaining_balance) || 0);
+                        const prevRec =
+                          typeof c.total_received === 'number'
+                            ? Math.max(0, c.total_received)
+                            : Math.max(0, prevTotal - prevRem);
+                        const nextRem = prevRem + remRestore;
+                        const nextTotal = Math.max(prevTotal + totalRestore, prevRec + nextRem);
+                        const newStatus = nextRem <= 0 ? ('paid' as const) : ('pending' as const);
+                        const updated = {
+                          ...c,
+                          total_bill: nextTotal,
+                          total_received: prevRec,
+                          remaining_balance: nextRem,
+                          status: newStatus
+                        };
+                        saveDocToShop('customer_bills', updated.id, updated);
+                        return updated;
+                      }
+                      return c;
+                    })
+                  );
+                }
+              }
+            } else if (item.source === 'wholesaler_khata') {
+              if (item.type === 'khata_account') {
+                const snap = item.extra_fields?.deleted_khata_snapshot as Partial<WholesalerBill> | undefined;
+                const restoredId = snap?.id || item.bill_id || item.original_id || `w-${Date.now()}`;
+                const restoredRem = Math.max(0, Number(snap?.remaining_balance ?? item.amount) || 0);
+                const restoredPaid = Math.max(0, Number(snap?.total_paid) || 0);
+                const restoredTotal = Math.max(
+                  Number(snap?.total_bill) || 0,
+                  restoredPaid + restoredRem
+                );
+                const fallbackName =
+                  (item.note || '').replace(/^Khata Deleted \(Wholesaler\):\s*/i, '').trim() || 'Restored Wholesaler';
+                const restoredWholesaler: WholesalerBill = {
+                  ...(snap || {}),
+                  id: restoredId,
+                  customer_name: snap?.customer_name || fallbackName,
+                  total_bill: restoredTotal,
+                  total_paid: restoredPaid,
+                  remaining_balance: restoredRem,
+                  created_date: snap?.created_date || restoreDate,
+                  status: restoredRem <= 0 ? 'paid' : 'pending'
+                };
+                setWholesalers(prev =>
+                  prev.some(w => w.id === restoredWholesaler.id)
+                    ? prev.map(w => (w.id === restoredWholesaler.id ? restoredWholesaler : w))
+                    : [restoredWholesaler, ...prev]
+                );
+                saveDocToShop('wholesaler_bills', restoredWholesaler.id, restoredWholesaler);
+              } else {
+                const stripKhataReversalMeta = (extra?: Record<string, any>) => {
+                  if (!extra) return undefined;
+                  const {
+                    khata_reversed_on_delete: _rev,
+                    khata_reversed_rem_delta: _remDelta,
+                    khata_reversed_total_delta: _totalDelta,
+                    ...rest
+                  } = extra;
+                  return Object.keys(rest).length > 0 ? rest : undefined;
+                };
+                const cleanedExtra = stripKhataReversalMeta(item.extra_fields);
+
+                addDailyTransaction({
+                  type: item.type as any,
+                  amount: item.amount,
+                  description: item.note,
+                  transaction_date: restoreDate,
+                  bill_id: item.bill_id,
+                  party_type: item.party_type || 'wholesaler',
+                  ...(cleanedExtra ? { extra_fields: cleanedExtra } : {})
+                });
+                if (item.bill_id && item.type === 'out') {
+                  setWholesalers(prev =>
+                    prev.map(w => {
+                      if (w.id === item.bill_id) {
+                        const prevTotal = Math.max(0, Number(w.total_bill) || 0);
+                        const prevRem = Math.max(0, Number(w.remaining_balance) || 0);
+                        const prevPaid =
+                          typeof w.total_paid === 'number'
+                            ? Math.max(0, w.total_paid)
+                            : Math.max(0, prevTotal - prevRem);
+                        const newRem = Math.max(0, prevRem - item.amount);
+                        const nextPaid = prevPaid + item.amount;
+                        const nextTotal = Math.max(prevTotal, nextPaid + newRem);
+                        const newStatus = newRem <= 0 ? ('paid' as const) : ('pending' as const);
+                        const updated = {
+                          ...w,
+                          total_bill: nextTotal,
+                          total_paid: nextPaid,
+                          remaining_balance: newRem,
+                          status: newStatus
+                        };
+                        saveDocToShop('wholesaler_bills', updated.id, updated);
+                        return updated;
+                      }
+                      return w;
+                    })
+                  );
+                } else if (
+                  item.bill_id &&
+                  item.type === 'bill_add' &&
+                  item.extra_fields?.khata_reversed_on_delete === true
+                ) {
+                  const remRestore =
+                    typeof item.extra_fields?.khata_reversed_rem_delta === 'number'
+                      ? Math.max(0, item.extra_fields.khata_reversed_rem_delta)
+                      : item.amount;
+                  const totalRestore =
+                    typeof item.extra_fields?.khata_reversed_total_delta === 'number'
+                      ? Math.max(0, item.extra_fields.khata_reversed_total_delta)
+                      : item.amount;
+                  setWholesalers(prev =>
+                    prev.map(w => {
+                      if (w.id === item.bill_id) {
+                        const prevTotal = Math.max(0, Number(w.total_bill) || 0);
+                        const prevRem = Math.max(0, Number(w.remaining_balance) || 0);
+                        const prevPaid =
+                          typeof w.total_paid === 'number'
+                            ? Math.max(0, w.total_paid)
+                            : Math.max(0, prevTotal - prevRem);
+                        const nextRem = prevRem + remRestore;
+                        const nextTotal = Math.max(prevTotal + totalRestore, prevPaid + nextRem);
+                        const newStatus = nextRem <= 0 ? ('paid' as const) : ('pending' as const);
+                        const updated = {
+                          ...w,
+                          total_bill: nextTotal,
+                          total_paid: prevPaid,
+                          remaining_balance: nextRem,
+                          status: newStatus
+                        };
+                        saveDocToShop('wholesaler_bills', updated.id, updated);
+                        return updated;
+                      }
+                      return w;
+                    })
+                  );
+                }
+              }
+            }
+
+            setDeletedHistory(prev => prev.filter(d => d.id !== id));
+            deleteDocFromShop('deleted_history', id);
+          }
+        );
       }
-    );
+    });
+
+    return guardResult.executed;
   };
 
   const permanentDeleteEntry = (id: string) => {
+    const targetDeleted = deletedHistory.find(d => d.id === id);
     scheduleDataMutation(
       'delete',
       'ریکارڈ مستقل طور پر حذف کیا جا رہا ہے...',
       'Permanently Deleting Entry...',
       () => {
+        if (!isDemoMode && currentShopId && currentShopId !== 'demo_shop_shared' && targetDeleted) {
+          archivePermanentDeleteEntry({
+            shopId: currentShopId,
+            shopName: currentShop?.shop_name || currentUser?.shopName || 'Shop',
+            ownerName: currentShop?.owner_name || '',
+            ownerEmail: currentShop?.owner_email || currentUser?.email || '',
+            originalId: targetDeleted.original_id || targetDeleted.id,
+            deletedLogId: targetDeleted.id,
+            source: targetDeleted.source,
+            type: targetDeleted.type,
+            amount: Number(targetDeleted.amount || 0),
+            note: targetDeleted.note || 'No Description',
+            transactionDate: targetDeleted.transaction_date || getTodayDateString(),
+            partyType: targetDeleted.party_type || 'none',
+            billId: targetDeleted.bill_id || '',
+            originallyDeletedBy: targetDeleted.deleted_by || 'unknown',
+            originallyDeletedAt: targetDeleted.deleted_at || '',
+            permanentlyDeletedBy: currentUser?.name || currentUser?.username || 'admin',
+            permanentlyDeletedByRole: currentUser?.role || 'admin',
+            extraFields: targetDeleted.extra_fields || null
+          });
+        }
         setDeletedHistory(prev => prev.filter(d => d.id !== id));
         deleteDocFromShop('deleted_history', id);
       }
@@ -9394,6 +9958,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         updateBottleItem,
         deleteBottleItem,
         updateItemStock,
+        preValidateDeletedEntryRestore,
         restoreDeletedEntry,
         permanentDeleteEntry,
         markAllEditsAsRead,

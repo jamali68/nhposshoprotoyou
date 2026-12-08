@@ -33,9 +33,15 @@ import {
   MapPin,
   Phone,
   Calendar,
-  Send
+  Send,
+  Trash2
 } from 'lucide-react';
 import { SuperAdminPushPanel } from './SuperAdminPushPanel';
+import { SuperAdminDeletedEntriesPanel } from './SuperAdminDeletedEntriesPanel';
+import {
+  SA_DELETED_ENTRIES_UPDATED_EVENT,
+  getCachedDeletedEntriesCount
+} from './permanentDeleteArchiveService';
 import { sendSuperAdminPushBroadcast } from '../utils/pushNotifications';
 import { formatShopLocationLine } from '../data/pakistanLocations';
 import {
@@ -110,25 +116,35 @@ export const SuperAdminView: React.FC = () => {
     enterSuperAdminDemoEditor
   } = usePOS();
 
-  // 7-Tab Master Command Center (including Quota & Usage 99% Tracker & Geo Push / Popup Ads Studio)
-  const [activeTab, setActiveTab] = useState<'shops' | 'quota' | 'modules' | 'push' | 'diagnostics' | 'analytics' | 'security'>(() => {
+  // 8-Tab Master Command Center (including Quota & Usage 99% Tracker, Geo Push / Popup Ads & 90-Day Delete Entries Archive)
+  const [activeTab, setActiveTab] = useState<'shops' | 'quota' | 'modules' | 'push' | 'deleted_entries' | 'diagnostics' | 'analytics' | 'security'>(() => {
     try {
       const requested = sessionStorage.getItem('nh_superadmin_initial_tab');
       if (requested) {
         sessionStorage.removeItem('nh_superadmin_initial_tab');
-        if (['shops', 'quota', 'modules', 'push', 'diagnostics', 'analytics', 'security'].includes(requested)) {
-          return requested as 'shops' | 'quota' | 'modules' | 'push' | 'diagnostics' | 'analytics' | 'security';
+        if (['shops', 'quota', 'modules', 'push', 'deleted_entries', 'diagnostics', 'analytics', 'security'].includes(requested)) {
+          return requested as 'shops' | 'quota' | 'modules' | 'push' | 'deleted_entries' | 'diagnostics' | 'analytics' | 'security';
         }
       }
     } catch {}
     return 'shops';
   });
 
+  const [deletedEntriesCount, setDeletedEntriesCount] = useState<number>(() =>
+    getCachedDeletedEntriesCount()
+  );
+
+  useEffect(() => {
+    const syncDeletedCount = () => setDeletedEntriesCount(getCachedDeletedEntriesCount());
+    window.addEventListener(SA_DELETED_ENTRIES_UPDATED_EVENT, syncDeletedCount);
+    return () => window.removeEventListener(SA_DELETED_ENTRIES_UPDATED_EVENT, syncDeletedCount);
+  }, []);
+
   useEffect(() => {
     const handleOpenTab = (e: Event) => {
       const tab = (e as CustomEvent<string>).detail;
-      if (tab && ['shops', 'quota', 'modules', 'push', 'diagnostics', 'analytics', 'security'].includes(tab)) {
-        setActiveTab(tab as 'shops' | 'quota' | 'modules' | 'push' | 'diagnostics' | 'analytics' | 'security');
+      if (tab && ['shops', 'quota', 'modules', 'push', 'deleted_entries', 'diagnostics', 'analytics', 'security'].includes(tab)) {
+        setActiveTab(tab as 'shops' | 'quota' | 'modules' | 'push' | 'deleted_entries' | 'diagnostics' | 'analytics' | 'security');
         try {
           sessionStorage.removeItem('nh_superadmin_initial_tab');
         } catch {}
@@ -1277,8 +1293,8 @@ export const SuperAdminView: React.FC = () => {
         </div>
       </div>
 
-      {/* 7-Tab Master Navigation Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5 bg-slate-900/95 p-1.5 rounded-2xl border border-slate-800 shadow-sm text-xs font-bold">
+      {/* 8-Tab Master Navigation Bar */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 bg-slate-900/95 p-1.5 rounded-2xl border border-slate-800 shadow-sm text-xs font-bold">
         <button
           type="button"
           onClick={() => setActiveTab('shops')}
@@ -1332,6 +1348,22 @@ export const SuperAdminView: React.FC = () => {
         >
           <Bell className="w-4 h-4 shrink-0" />
           <span className="truncate">Geo Push &amp; Ads</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('deleted_entries')}
+          className={`py-2.5 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            activeTab === 'deleted_entries'
+              ? 'bg-rose-600 text-white shadow-md shadow-rose-600/30'
+              : 'text-rose-300 hover:text-white hover:bg-slate-800/60 border border-rose-500/25'
+          }`}
+        >
+          <Trash2 className="w-4 h-4 shrink-0" />
+          <span className="truncate">Delete Entries</span>
+          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-black/35 font-mono">
+            {deletedEntriesCount}
+          </span>
         </button>
 
         <button
@@ -5493,6 +5525,19 @@ export const SuperAdminView: React.FC = () => {
           isFirebaseMasterVerified={isFirebaseMasterVerified}
           isVerifyingCloudAuth={isVerifyingCloudAuth}
           onVerifyMasterGoogleCloudAuth={handleVerifyMasterGoogleCloudAuth}
+        />
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB 8: SUPER ADMIN 90-DAY PERMANENT DELETE ARCHIVE ("DELETE ENTRIES")     */}
+      {/* ========================================================================= */}
+      {activeTab === 'deleted_entries' && (
+        <SuperAdminDeletedEntriesPanel
+          shops={shops}
+          isFirebaseMasterVerified={isFirebaseMasterVerified}
+          isVerifyingCloudAuth={isVerifyingCloudAuth}
+          onVerifyMasterGoogleCloudAuth={handleVerifyMasterGoogleCloudAuth}
+          onCountChange={setDeletedEntriesCount}
         />
       )}
 

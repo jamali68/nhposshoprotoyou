@@ -22,6 +22,7 @@ const VIEW_TITLE_MAP: Record<string, string> = {
   permissions: 'Staff & Permissions – NH POS Shop',
   google_drive_vault: '15GB Google Drive Vault – NH POS Shop',
   reminders: 'Reminders & Alerts – NH POS Shop',
+  expenses: 'Expenses – NH POS Shop',
   edit_logs: 'Edit History Logs – NH POS Shop',
   deleted_history: 'Deleted Logs – NH POS Shop',
   reports: 'Reports Center – NH POS Shop',

@@ -24,6 +24,7 @@ export type ControllableModuleId =
   | 'deleted_history'
   | 'google_drive_vault'
   | 'reminders'
+  | 'expenses'
   | 'sql_import'
   | 'backup_restore';
 

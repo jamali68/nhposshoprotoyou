@@ -12,6 +12,7 @@ import { DeletedHistoryRecord } from '../types/pos';
 export const DeletedHistoryView: React.FC = () => {
   const {
     deletedHistory,
+    preValidateDeletedEntryRestore,
     restoreDeletedEntry,
     permanentDeleteEntry,
     setActiveView,
@@ -22,6 +23,9 @@ export const DeletedHistoryView: React.FC = () => {
   const [restoreDate, setRestoreDate] = useState<string>('');
 
   const openRestoreModal = (item: DeletedHistoryRecord) => {
+    if (!preValidateDeletedEntryRestore(item.id)) {
+      return;
+    }
     setRestoreTarget(item);
     setRestoreDate(item.transaction_date || new Date().toISOString().split('T')[0]);
   };

@@ -20,6 +20,19 @@ interface ActiveConfirm extends AppConfirmOptions {
   resolve: (result: boolean) => void;
 }
 
+export interface AppNoticeOptions {
+  title?: string;
+  message: string;
+  detail?: string;
+  entrySummary?: string;
+  buttonText?: string;
+  variant?: ConfirmVariant;
+}
+
+interface ActiveNotice extends AppNoticeOptions {
+  id: number;
+}
+
 interface ActiveToast {
   id: number;
   message: string;
@@ -27,11 +40,14 @@ interface ActiveToast {
 }
 
 type ConfirmListener = (req: ActiveConfirm) => void;
+type NoticeListener = (notice: ActiveNotice) => void;
 type ToastListener = (toast: ActiveToast) => void;
 
 const confirmListeners = new Set<ConfirmListener>();
+const noticeListeners = new Set<NoticeListener>();
 const toastListeners = new Set<ToastListener>();
 let toastCounter = 0;
+let noticeCounter = 0;
 
 /**
  * Displays a mobile-friendly in-app alert toast (replaces native window.alert).
@@ -46,6 +62,30 @@ export function showAppAlert(
     tone
   };
   toastListeners.forEach(fn => fn(toast));
+}
+
+/**
+ * Displays a prominent in-app notice pop-up modal that requires user acknowledgment.
+ */
+export function showAppNotice(options: string | AppNoticeOptions): void {
+  const normalized: AppNoticeOptions =
+    typeof options === 'string' ? { message: options } : options;
+
+  if (noticeListeners.size === 0) {
+    showAppAlert(normalized.message, normalized.variant === 'primary' ? 'info' : 'error');
+    return;
+  }
+
+  const notice: ActiveNotice = {
+    id: ++noticeCounter,
+    title: normalized.title || 'Notice',
+    message: normalized.message,
+    detail: normalized.detail,
+    entrySummary: normalized.entrySummary,
+    buttonText: normalized.buttonText || 'OK',
+    variant: normalized.variant || 'danger'
+  };
+  noticeListeners.forEach(fn => fn(notice));
 }
 
 /**
@@ -74,20 +114,26 @@ export function showAppConfirm(options: string | AppConfirmOptions): Promise<boo
 
 export const AppDialogHost: React.FC = () => {
   const [confirmQueue, setConfirmQueue] = useState<ActiveConfirm[]>([]);
+  const [noticeQueue, setNoticeQueue] = useState<ActiveNotice[]>([]);
   const [toast, setToast] = useState<ActiveToast | null>(null);
 
   useEffect(() => {
     const onConfirm: ConfirmListener = req => {
       setConfirmQueue(prev => [...prev, req]);
     };
+    const onNotice: NoticeListener = n => {
+      setNoticeQueue(prev => [...prev, n]);
+    };
     const onToast: ToastListener = t => {
       setToast(t);
     };
 
     confirmListeners.add(onConfirm);
+    noticeListeners.add(onNotice);
     toastListeners.add(onToast);
     return () => {
       confirmListeners.delete(onConfirm);
+      noticeListeners.delete(onNotice);
       toastListeners.delete(onToast);
     };
   }, []);
@@ -101,6 +147,7 @@ export const AppDialogHost: React.FC = () => {
   }, [toast]);
 
   const activeConfirm = confirmQueue[0] || null;
+  const activeNotice = noticeQueue[0] || null;
 
   const handleCloseConfirm = (accepted: boolean) => {
     if (!activeConfirm) return;
@@ -109,16 +156,24 @@ export const AppDialogHost: React.FC = () => {
     current.resolve(accepted);
   };
 
+  const handleCloseNotice = () => {
+    setNoticeQueue(prev => prev.slice(1));
+  };
+
   useEffect(() => {
-    if (!activeConfirm) return;
+    if (!activeConfirm && !activeNotice) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        handleCloseConfirm(false);
+        if (activeNotice) {
+          handleCloseNotice();
+        } else if (activeConfirm) {
+          handleCloseConfirm(false);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeConfirm]);
+  }, [activeConfirm, activeNotice]);
 
   return (
     <>
@@ -211,6 +266,70 @@ export const AppDialogHost: React.FC = () => {
                 }`}
               >
                 {activeConfirm.confirmText}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Notice Modal */}
+      {activeNotice && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          onClick={handleCloseNotice}
+          className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150"
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="bg-white rounded-2xl w-full max-w-sm p-5 shadow-2xl border border-rose-200 space-y-4"
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  activeNotice.variant === 'danger'
+                    ? 'bg-rose-100 text-rose-600'
+                    : 'bg-sky-100 text-sky-700'
+                }`}
+              >
+                {activeNotice.variant === 'danger' ? (
+                  <AlertTriangle className="w-5 h-5" />
+                ) : (
+                  <Info className="w-5 h-5" />
+                )}
+              </div>
+              <div className="flex-1 min-w-0">
+                <h3 className="text-sm font-black text-slate-900">
+                  {activeNotice.title}
+                </h3>
+                <p className="text-xs font-bold text-rose-700 mt-1.5 leading-relaxed">
+                  {activeNotice.message}
+                </p>
+                {activeNotice.detail && (
+                  <p className="text-[11px] text-slate-600 font-medium mt-1.5 leading-relaxed">
+                    {activeNotice.detail}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {activeNotice.entrySummary && (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[11px] font-bold text-slate-700 break-words">
+                {activeNotice.entrySummary}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={handleCloseNotice}
+                className={`px-5 py-2 rounded-xl text-xs font-extrabold text-white shadow-xs transition-colors cursor-pointer ${
+                  activeNotice.variant === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-slate-800 hover:bg-slate-900'
+                }`}
+              >
+                {activeNotice.buttonText}
               </button>
             </div>
           </div>

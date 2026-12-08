@@ -42,6 +42,7 @@ export const ALLOWLISTED_ACTION_VIEWS: ReadonlySet<SafeGuideActionView> = new Se
   'permissions',
   'google_drive_vault',
   'reminders',
+  'expenses',
   'reports',
   'user_guide'
 ]);
