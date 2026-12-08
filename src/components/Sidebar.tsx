@@ -666,21 +666,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
 
               {/* Auto Sync timer indication (Configured by Super Admin Package, Unlimited Auto Cycles) */}
               <div className="text-[9.5px] text-slate-400 flex items-center justify-between mb-2 px-1">
-                {(!navigator.onLine || isWaitingForOnlineSync) ? (
-                  <span className="text-rose-400 font-bold flex items-center gap-1">
-                    <span>📡 آف لائن: آن لائن ہوتے ہی فوری اپڈیٹ ہوگا</span>
-                  </span>
-                ) : (
-                  <>
-                    <span className="flex items-center gap-1 text-slate-300">
-                      <span>⏱️ آٹو سنک (Unlimited):</span>
-                      <span className="text-amber-400 font-bold">ہر {autoSyncIntervalMinutes} منٹ</span>
-                    </span>
-                    <span className="font-mono font-bold text-cyan-300 bg-cyan-950/60 px-1.5 py-0.5 rounded border border-cyan-500/30">
-                      {Math.floor(nextSyncRemainingSec / 60)}m {String(nextSyncRemainingSec % 60).padStart(2, '0')}s
-                    </span>
-                  </>
-                )}
+                <span className="flex items-center gap-1 text-slate-300">
+                  <span>⏱️ آٹو سنک (Unlimited):</span>
+                  <span className="text-amber-400 font-bold">ہر {autoSyncIntervalMinutes} منٹ</span>
+                  {(!navigator.onLine || isWaitingForOnlineSync) && nextSyncRemainingSec === 0 && (
+                    <span className="text-rose-400 font-bold">(نیٹ کا انتظار)</span>
+                  )}
+                </span>
+                <span className="font-mono font-bold text-cyan-300 bg-cyan-950/60 px-1.5 py-0.5 rounded border border-cyan-500/30">
+                  {Math.floor(nextSyncRemainingSec / 60)}m {String(nextSyncRemainingSec % 60).padStart(2, '0')}s
+                </span>
               </div>
 
               {/* Update Now / Sync Now Button with Shared Shop-Wide Remaining Bypass Countdown Inside */}

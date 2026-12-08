@@ -14,18 +14,20 @@ import {
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { superAdminService } from '../superadmin/superAdminService';
-import { GuideLang, SafeGuideActionView } from '../guide/types';
+import { SafeGuideActionView } from '../guide/types';
 import { normalizeGuideRole } from '../guide/userGuideEngine';
 import {
+  AssistantLangMode,
   SMART_BOT_TOGGLE_EVENT,
   SmartAssistantReply,
   getQuickSuggestionChips,
   getSmartBotEnabled,
-  getSmartBotLang,
+  getSmartBotLangMode,
   getSmartBotTheme,
+  hasUrduScript,
   processSmartAssistantQuery,
   setSmartBotEnabled,
-  setSmartBotLang,
+  setSmartBotLangMode,
   setSmartBotTheme
 } from '../core/localSmartAssistant';
 
@@ -81,21 +83,24 @@ const RobotAvatarSvg: React.FC<{ className?: string; darkEyes?: boolean }> = ({
   </svg>
 );
 
-function buildWelcomeMessage(lang: GuideLang): ChatMessage {
+function buildWelcomeMessage(mode: AssistantLangMode): ChatMessage {
   return {
-    id: `welcome_${lang}`,
+    id: `welcome_${mode}`,
     sender: 'bot',
     isWelcome: true,
     reply: {
       intent: 'welcome',
+      langMode: mode,
       title:
-        lang === 'ur'
-          ? 'السلام علیکم! NH POS AI اسسٹنٹ'
-          : 'Assalam-o-Alaikum! NH POS AI Assistant',
+        mode === 'ur'
+          ? 'السلام علیکم! NH POS Shop AI اسسٹنٹ'
+          : 'Assalam-o-Alaikum! NH POS Shop AI Assistant',
       body:
-        lang === 'ur'
-          ? 'مجھ سے اپنی موجودہ دکان کا باقی کسٹمر ادھار، آج کی سیل، ہول سیلر بل، ایزی لوڈ اور جاز کیش کمیشن، کم اسٹاک یا کسی بھی اسکرین کا طریقہ پوچھیں۔'
-          : 'Ask me about your active shop’s pending customer khata, today’s sales, wholesaler bills, EasyLoad & JazzCash commission, low stock, or how to use any screen.',
+        mode === 'ur'
+          ? 'میں NH POS Shop کا AI اسسٹنٹ ہوں۔ بتائیے میں آپ کی دکان کے حساب کتاب، کیش بک، کھاتہ، ایزی لوڈ/جاز کیش یا ایپ استعمال کرنے میں کیا مدد کر سکتا ہوں؟'
+          : mode === 'roman_ur'
+          ? 'Main NH POS Shop ka AI Assistant hoon. Aap mujh se Roman Urdu mein apni dukan ki aaj ki sale, galla hisab, customer udhar (khata), wholesaler baqaya, EasyLoad/JazzCash commission, stock, ya app use karne ka tareeqa pooch sakte hain.'
+          : 'I am the AI Assistant for NH POS Shop. Ask me about your Cash Book, Customer & Wholesaler Khata, EasyLoad/JazzCash, Stock, Reports, or how to start using the app.',
       verifiedLabel: 'NH POS AI'
     }
   };
@@ -115,24 +120,47 @@ export const SmartAssistantWidget: React.FC = () => {
     easyloadRecords,
     easyloadCommissionConfig,
     bottleItems,
-    reminders
+    reminders,
+    isAppInstalled
   } = usePOS();
 
   const [botEnabled, setBotEnabled] = useState<boolean>(() => getSmartBotEnabled());
   const [isOpen, setIsOpen] = useState<boolean>(false);
-  const [lang, setLang] = useState<GuideLang>(() => getSmartBotLang());
+  const [lang, setLang] = useState<AssistantLangMode>(() => getSmartBotLangMode());
   const [theme, setTheme] = useState<'light' | 'dark'>(() => getSmartBotTheme());
   const [inputValue, setInputValue] = useState<string>('');
   const [isThinking, setIsThinking] = useState<boolean>(false);
-  const [thinkingMode, setThinkingMode] = useState<'thinking' | 'records'>('thinking');
+  const [thinkingLangMode, setThinkingLangMode] = useState<AssistantLangMode>(() =>
+    getSmartBotLangMode()
+  );
   const [activeChipId, setActiveChipId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
-    buildWelcomeMessage(getSmartBotLang())
+    buildWelcomeMessage(getSmartBotLangMode())
   ]);
+  const [installBannerDismissed, setInstallBannerDismissed] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('taj_pwa_banner_dismissed') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const replyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onDismiss = () => setInstallBannerDismissed(true);
+    const onInstalled = () => setInstallBannerDismissed(true);
+    window.addEventListener('taj_pwa_banner_dismissed', onDismiss);
+    window.addEventListener('appinstalled', onInstalled);
+    window.addEventListener('taj_pwa_app_installed', onInstalled);
+    return () => {
+      window.removeEventListener('taj_pwa_banner_dismissed', onDismiss);
+      window.removeEventListener('appinstalled', onInstalled);
+      window.removeEventListener('taj_pwa_app_installed', onInstalled);
+    };
+  }, []);
 
   // Sync with Sidebar / User Guide ON-OFF toggle
   useEffect(() => {
@@ -203,12 +231,21 @@ export const SmartAssistantWidget: React.FC = () => {
   }
 
   const isUr = lang === 'ur';
+  const isRoman = lang === 'roman_ur';
   const isDark = theme === 'dark';
 
-  const handleToggleLang = () => {
-    const next: GuideLang = lang === 'en' ? 'ur' : 'en';
+  const handleSelectLangMode = (target: AssistantLangMode) => {
+    const next: AssistantLangMode =
+      target === lang
+        ? lang === 'roman_ur'
+          ? 'ur'
+          : lang === 'ur'
+          ? 'en'
+          : 'roman_ur'
+        : target;
     setLang(next);
-    setSmartBotLang(next);
+    setThinkingLangMode(next);
+    setSmartBotLangMode(next);
     setMessages(prev =>
       prev.length === 1 && prev[0].isWelcome ? [buildWelcomeMessage(next)] : prev
     );
@@ -252,7 +289,7 @@ export const SmartAssistantWidget: React.FC = () => {
     setInputValue('');
     setActiveChipId(chipId || null);
 
-    // Pre-compute reply offline in 0ms (0 server calls), then display after realistic ~240ms thinking state
+    // Pre-compute reply cleanly, then display after a natural 1–3s professional thinking state
     const computedReply = processSmartAssistantQuery({
       rawQuery: trimmed,
       lang,
@@ -274,12 +311,15 @@ export const SmartAssistantWidget: React.FC = () => {
       }
     });
 
-    setThinkingMode(computedReply.usesRecords ? 'records' : 'thinking');
+    setThinkingLangMode(computedReply.langMode || lang);
     setIsThinking(true);
 
     if (replyTimerRef.current !== null) {
       window.clearTimeout(replyTimerRef.current);
     }
+
+    // Random realistic thinking duration between 1000ms and 3000ms
+    const thinkingDelayMs = 1000 + Math.floor(Math.random() * 2001);
 
     replyTimerRef.current = window.setTimeout(() => {
       setIsThinking(false);
@@ -292,7 +332,7 @@ export const SmartAssistantWidget: React.FC = () => {
         }
       ]);
       replyTimerRef.current = null;
-    }, 240);
+    }, thinkingDelayMs);
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -301,16 +341,14 @@ export const SmartAssistantWidget: React.FC = () => {
   };
 
   const headerSubtitle = isThinking
-    ? thinkingMode === 'records'
-      ? isUr
-        ? 'ریکارڈ چیک ہو رہا ہے...'
-        : 'Checking records...'
-      : isUr
-      ? 'جواب تیار ہو رہا ہے...'
+    ? thinkingLangMode === 'ur'
+      ? 'سوچ رہا ہے...'
       : 'Thinking...'
     : isUr
-    ? 'آن لائن · بزنس اسسٹنٹ'
-    : 'Online · Business Assistant';
+    ? 'NH POS بزنس اسسٹنٹ'
+    : isRoman
+    ? 'NH POS Roman Urdu Assistant'
+    : 'NH POS Business Assistant';
 
   return (
     <>
@@ -324,8 +362,13 @@ export const SmartAssistantWidget: React.FC = () => {
           }}
           aria-label="Open NH POS AI Assistant"
           title={isUr ? 'NH POS AI اسسٹنٹ کھولیں' : 'Open NH POS AI Assistant'}
-          className="fixed bottom-5 right-4 sm:right-6 z-40 w-14 h-14 rounded-full bg-gradient-to-br from-[#008069] to-[#059669] hover:from-[#075e54] hover:to-[#047857] text-white shadow-xl shadow-emerald-950/30 flex items-center justify-center transition-transform hover:scale-105 active:scale-95 cursor-pointer border-2 border-white/80"
-          style={{ bottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))' }}
+          className="fixed right-4 sm:right-6 z-40 w-14 h-14 rounded-full bg-gradient-to-br from-[#008069] to-[#059669] hover:from-[#075e54] hover:to-[#047857] text-white shadow-xl shadow-emerald-950/30 flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer border-2 border-white/80"
+          style={{
+            bottom:
+              !isAppInstalled && !installBannerDismissed
+                ? 'calc(4.75rem + env(safe-area-inset-bottom, 0px))'
+                : 'calc(1.25rem + env(safe-area-inset-bottom, 0px))'
+          }}
         >
           <RobotAvatarSvg className="w-8 h-8 text-white" darkEyes />
           {/* Always-Online Status Indicator Dot */}
@@ -367,16 +410,50 @@ export const SmartAssistantWidget: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              {/* Language Switcher (EN / اردو) */}
-              <button
-                type="button"
-                onClick={handleToggleLang}
-                title={isUr ? 'Switch to English' : 'اردو میں تبدیل کریں'}
-                className="px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-[11px] font-bold text-white transition-colors cursor-pointer"
+            <div className="flex items-center gap-1 shrink-0">
+              {/* 3-Mode Language Switcher (Roman Urdu / اردو / EN) */}
+              <div
+                role="group"
+                aria-label="Select Assistant Language"
+                className="inline-flex items-center rounded-full bg-black/20 p-0.5 border border-white/20"
               >
-                {isUr ? 'EN' : 'اردو'}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectLangMode('roman_ur')}
+                  title="Roman Urdu mein jawab lein (Recommended)"
+                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold transition-all cursor-pointer ${
+                    lang === 'roman_ur'
+                      ? 'bg-white text-[#075e54] shadow-xs'
+                      : 'text-white/85 hover:text-white'
+                  }`}
+                >
+                  Roman
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectLangMode('ur')}
+                  title="اردو میں جواب لیں"
+                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold transition-all cursor-pointer ${
+                    lang === 'ur'
+                      ? 'bg-white text-[#075e54] shadow-xs'
+                      : 'text-white/85 hover:text-white'
+                  }`}
+                >
+                  اردو
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectLangMode('en')}
+                  title="Reply in English"
+                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold transition-all cursor-pointer ${
+                    lang === 'en'
+                      ? 'bg-white text-[#075e54] shadow-xs'
+                      : 'text-white/85 hover:text-white'
+                  }`}
+                >
+                  EN
+                </button>
+              </div>
 
               {/* Light / Dark WhatsApp Mode */}
               <button
@@ -429,9 +506,11 @@ export const SmartAssistantWidget: React.FC = () => {
           >
             {messages.map(msg => {
               if (msg.sender === 'user') {
+                const userTextIsUr = hasUrduScript(msg.text || '');
                 return (
                   <div key={msg.id} className="flex justify-end">
                     <div
+                      dir={userTextIsUr ? 'rtl' : 'ltr'}
                       className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed shadow-xs ${
                         isDark
                           ? 'bg-[#005c4b] text-slate-50 rounded-br-sm'
@@ -446,10 +525,13 @@ export const SmartAssistantWidget: React.FC = () => {
 
               const reply = msg.reply;
               if (!reply) return null;
+              const replyMode: AssistantLangMode = reply.langMode || (isUr ? 'ur' : 'en');
+              const msgIsUr = replyMode === 'ur';
 
               return (
                 <div key={msg.id} className="flex justify-start">
                   <div
+                    dir={msgIsUr ? 'rtl' : 'ltr'}
                     className={`max-w-[90%] w-full sm:w-auto px-3.5 py-3 rounded-2xl shadow-xs space-y-2 border ${
                       isDark
                         ? 'bg-[#202c33] border-slate-700/80 text-slate-100 rounded-bl-sm'
@@ -550,7 +632,11 @@ export const SmartAssistantWidget: React.FC = () => {
                             isDark ? 'text-emerald-300' : 'text-emerald-800'
                           }`}
                         >
-                          {isUr ? 'عملی مثال' : 'Practical Example'}
+                          {replyMode === 'ur'
+                            ? 'عملی مثال'
+                            : replyMode === 'roman_ur'
+                            ? 'Amali Misal'
+                            : 'Practical Example'}
                         </div>
                         <div>{reply.exampleText}</div>
                       </div>
@@ -582,7 +668,7 @@ export const SmartAssistantWidget: React.FC = () => {
                             }`}
                           >
                             <span>{reply.actionLabel.replace(/\s*[→←]\s*$/, '')}</span>
-                            <ArrowRight className={`w-3.5 h-3.5 ${isUr ? 'rotate-180' : ''}`} />
+                            <ArrowRight className={`w-3.5 h-3.5 ${msgIsUr ? 'rotate-180' : ''}`} />
                           </button>
                         )}
                       </div>
@@ -592,24 +678,20 @@ export const SmartAssistantWidget: React.FC = () => {
               );
             })}
 
-            {/* Animated 3-Dots Thinking Bubble */}
+            {/* Professional Animated Thinking Bubble (1–3s realistic delay) */}
             {isThinking && (
               <div className="flex justify-start">
                 <div
-                  className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-2xl rounded-bl-sm shadow-xs border text-xs font-medium ${
+                  dir={thinkingLangMode === 'ur' ? 'rtl' : 'ltr'}
+                  className={`inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl rounded-bl-sm shadow-xs border text-xs font-semibold ${
                     isDark
                       ? 'bg-[#202c33] border-slate-700/80 text-slate-200'
                       : 'bg-white border-slate-200/80 text-slate-700'
                   }`}
                 >
-                  <span>
-                    {thinkingMode === 'records'
-                      ? isUr
-                        ? 'ریکارڈ چیک ہو رہا ہے'
-                        : 'Thinking & checking records'
-                      : isUr
-                      ? 'جواب تیار ہو رہا ہے'
-                      : 'Thinking'}
+                  <span className="w-3.5 h-3.5 rounded-full border-2 border-emerald-500/30 border-t-emerald-500 animate-spin shrink-0" />
+                  <span className="tracking-wide">
+                    {thinkingLangMode === 'ur' ? 'سوچ رہا ہے...' : 'Thinking...'}
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 nh-thinking-dot-1" />
@@ -650,17 +732,29 @@ export const SmartAssistantWidget: React.FC = () => {
                 : 'bg-[#f8f9fa] border-slate-200/90'
             }`}
           >
-            {/* Horizontally Scrollable Role-Based 1-Tap Chips */}
+            {/* Horizontally Scrollable Role-Based 1-Tap Chips (Roman Urdu / اردو / English) */}
             {quickChips.length > 0 && (
               <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
                 {quickChips.map(chip => {
                   const isActiveChip = activeChipId === chip.id;
+                  const chipQuery =
+                    lang === 'ur'
+                      ? chip.queryUr
+                      : lang === 'roman_ur'
+                      ? chip.queryRoman
+                      : chip.queryEn;
+                  const chipLabel =
+                    lang === 'ur'
+                      ? chip.labelUr
+                      : lang === 'roman_ur'
+                      ? chip.labelRoman
+                      : chip.labelEn;
                   return (
                     <button
                       key={chip.id}
                       type="button"
                       disabled={isThinking}
-                      onClick={() => sendQuery(isUr ? chip.queryUr : chip.queryEn, chip.id)}
+                      onClick={() => sendQuery(chipQuery, chip.id)}
                       className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer border disabled:opacity-50 ${
                         isActiveChip
                           ? isDark
@@ -671,7 +765,7 @@ export const SmartAssistantWidget: React.FC = () => {
                           : 'bg-white border-slate-200 text-slate-700 hover:border-emerald-400 hover:text-emerald-800'
                       }`}
                     >
-                      {isUr ? chip.labelUr : chip.labelEn}
+                      {chipLabel}
                     </button>
                   );
                 })}
@@ -690,6 +784,8 @@ export const SmartAssistantWidget: React.FC = () => {
                 placeholder={
                   isUr
                     ? 'باقی ادھار، آج کی سیل، ایزی لوڈ یا کم اسٹاک پوچھیں...'
+                    : isRoman
+                    ? 'Roman Urdu mein poochein: aaj ki sale, baqi udhar, easyload...'
                     : 'Ask pending khata, today sale, easyload, low stock...'
                 }
                 className={`flex-1 min-w-0 px-3.5 py-2.5 rounded-xl text-sm border focus:outline-none transition-all ${

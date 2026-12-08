@@ -1263,7 +1263,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const shopKey = `taj_pos_next_sync_${currentShopId || 'default'}`;
       const stored = localStorage.getItem(shopKey) || localStorage.getItem('taj_pos_next_sync_global');
       const parsed = stored ? parseInt(stored, 10) : 0;
-      if (parsed > now + 45000 && parsed <= now + AUTO_SYNC_DURATION_MS) {
+      if (parsed > 0 && parsed <= now + AUTO_SYNC_DURATION_MS) {
         try {
           localStorage.setItem(shopKey, String(parsed));
           localStorage.setItem('taj_pos_next_sync_global', String(parsed));
@@ -1395,12 +1395,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [currentShopId, isDemoMode]);
 
   const shortRetryTimerRef = useRef<any>(null);
+  const shortRetryDueRef = useRef<boolean>(false);
 
   const resetSyncTimer30m = useCallback(() => {
     if (shortRetryTimerRef.current) {
       clearTimeout(shortRetryTimerRef.current);
       shortRetryTimerRef.current = null;
     }
+    shortRetryDueRef.current = false;
     const currentPolicy = superAdminService.getShopEffectiveSyncPolicy(currentShopId || undefined);
     const intervalMins = Math.max(1, currentPolicy.autoSyncIntervalMinutes || 30);
     const durationMs = intervalMins * 60 * 1000;
@@ -1470,6 +1472,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           !isSyncingRef.current &&
           (pendingSyncQueueRef.current.length > 0 || hasPendingMeta)
         ) {
+          shortRetryDueRef.current = true;
           void syncNowRef.current(false);
         }
       }, delayMs);
@@ -2478,6 +2481,31 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       changedRemoteColsNow.length > 0 ||
       needsPeriodicReconcile;
     const isTimerExpired = Date.now() >= nextSyncAtRef.current;
+    const isShortRetryRun = shortRetryDueRef.current;
+    shortRetryDueRef.current = false;
+
+    // STRICT SUPER ADMIN COUNTDOWN TIMER GUARD:
+    // If this is an automatic trigger (!manual) and the Super Admin countdown timer has NOT finished yet
+    // (!isTimerExpired) and initial login hydration is already done (!work.needsInitialHydration && !isShortRetryRun),
+    // do NOT run early Firebase reads/writes and NEVER reset the running countdown timer when net turns off/on!
+    if (!manual && !isTimerExpired && !work.needsInitialHydration && !isShortRetryRun) {
+      setIsFirebaseConnected(true);
+      setFirebaseSyncStatus('connected');
+      waitingForOnlineSyncRef.current = false;
+      setIsWaitingForOnlineSync(false);
+      try {
+        localStorage.setItem(`taj_pos_waiting_online_${currentShopId}`, 'false');
+      } catch {}
+      syncStateToBgIdb(undefined, false, nextSyncAtRef.current);
+      const currentBypass = superAdminService.getShopDailyBypassStatus(currentShopId);
+      return {
+        success: true,
+        count: 0,
+        noPendingData: true,
+        remainingBypasses: currentBypass.remainingCount,
+        message: 'Timer running — auto-sync will execute when countdown finishes'
+      };
+    }
 
     // SMART REQUEST SAVER (ZERO WASTED READS/WRITES & ZERO WASTED BYPASS COUNTS):
     // If there are NO local pending entries, NO pending pulse retry, AND no unpulled remote updates:
@@ -3148,10 +3176,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         try {
           localStorage.setItem(`taj_pos_waiting_online_${currentShopId}`, 'false');
         } catch {}
-        if (manual || isTimerExpired || flushedCount > 0) {
+        if (manual || isTimerExpired) {
           resetSyncTimer30m();
         } else {
-          syncStateToBgIdb(nextQueueAfterFlush, false);
+          syncStateToBgIdb(nextQueueAfterFlush, false, nextSyncAtRef.current);
         }
       }
 
@@ -3257,15 +3285,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             setIsWaitingForOnlineSync(false);
             resetSyncTimer30m();
           }
-        } else if (
-          (waitingForOnlineSyncRef.current && initialWork.hasAnyWork) ||
-          initialWork.needsInitialHydration ||
-          hasPendingPulseOnOpen
-        ) {
+        } else if (initialWork.needsInitialHydration) {
           void syncNowRef.current(false);
         } else {
           waitingForOnlineSyncRef.current = false;
           setIsWaitingForOnlineSync(false);
+          try {
+            localStorage.setItem(`taj_pos_waiting_online_${currentShopId}`, 'false');
+          } catch {}
         }
       } else {
         waitingForOnlineSyncRef.current = true;
@@ -3275,13 +3302,13 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           localStorage.setItem(`taj_pos_waiting_online_${currentShopId}`, 'true');
         } catch {}
         syncStateToBgIdb(undefined, true);
-        if (pendingSyncQueueRef.current.length > 0) {
+        if (pendingSyncQueueRef.current.length > 0 && Date.now() >= nextSyncAtRef.current) {
           void registerBackgroundSync({ registerOneShot: true, registerPeriodic: true });
         }
       }
     })();
 
-    // 2. When device goes offline: enter "waiting for online" mode & arm OS Background Sync
+    // 2. When device goes offline: mark offline status WITHOUT altering or resetting the countdown timer!
     const handleOfflineEvent = () => {
       waitingForOnlineSyncRef.current = true;
       setIsWaitingForOnlineSync(true);
@@ -3289,48 +3316,53 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         localStorage.setItem(`taj_pos_waiting_online_${currentShopId}`, 'true');
       } catch {}
-      syncStateToBgIdb(undefined, true);
-      if (pendingSyncQueueRef.current.length > 0) {
+      syncStateToBgIdb(undefined, true, nextSyncAtRef.current);
+      if (pendingSyncQueueRef.current.length > 0 && Date.now() >= nextSyncAtRef.current) {
         void registerBackgroundSync({ registerOneShot: true, registerPeriodic: true });
       }
     };
 
     // 3. When device comes back online (WiFi or SIM mobile data):
-    //    Reconcile any SW background flush, then immediately upload remaining pending entries!
-    //    Note: Keep waitingForOnline armed in storage until syncNow actually clears the queue.
+    //    NEVER reset the countdown timer or fire early Firebase requests if the timer is still counting down!
+    //    Only trigger auto-sync if the countdown timer has actually reached 00:00 (Date.now() >= nextSyncAtRef.current).
     const handleOnlineEvent = () => {
       waitingForOnlineSyncRef.current = false;
       setIsWaitingForOnlineSync(false);
-      void syncNowRef.current(false);
+      setIsFirebaseConnected(true);
+      setFirebaseSyncStatus('connected');
+      try {
+        localStorage.setItem(`taj_pos_waiting_online_${currentShopId}`, 'false');
+      } catch {}
+      syncStateToBgIdb(undefined, false, nextSyncAtRef.current);
+      if (Date.now() >= nextSyncAtRef.current && !isSyncingRef.current) {
+        void syncNowRef.current(false);
+      }
     };
 
     // 3b. Detect WiFi <-> SIM mobile data switches (navigator.connection change)
     const handleConnectionChange = () => {
       if (typeof navigator !== 'undefined' && navigator.onLine) {
-        const shouldFlush =
-          waitingForOnlineSyncRef.current ||
-          Date.now() >= nextSyncAtRef.current;
-        if (shouldFlush && !isSyncingRef.current) {
-          waitingForOnlineSyncRef.current = false;
-          setIsWaitingForOnlineSync(false);
+        waitingForOnlineSyncRef.current = false;
+        setIsWaitingForOnlineSync(false);
+        setIsFirebaseConnected(true);
+        setFirebaseSyncStatus('connected');
+        if (Date.now() >= nextSyncAtRef.current && !isSyncingRef.current) {
           void syncNowRef.current(false);
         }
       }
     };
 
-    // 3c. When user leaves/minimizes/locks phone: persist latest queue to IDB, arm OS Background Sync,
-    //     and hand off to SW if offline-recovered or timer already expired.
+    // 3c. When user leaves/minimizes/locks phone: persist latest queue to IDB, arm OS Background Sync
+    //     ONLY if the countdown timer has expired.
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         const hasPending = pendingSyncQueueRef.current.length > 0;
-        const shouldWaitFlag =
-          waitingForOnlineSyncRef.current ||
-          !navigator.onLine ||
-          (hasPending && Date.now() >= nextSyncAtRef.current);
-        syncStateToBgIdb(undefined, shouldWaitFlag);
+        const timerExpired = Date.now() >= nextSyncAtRef.current;
+        const shouldWaitFlag = hasPending && timerExpired;
+        syncStateToBgIdb(undefined, shouldWaitFlag, nextSyncAtRef.current);
         if (hasPending) {
           void registerBackgroundSync({
-            registerOneShot: true,
+            registerOneShot: timerExpired,
             registerPeriodic: true,
             intervalMinutes: superAdminService.getShopEffectiveSyncPolicy(currentShopId).autoSyncIntervalMinutes
           });
@@ -3346,7 +3378,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           if (
             navigator.onLine &&
             !isSyncingRef.current &&
-            (waitingForOnlineSyncRef.current || Date.now() >= nextSyncAtRef.current)
+            Date.now() >= nextSyncAtRef.current
           ) {
             waitingForOnlineSyncRef.current = false;
             setIsWaitingForOnlineSync(false);
@@ -3358,14 +3390,12 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const handlePageHide = () => {
       const hasPending = pendingSyncQueueRef.current.length > 0;
-      const shouldWaitFlag =
-        waitingForOnlineSyncRef.current ||
-        !navigator.onLine ||
-        (hasPending && Date.now() >= nextSyncAtRef.current);
-      syncStateToBgIdb(undefined, shouldWaitFlag);
+      const timerExpired = Date.now() >= nextSyncAtRef.current;
+      const shouldWaitFlag = hasPending && timerExpired;
+      syncStateToBgIdb(undefined, shouldWaitFlag, nextSyncAtRef.current);
       if (hasPending) {
         void registerBackgroundSync({
-          registerOneShot: true,
+          registerOneShot: timerExpired,
           registerPeriodic: true,
           intervalMinutes: superAdminService.getShopEffectiveSyncPolicy(currentShopId).autoSyncIntervalMinutes
         });
@@ -3383,7 +3413,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (
           navigator.onLine &&
           !isSyncingRef.current &&
-          (waitingForOnlineSyncRef.current || Date.now() >= nextSyncAtRef.current)
+          Date.now() >= nextSyncAtRef.current
         ) {
           waitingForOnlineSyncRef.current = false;
           setIsWaitingForOnlineSync(false);
@@ -3401,7 +3431,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (msg.type === 'BG_SYNC_COMPLETED') {
         void reconcileSwBackgroundSync();
       } else if (msg.type === 'SW_TRIGGER_FOREGROUND_SYNC') {
-        if (navigator.onLine && !isSyncingRef.current) {
+        if (navigator.onLine && !isSyncingRef.current && Date.now() >= nextSyncAtRef.current) {
           void syncNowRef.current(false);
         }
       }
@@ -3429,9 +3459,8 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     // 4. 1-Second Heartbeat Watcher + Stuck-Sync Watchdog:
     //    - Auto-recovers if any sync lock exceeds 45s without progress
-    //    - If offline: keeps checking when device comes online
-    //    - If online & was waiting for online: triggers smart check (0 requests if no pending data)
-    //    - If online & timer completed: triggers fresh syncNowRef.current(false)
+    //    - Always ticks the countdown timer whether online or offline
+    //    - Only triggers auto-sync when online AND the countdown timer has actually reached 00:00 (nowMs >= nextSyncAtRef.current)
     const watcherInterval = setInterval(() => {
       const nowMs = Date.now();
 
@@ -3452,28 +3481,26 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           try {
             localStorage.setItem(`taj_pos_waiting_online_${currentShopId}`, 'true');
           } catch {}
-          syncStateToBgIdb(undefined, true);
-          if (pendingSyncQueueRef.current.length > 0) {
-            void registerBackgroundSync({ registerOneShot: true, registerPeriodic: true });
-          }
+          syncStateToBgIdb(undefined, true, nextSyncAtRef.current);
         }
         const rem = Math.max(0, Math.ceil((nextSyncAtRef.current - nowMs) / 1000));
         setNextSyncRemainingSec(rem);
         return;
       }
 
-      // Device is online!
-      // Case A: Was offline earlier -> run smart check as soon as online is detected
+      // Device is online! Clear offline waiting flag without resetting the running timer
       if (waitingForOnlineSyncRef.current) {
-        if (!isSyncingRef.current) {
-          waitingForOnlineSyncRef.current = false;
-          setIsWaitingForOnlineSync(false);
-          void syncNowRef.current(false);
-        }
-        return;
+        waitingForOnlineSyncRef.current = false;
+        setIsWaitingForOnlineSync(false);
+        setIsFirebaseConnected(true);
+        setFirebaseSyncStatus('connected');
+        try {
+          localStorage.setItem(`taj_pos_waiting_online_${currentShopId}`, 'false');
+        } catch {}
+        syncStateToBgIdb(undefined, false, nextSyncAtRef.current);
       }
 
-      // Case B: Online and timer duration has completed -> run auto-sync via fresh syncNowRef!
+      // Online and timer duration has completed -> run auto-sync via fresh syncNowRef!
       if (nowMs >= nextSyncAtRef.current) {
         setNextSyncRemainingSec(0);
         if (!isSyncingRef.current) {

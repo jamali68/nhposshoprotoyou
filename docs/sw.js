@@ -4,7 +4,7 @@
  * Smart Background Pre-Download, Non-Disruptive Updates & True Background Cloud Sync (GitHub Pages + Netlify)
  */
 const SW_VERSION = 'v18.6.2';
-const BUILD_ID = 'D5n5QVGg';
+const BUILD_ID = 'DHyNuiAA';
 const SMART_CACHE_PREFIX = 'nh-pos-smart-';
 const CACHE_NAME =
   SMART_CACHE_PREFIX +
@@ -27,7 +27,7 @@ const CORE_ASSETS = [
 ];
 
 const INJECTED_ASSETS = [
-    './assets/app-D5n5QVGg.js',
+    './assets/app-DHyNuiAA.js',
   './assets/apple-touch-icon.png',
   './assets/feature_cloud_drive_vault_1796097095776-BnB8ilZN.jpg',
   './assets/feature_team_pos_workflow_1796097096952-B7MWnKgC.jpg',
@@ -39,7 +39,7 @@ const INJECTED_ASSETS = [
   './assets/icon.png',
   './assets/icon.svg',
   './assets/icon1.png',
-  './assets/index-CYSQQPNr.css',
+  './assets/index-PyCATEtl.css',
   './assets/manifest-CJdU9cMV.json',
   './assets/manifest.json'
 ];
@@ -818,41 +818,26 @@ async function flushShopRecordInBackground(db, record, reason) {
 
   const nowMs = Date.now();
   const isTimerExpired = nowMs >= Number(record.nextSyncAt || 0);
-  const isWaitingForOnline = Boolean(record.waitingForOnline);
+
+  // Strict Super Admin Countdown Timer Enforcement:
+  // Never flush or reset the timer before the scheduled countdown expires,
+  // regardless of how many times internet turns OFF/ON or OS 'sync' fires.
+  if (!isTimerExpired) {
+    return { transientFailure: false };
+  }
 
   // If user currently has the app visibly open on screen, delegate to foreground POSContext to avoid duplicate writes
   if (hasVisibleWindow) {
-    if (isWaitingForOnline || isTimerExpired) {
-      for (const client of windowClients) {
-        try {
-          client.postMessage({
-            type: 'SW_TRIGGER_FOREGROUND_SYNC',
-            shopId: record.shopId,
-            reason
-          });
-        } catch {}
-      }
+    for (const client of windowClients) {
+      try {
+        client.postMessage({
+          type: 'SW_TRIGGER_FOREGROUND_SYNC',
+          shopId: record.shopId,
+          reason
+        });
+      } catch {}
     }
     return { transientFailure: false };
-  }
-
-  // If app is minimized/locked (hidden tab still alive in memory):
-  // - Always flush immediately on OS 'sync' reconnect event (internet just returned while phone locked!)
-  // - Also flush if waitingForOnline or timer expired!
-  if (hasAnyWindow && !isWaitingForOnline && !isTimerExpired && reason !== 'sync') {
-    return { transientFailure: false };
-  }
-
-  // If app appears completely closed (0 windows) with unexpired timer & not offline-recovered & not OS sync,
-  // wait 1.5s briefly so normal page reloads don't trigger a premature flush.
-  if (!hasAnyWindow && !isWaitingForOnline && !isTimerExpired && reason !== 'sync') {
-    await new Promise((r) => setTimeout(r, 1500));
-    windowClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    hasVisibleWindow = windowClients.some((c) => c.visibilityState === 'visible');
-    hasAnyWindow = windowClients.length > 0;
-    if (hasAnyWindow) {
-      return { transientFailure: false };
-    }
   }
 
   // Upload all pending entries directly to Firestore REST API
