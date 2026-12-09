@@ -317,7 +317,56 @@ export const DailyCashView: React.FC = () => {
     });
   }, [filteredList]);
 
-  const effectiveOpening = stats.opening > 0 ? stats.opening : yesterdayBal;
+  // Identify non-sale Cash In entries (Back Cash -> Shop, manual Cash Add, Customer old udhar recovery).
+  // POS Cart Sales ("Sale: Bill #...") ARE actual sales and must stay counted inside Shift Sale.
+  const isNonSaleCashInTx = (tx: DailyTransaction) =>
+    tx.type.toLowerCase() === 'in' &&
+    !/^sale:\s*bill\s*#/i.test((tx.description || '').trim());
+
+  // Derive yesterday's counted drawer cash from Shift Closing entries (if any) so today's opening fallback never uses a negative balance
+  const yesterdayShiftClosingCash = useMemo(() => {
+    const yShiftTxs = dailyTransactions
+      .filter(t => t.transaction_date === yesterdayDate && t.type.toLowerCase() === 'shift_closing')
+      .sort((a, b) => {
+        const ta = getTxTimestamp(a);
+        const tb = getTxTimestamp(b);
+        if (ta !== 0 && tb !== 0 && ta !== tb) return ta - tb;
+        return (a.id || '').localeCompare(b.id || '');
+      });
+    if (yShiftTxs.length === 0) return null;
+
+    const lastTx = yShiftTxs[yShiftTxs.length - 1];
+    if (lastTx.extra_fields?.is_full_drawer_handover) {
+      return Number(lastTx.amount) || 0;
+    }
+
+    // Group consecutive entries by the same operator to match computeShiftClosing
+    const groups: Array<{ key: string; totalCash: number; isFullDrawerHandover: boolean }> = [];
+    yShiftTxs.forEach(t => {
+      const r = (t.created_by || 'user').trim().toLowerCase();
+      const n = (t.created_by_name || (r === 'admin' ? 'Admin' : r) || 'Staff').trim().toLowerCase();
+      const key = `${r}___${n}`;
+      const isHandover = Boolean(t.extra_fields?.is_full_drawer_handover);
+      const last = groups[groups.length - 1];
+      if (last && last.key === key && !isHandover && !last.isFullDrawerHandover) {
+        last.totalCash += Number(t.amount) || 0;
+      } else {
+        groups.push({ key, totalCash: Number(t.amount) || 0, isFullDrawerHandover: isHandover });
+      }
+    });
+
+    if ((shiftClosingMode === 'cumulative' && groups.length > 1) || groups[groups.length - 1].isFullDrawerHandover) {
+      return groups[groups.length - 1].totalCash;
+    }
+    return groups.reduce((sum, g) => sum + g.totalCash, 0);
+  }, [dailyTransactions, yesterdayDate, shiftClosingMode]);
+
+  const effectiveOpening =
+    stats.opening > 0
+      ? stats.opening
+      : yesterdayShiftClosingCash !== null
+      ? yesterdayShiftClosingCash
+      : Math.max(0, yesterdayBal);
   const totalOutPurchases = stats.cashOut;
 
   // Shop Admin/Owner default name (always default selection for missed closing popup)
@@ -347,15 +396,24 @@ export const DailyCashView: React.FC = () => {
       };
     }
 
-    const yShiftTxs = yTxs.filter(t => t.type === 'shift_closing');
+    const yShiftTxs = yTxs.filter(t => t.type.toLowerCase() === 'shift_closing');
     const hasNightClosing = yShiftTxs.some(t => {
       const desc = (t.description || '').toLowerCase();
       const shiftTime = (t.extra_fields?.shift_time || '').toLowerCase();
-      return desc.includes('night') || desc.includes('raat') || shiftTime.includes('night') || shiftTime.includes('raat');
+      return (
+        desc.includes('night') ||
+        desc.includes('raat') ||
+        desc.includes('full day') ||
+        shiftTime.includes('night') ||
+        shiftTime.includes('raat') ||
+        shiftTime.includes('full day') ||
+        Boolean(t.extra_fields?.is_full_drawer_handover)
+      );
     });
 
     const isMissing = yShiftTxs.length === 0 || (!hasNightClosing && yShiftTxs.length < 2);
-    const morningClosing = yShiftTxs.length > 0 ? yShiftTxs[0].amount : null;
+    const morningClosing =
+      yShiftTxs.length > 0 ? yShiftTxs.reduce((sum, t) => sum + (Number(t.amount) || 0), 0) : null;
     const morningUser = yShiftTxs.length > 0 ? (yShiftTxs[0].created_by_name || (yShiftTxs[0].created_by === 'admin' ? shopAdminDefaultName : 'Staff')) : null;
 
     // Detect unique users who operated or logged transactions yesterday
@@ -440,26 +498,26 @@ export const DailyCashView: React.FC = () => {
     };
   }, [dailyTransactions, filterDate]);
 
-  // Pure Shift Closing & Net Sale calculator with chronological per-shift purchase attribution
+  // Pure Shift Closing & Net Sale calculator with chronological per-shift Out & non-sale Cash In attribution
+  // Exact drawer equation: Shift Sale = Counted Cash + Cash Out - Starting Cash - Non-Sale Cash In
   const computeShiftClosing = (
     shiftTxsInput: DailyTransaction[],
     outTxsInput: DailyTransaction[],
+    nonSaleInTxsInput: DailyTransaction[],
     openingAmount: number,
     mode: 'separate' | 'cumulative'
   ) => {
-    const sortedShifts = [...shiftTxsInput].sort((a, b) => {
-      const ta = getTxTimestamp(a);
-      const tb = getTxTimestamp(b);
-      if (ta !== 0 && tb !== 0 && ta !== tb) return ta - tb;
-      return (a.id || '').localeCompare(b.id || '');
-    });
+    const sortByChrono = (list: DailyTransaction[]) =>
+      [...list].sort((a, b) => {
+        const ta = getTxTimestamp(a);
+        const tb = getTxTimestamp(b);
+        if (ta !== 0 && tb !== 0 && ta !== tb) return ta - tb;
+        return (a.id || '').localeCompare(b.id || '');
+      });
 
-    const sortedOuts = [...outTxsInput].sort((a, b) => {
-      const ta = getTxTimestamp(a);
-      const tb = getTxTimestamp(b);
-      if (ta !== 0 && tb !== 0 && ta !== tb) return ta - tb;
-      return (a.id || '').localeCompare(b.id || '');
-    });
+    const sortedShifts = sortByChrono(shiftTxsInput);
+    const sortedOuts = sortByChrono(outTxsInput);
+    const sortedNonSaleIns = sortByChrono(nonSaleInTxsInput);
 
     const normalizeUserKey = (role?: string, name?: string) => {
       const r = (role || 'user').trim().toLowerCase();
@@ -476,21 +534,26 @@ export const DailyCashView: React.FC = () => {
       totalCash: number;
       firstTs: number;
       endTs: number;
+      isFullDrawerHandover: boolean;
       entries: DailyTransaction[];
       outEntries: DailyTransaction[];
+      inEntries: DailyTransaction[];
       shiftPurchases: number;
+      shiftCashIn: number;
     };
 
     // Group consecutive shift_closing entries by the same operator into chronological shifts
+    // (Auto-logged full-drawer night handovers always begin their own shift so Shift 1 cash is never double-counted)
     const rawShifts: RawShift[] = [];
     sortedShifts.forEach(t => {
       const uId = t.created_by || 'user';
       const uName = t.created_by_name || (t.created_by === 'admin' ? 'Admin' : t.created_by) || 'Staff';
       const key = normalizeUserKey(uId, uName);
       const ts = getTxTimestamp(t);
+      const isFullDrawerHandover = Boolean(t.extra_fields?.is_full_drawer_handover);
       const last = rawShifts[rawShifts.length - 1];
 
-      if (last && last.key === key) {
+      if (last && last.key === key && !isFullDrawerHandover && !last.isFullDrawerHandover) {
         last.totalCash += Number(t.amount) || 0;
         last.entries.push(t);
         if (ts > 0 && (last.firstTs === 0 || ts < last.firstTs)) last.firstTs = ts;
@@ -505,96 +568,119 @@ export const DailyCashView: React.FC = () => {
           totalCash: Number(t.amount) || 0,
           firstTs: ts,
           endTs: ts,
+          isFullDrawerHandover,
           entries: [t],
           outEntries: [],
-          shiftPurchases: 0
+          inEntries: [],
+          shiftPurchases: 0,
+          shiftCashIn: 0
         });
       }
     });
 
-    // Attribute each Cash Out / Purchase transaction strictly to the shift window in which it occurred
-    let unclosedShiftPurchases = 0;
-    if (rawShifts.length === 1) {
-      const onlyShift = rawShifts[0];
-      sortedOuts.forEach(outTx => {
-        const outTs = getTxTimestamp(outTx);
-        const outKey = normalizeUserKey(outTx.created_by, outTx.created_by_name);
-        const isAfterClosingByDifferentUser =
-          onlyShift.endTs > 0 &&
-          outTs > onlyShift.endTs &&
-          outKey !== onlyShift.key;
+    // Helper: attribute a list of chronological Cash Out or Non-Sale Cash In entries to their shift window
+    const attributeEntriesToShifts = (
+      txList: DailyTransaction[],
+      kind: 'out' | 'in'
+    ): number => {
+      let unclosedTotal = 0;
+      if (rawShifts.length === 1) {
+        const onlyShift = rawShifts[0];
+        txList.forEach(tx => {
+          const txTs = getTxTimestamp(tx);
+          const txKey = normalizeUserKey(tx.created_by, tx.created_by_name);
+          const isAfterClosingByDifferentUser =
+            onlyShift.endTs > 0 &&
+            txTs > onlyShift.endTs &&
+            txKey !== onlyShift.key;
 
-        if (isAfterClosingByDifferentUser) {
-          // A 2nd shift user has already started purchasing after Shift 1 closed, before logging Shift 2 closing
-          unclosedShiftPurchases += Number(outTx.amount) || 0;
-        } else {
-          onlyShift.outEntries.push(outTx);
-          onlyShift.shiftPurchases += Number(outTx.amount) || 0;
-        }
-      });
-    } else if (rawShifts.length > 1) {
-      const hasShiftTimestamps = rawShifts.some(s => s.endTs > 0);
-      sortedOuts.forEach(outTx => {
-        const outTs = getTxTimestamp(outTx);
-        let targetIdx = -1;
+          if (isAfterClosingByDifferentUser) {
+            unclosedTotal += Number(tx.amount) || 0;
+          } else if (kind === 'out') {
+            onlyShift.outEntries.push(tx);
+            onlyShift.shiftPurchases += Number(tx.amount) || 0;
+          } else {
+            onlyShift.inEntries.push(tx);
+            onlyShift.shiftCashIn += Number(tx.amount) || 0;
+          }
+        });
+      } else if (rawShifts.length > 1) {
+        const hasShiftTimestamps = rawShifts.some(s => s.endTs > 0);
+        txList.forEach(tx => {
+          const txTs = getTxTimestamp(tx);
+          let targetIdx = -1;
 
-        if (outTs > 0 && hasShiftTimestamps) {
-          for (let i = 0; i < rawShifts.length; i++) {
-            if (rawShifts[i].endTs > 0 && outTs <= rawShifts[i].endTs) {
-              targetIdx = i;
-              break;
+          if (txTs > 0 && hasShiftTimestamps) {
+            for (let i = 0; i < rawShifts.length; i++) {
+              if (rawShifts[i].endTs > 0 && txTs <= rawShifts[i].endTs) {
+                targetIdx = i;
+                break;
+              }
             }
+            if (targetIdx === -1) {
+              targetIdx = rawShifts.length - 1;
+            }
+          } else {
+            const txKey = normalizeUserKey(tx.created_by, tx.created_by_name);
+            const byUser = rawShifts.findIndex(s => s.key === txKey);
+            targetIdx = byUser >= 0 ? byUser : 0;
           }
-          if (targetIdx === -1) {
-            targetIdx = rawShifts.length - 1;
-          }
-        } else {
-          const outKey = normalizeUserKey(outTx.created_by, outTx.created_by_name);
-          const byUser = rawShifts.findIndex(s => s.key === outKey);
-          targetIdx = byUser >= 0 ? byUser : 0;
-        }
 
-        rawShifts[targetIdx].outEntries.push(outTx);
-        rawShifts[targetIdx].shiftPurchases += Number(outTx.amount) || 0;
-      });
-    }
+          if (kind === 'out') {
+            rawShifts[targetIdx].outEntries.push(tx);
+            rawShifts[targetIdx].shiftPurchases += Number(tx.amount) || 0;
+          } else {
+            rawShifts[targetIdx].inEntries.push(tx);
+            rawShifts[targetIdx].shiftCashIn += Number(tx.amount) || 0;
+          }
+        });
+      }
+      return unclosedTotal;
+    };
+
+    const unclosedShiftPurchases = attributeEntriesToShifts(sortedOuts, 'out');
+    const unclosedShiftCashIn = attributeEntriesToShifts(sortedNonSaleIns, 'in');
 
     const userGroups = rawShifts.map((shift, idx) => {
       let startingCash = 0;
       let remainingBase = 0;
       let shiftSale = 0;
+      const usesCumulativeHandover = idx > 0 && (mode === 'cumulative' || shift.isFullDrawerHandover);
 
       if (idx === 0) {
         startingCash = openingAmount;
-        remainingBase = openingAmount - shift.shiftPurchases;
-        shiftSale = (shift.totalCash + shift.shiftPurchases) - openingAmount;
-      } else if (mode === 'cumulative') {
+        remainingBase = openingAmount + shift.shiftCashIn - shift.shiftPurchases;
+        shiftSale = shift.totalCash - remainingBase;
+      } else if (usesCumulativeHandover) {
         const prevClosingCash = rawShifts[idx - 1].totalCash;
         startingCash = prevClosingCash;
-        remainingBase = prevClosingCash - shift.shiftPurchases;
-        shiftSale = (shift.totalCash + shift.shiftPurchases) - prevClosingCash;
+        remainingBase = prevClosingCash + shift.shiftCashIn - shift.shiftPurchases;
+        shiftSale = shift.totalCash - remainingBase;
       } else {
         // 'separate' mode: Shift 1's closing cash is already accounted for; Shift 2+ counts only its own new cash
         startingCash = 0;
-        remainingBase = -shift.shiftPurchases;
-        shiftSale = shift.totalCash + shift.shiftPurchases;
+        remainingBase = shift.shiftCashIn - shift.shiftPurchases;
+        shiftSale = shift.totalCash - remainingBase;
       }
 
       return {
         ...shift,
+        usesCumulativeHandover,
         startingCash,
         remainingBase,
         shiftSale
       };
     });
 
+    const lastGroup = userGroups[userGroups.length - 1];
     const totalClosingCash =
       userGroups.length === 0
         ? 0
-        : mode === 'cumulative' && userGroups.length > 1
-        ? userGroups[userGroups.length - 1].totalCash
+        : (mode === 'cumulative' && userGroups.length > 1) || Boolean(lastGroup?.isFullDrawerHandover)
+        ? lastGroup.totalCash
         : sortedShifts.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
+    const totalNonSaleCashIn = sortedNonSaleIns.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
     const netSale = userGroups.reduce((sum, g) => sum + g.shiftSale, 0);
     const differenceFromOpening = totalClosingCash - openingAmount;
 
@@ -608,10 +694,12 @@ export const DailyCashView: React.FC = () => {
     return {
       entries: sortedShifts,
       totalClosingCash,
+      totalNonSaleCashIn,
       netSale,
       differenceFromOpening,
       hasShiftClosing: sortedShifts.length > 0,
       unclosedShiftPurchases,
+      unclosedShiftCashIn,
       userGroups,
       entryShiftMap
     };
@@ -619,13 +707,11 @@ export const DailyCashView: React.FC = () => {
 
   // Shift Closing & Net Sale calculation and multi-user shift breakdown
   const shiftClosingAnalysis = useMemo(() => {
-    const dayShiftTxs = dailyTransactions.filter(
-      t => t.transaction_date === filterDate && t.type.toLowerCase() === 'shift_closing'
-    );
-    const dayOutTxs = dailyTransactions.filter(
-      t => t.transaction_date === filterDate && t.type.toLowerCase() === 'out'
-    );
-    return computeShiftClosing(dayShiftTxs, dayOutTxs, effectiveOpening, shiftClosingMode);
+    const dayTxs = dailyTransactions.filter(t => t.transaction_date === filterDate);
+    const dayShiftTxs = dayTxs.filter(t => t.type.toLowerCase() === 'shift_closing');
+    const dayOutTxs = dayTxs.filter(t => t.type.toLowerCase() === 'out');
+    const dayNonSaleInTxs = dayTxs.filter(isNonSaleCashInTx);
+    return computeShiftClosing(dayShiftTxs, dayOutTxs, dayNonSaleInTxs, effectiveOpening, shiftClosingMode);
   }, [dailyTransactions, filterDate, effectiveOpening, shiftClosingMode]);
 
   // Auto-fill description when opening, shift_closing or transfer is selected
@@ -679,12 +765,10 @@ export const DailyCashView: React.FC = () => {
       const uName = currentUser?.name || currentUser?.username || (currentUser?.role === 'admin' ? 'Admin' : 'Staff');
       const nowIso = new Date().toISOString();
       const nowTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-      const dayShiftTxs = dailyTransactions.filter(
-        t => t.transaction_date === filterDate && t.type.toLowerCase() === 'shift_closing'
-      );
-      const dayOutTxs = dailyTransactions.filter(
-        t => t.transaction_date === filterDate && t.type.toLowerCase() === 'out'
-      );
+      const dayTxs = dailyTransactions.filter(t => t.transaction_date === filterDate);
+      const dayShiftTxs = dayTxs.filter(t => t.type.toLowerCase() === 'shift_closing');
+      const dayOutTxs = dayTxs.filter(t => t.type.toLowerCase() === 'out');
+      const dayNonSaleInTxs = dayTxs.filter(isNonSaleCashInTx);
       const simEntry: DailyTransaction = {
         id: `dt-${Date.now()}-sim`,
         type: 'shift_closing',
@@ -695,7 +779,13 @@ export const DailyCashView: React.FC = () => {
         created_by_name: uName,
         created_at: nowIso
       };
-      const simResult = computeShiftClosing([...dayShiftTxs, simEntry], dayOutTxs, effectiveOpening, shiftClosingMode);
+      const simResult = computeShiftClosing(
+        [...dayShiftTxs, simEntry],
+        dayOutTxs,
+        dayNonSaleInTxs,
+        effectiveOpening,
+        shiftClosingMode
+      );
       const simShift = simResult.userGroups[simResult.userGroups.length - 1];
 
       addDailyTransaction({
@@ -709,8 +799,11 @@ export const DailyCashView: React.FC = () => {
           shift_time: nowTime,
           user_name: uName,
           opening_cash: simShift ? simShift.startingCash : effectiveOpening,
+          cash_in_added: simShift ? simShift.shiftCashIn : simResult.totalNonSaleCashIn,
           out_purchases: simShift ? simShift.shiftPurchases : totalOutPurchases,
-          calculated_sale: simShift ? simShift.shiftSale : (val + totalOutPurchases) - effectiveOpening
+          calculated_sale: simShift
+            ? simShift.shiftSale
+            : (val + totalOutPurchases) - effectiveOpening - simResult.totalNonSaleCashIn
         }
       });
       setIsShiftClosingExpanded(true);
@@ -756,11 +849,15 @@ export const DailyCashView: React.FC = () => {
       created_at: new Date().toISOString()
     });
 
-    // 2. Compute yesterday stats to log accurate figures
+    // 2. Compute yesterday stats accurately (including non-sale Cash In and any 1st shift closing)
     const yStats = getShopCashStats(yesterdayDate);
-    const yOpening = yStats.opening > 0 ? yStats.opening : getYesterdayClosingCash(yesterdayDate);
+    const yOpening = yStats.opening > 0 ? yStats.opening : Math.max(0, getYesterdayClosingCash(yesterdayDate));
+    const yTxs = dailyTransactions.filter(t => t.transaction_date === yesterdayDate);
+    const yExistingShifts = yTxs.filter(t => t.type.toLowerCase() === 'shift_closing');
+    const yOutTxs = yTxs.filter(t => t.type.toLowerCase() === 'out');
+    const yNonSaleInTxs = yTxs.filter(isNonSaleCashInTx);
     const yOut = yStats.cashOut;
-    const ySale = (val + yOut) - yOpening;
+    const yNonSaleIn = yNonSaleInTxs.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
     // Attribution: use selected Admin/Staff user from dropdown (defaults to Shop Admin)
     const { isSingleShiftDay } = yesterdayMissingClosingInfo;
@@ -773,22 +870,50 @@ export const DailyCashView: React.FC = () => {
       ? `${uName} - Full Day Shift Closing (مکمل دن کی کلوزنگ و سیل)`
       : `${uName} - 2nd Shift Closing Balance (دوسری شفٹ کلوزنگ)`;
     const shiftTime = isSingleShiftDay ? 'Full Day Shift (1 User)' : 'Night / 2nd Shift';
+    const isFullDrawerHandover = !isSingleShiftDay;
 
-    // 3. Save Yesterday Shift Closing with 100% accurate user attribution
+    const simNightEntry: DailyTransaction = {
+      id: `dt-${Date.now()}-yclose`,
+      type: 'shift_closing',
+      amount: val,
+      description: closingDesc,
+      transaction_date: yesterdayDate,
+      created_by: attributedRole,
+      created_by_name: uName,
+      created_at: `${yesterdayDate}T23:59:59.000Z`,
+      extra_fields: {
+        is_full_drawer_handover: isFullDrawerHandover
+      }
+    };
+    const ySimResult = computeShiftClosing(
+      [...yExistingShifts, simNightEntry],
+      yOutTxs,
+      yNonSaleInTxs,
+      yOpening,
+      shiftClosingMode
+    );
+    const yLastShift = ySimResult.userGroups[ySimResult.userGroups.length - 1];
+    const yFullDaySale = (val + yOut) - yOpening - yNonSaleIn;
+    const yShiftSale = yLastShift ? yLastShift.shiftSale : yFullDaySale;
+
+    // 3. Save Yesterday Shift Closing with 100% accurate user attribution & full-drawer handover flag
     addDailyTransaction({
       type: 'shift_closing',
       amount: val,
       description: closingDesc,
       transaction_date: yesterdayDate,
       created_at: `${yesterdayDate}T23:59:59.000Z`,
+      created_by: attributedRole,
       created_by_name: uName,
       extra_fields: {
         shift_time: shiftTime,
         user_name: uName,
         user_role: attributedRole,
-        opening_cash: yOpening,
-        out_purchases: yOut,
-        calculated_sale: ySale
+        is_full_drawer_handover: isFullDrawerHandover,
+        opening_cash: yLastShift ? yLastShift.startingCash : yOpening,
+        cash_in_added: yLastShift ? yLastShift.shiftCashIn : yNonSaleIn,
+        out_purchases: yLastShift ? yLastShift.shiftPurchases : yOut,
+        calculated_sale: yShiftSale
       }
     } as any);
 
@@ -799,8 +924,8 @@ export const DailyCashView: React.FC = () => {
     setPendingOpeningDesc('');
 
     const toastMsg = isSingleShiftDay
-      ? `✅ Today Opening Cash (Rs. ${val.toLocaleString()}) save ho gaya aur Kal (${yesterdayDate}) ki Full Day Sale (Rs. ${ySale.toLocaleString()}) 100% ${uName} ke naam par darj ho gayi!`
-      : `✅ Today Opening Cash (Rs. ${val.toLocaleString()}) save ho gaya aur Kal (${yesterdayDate}) ki 2nd Shift Closing aur Sale (Rs. ${ySale.toLocaleString()}) ${uName} ke account mein darj ho gayi!`;
+      ? `✅ Today Opening Cash (Rs. ${val.toLocaleString()}) save ho gaya aur Kal (${yesterdayDate}) ki Full Day Sale (Rs. ${yFullDaySale.toLocaleString()}) 100% ${uName} ke naam par darj ho gayi!`
+      : `✅ Today Opening Cash (Rs. ${val.toLocaleString()}) save ho gaya aur Kal (${yesterdayDate}) ki 2nd Shift Sale (Rs. ${yShiftSale.toLocaleString()}) ${uName} ke account mein darj ho gayi! (Kul Din Sale: Rs. ${yFullDaySale.toLocaleString()})`;
 
     setToastNotification(toastMsg);
     setTimeout(() => setToastNotification(null), 6500);
@@ -1203,13 +1328,27 @@ export const DailyCashView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 text-center text-[10px]">
+                <div
+                  className={`grid gap-2 text-center text-[10px] ${
+                    shiftClosingAnalysis.totalNonSaleCashIn > 0
+                      ? 'grid-cols-2 sm:grid-cols-4'
+                      : 'grid-cols-3'
+                  }`}
+                >
                   <div className="bg-white/10 rounded-xl py-1.5 px-2 border border-white/5">
                     <span className="text-indigo-200 block font-semibold truncate">اوپننگ کیش</span>
                     <span className="font-mono font-bold text-white text-xs">
                       Rs. {effectiveOpening.toLocaleString()}
                     </span>
                   </div>
+                  {shiftClosingAnalysis.totalNonSaleCashIn > 0 && (
+                    <div className="bg-white/10 rounded-xl py-1.5 px-2 border border-white/5">
+                      <span className="text-sky-300 block font-semibold truncate">کیش ایڈ / بیک (+)</span>
+                      <span className="font-mono font-bold text-sky-200 text-xs">
+                        Rs. {shiftClosingAnalysis.totalNonSaleCashIn.toLocaleString()}
+                      </span>
+                    </div>
+                  )}
                   <div className="bg-white/10 rounded-xl py-1.5 px-2 border border-white/5">
                     <span className="text-rose-300 block font-semibold truncate">کل خرچ / پرچیز (-)</span>
                     <span className="font-mono font-bold text-rose-200 text-xs">
@@ -1218,7 +1357,8 @@ export const DailyCashView: React.FC = () => {
                   </div>
                   <div className="bg-white/10 rounded-xl py-1.5 px-2 border border-white/5">
                     <span className="text-amber-300 block font-semibold truncate">
-                      {shiftClosingMode === 'cumulative' && shiftClosingAnalysis.userGroups.length > 1
+                      {(shiftClosingMode === 'cumulative' && shiftClosingAnalysis.userGroups.length > 1) ||
+                      shiftClosingAnalysis.userGroups[shiftClosingAnalysis.userGroups.length - 1]?.isFullDrawerHandover
                         ? 'آخری دراز گنتی کیش'
                         : 'کل کلوزنگ گنتی کیش'}
                     </span>
@@ -1268,9 +1408,16 @@ export const DailyCashView: React.FC = () => {
                   </div>
                 )}
 
-                {shiftClosingAnalysis.unclosedShiftPurchases > 0 && (
+                {(shiftClosingAnalysis.unclosedShiftPurchases > 0 || shiftClosingAnalysis.unclosedShiftCashIn > 0) && (
                   <div className="bg-amber-500/20 border border-amber-400/40 rounded-xl px-2.5 py-2 text-[10px] text-amber-100 leading-snug">
-                    ⏳ پہلی شفٹ بند ہونے کے بعد <b>Rs. {shiftClosingAnalysis.unclosedShiftPurchases.toLocaleString()}</b> کی خریداری دوسرے یوزر نے کی ہے — یہ پہلی شفٹ میں شامل نہیں کی گئی، دوسری شفٹ کلوز ہونے پر اس میں خودکار شامل ہو جائے گی۔
+                    ⏳ پہلی شفٹ بند ہونے کے بعد دوسرے یوزر کی انٹریاں
+                    {shiftClosingAnalysis.unclosedShiftPurchases > 0 && (
+                      <> (خریداری: <b>Rs. {shiftClosingAnalysis.unclosedShiftPurchases.toLocaleString()}</b>)</>
+                    )}
+                    {shiftClosingAnalysis.unclosedShiftCashIn > 0 && (
+                      <> (کیش ایڈ: <b>Rs. {shiftClosingAnalysis.unclosedShiftCashIn.toLocaleString()}</b>)</>
+                    )}{' '}
+                    پہلی شفٹ میں شامل نہیں کی گئیں — دوسری شفٹ کلوز ہونے پر اس میں خودکار شامل ہو جائیں گی۔
                   </div>
                 )}
 
@@ -1296,7 +1443,7 @@ export const DailyCashView: React.FC = () => {
                         const isSolo = shiftClosingAnalysis.userGroups.length === 1;
                         const uSale = u.shiftSale;
                         const isCumulativeMismatch =
-                          idx > 0 && shiftClosingMode === 'cumulative' && uSale < 0;
+                          idx > 0 && u.usesCumulativeHandover && !u.isFullDrawerHandover && uSale < 0;
 
                         return (
                           <div key={`${u.key}-${idx}`} className="bg-white/5 rounded-lg p-2.5 text-xs space-y-2 border border-white/5">
@@ -1331,7 +1478,7 @@ export const DailyCashView: React.FC = () => {
                               <div className="flex items-center gap-3 sm:text-right shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-white/10">
                                 <div>
                                   <span className="text-[9px] text-indigo-300 block">
-                                    {idx > 0 && shiftClosingMode === 'cumulative' ? 'مکمل دراز کیش' : 'گنتی کیش'}
+                                    {idx > 0 && u.usesCumulativeHandover ? 'مکمل دراز کیش' : 'گنتی کیش'}
                                   </span>
                                   <span className="font-mono font-bold text-white text-xs">
                                     Rs. {u.totalCash.toLocaleString()}
@@ -1353,15 +1500,21 @@ export const DailyCashView: React.FC = () => {
                               {idx === 0 ? (
                                 <>
                                   <span>اوپننگ: <b>Rs. {u.startingCash.toLocaleString()}</b></span>
+                                  {u.shiftCashIn > 0 && (
+                                    <span className="text-sky-300">کیش ایڈ: <b>+Rs. {u.shiftCashIn.toLocaleString()}</b></span>
+                                  )}
                                   <span className="text-rose-300">شفٹ پرچیز: <b>-Rs. {u.shiftPurchases.toLocaleString()}</b></span>
-                                  <span className="text-amber-300">بقایا اوپننگ: <b>Rs. {u.remainingBase.toLocaleString()}</b></span>
+                                  <span className="text-amber-300">بقایا دراز بیس: <b>Rs. {u.remainingBase.toLocaleString()}</b></span>
                                   <span className="text-emerald-300">
                                     حساب: {u.totalCash.toLocaleString()} {u.remainingBase >= 0 ? `- ${u.remainingBase.toLocaleString()}` : `+ ${Math.abs(u.remainingBase).toLocaleString()}`} = <b>Rs. {uSale.toLocaleString()}</b>
                                   </span>
                                 </>
-                              ) : shiftClosingMode === 'cumulative' ? (
+                              ) : u.usesCumulativeHandover ? (
                                 <>
                                   <span>پچھلی شفٹ ہینڈ اوور: <b>Rs. {u.startingCash.toLocaleString()}</b></span>
+                                  {u.shiftCashIn > 0 && (
+                                    <span className="text-sky-300">کیش ایڈ: <b>+Rs. {u.shiftCashIn.toLocaleString()}</b></span>
+                                  )}
                                   <span className="text-rose-300">شفٹ پرچیز: <b>-Rs. {u.shiftPurchases.toLocaleString()}</b></span>
                                   <span className="text-amber-300">بقایا ہینڈ اوور: <b>Rs. {u.remainingBase.toLocaleString()}</b></span>
                                   <span className={uSale >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
@@ -1372,8 +1525,11 @@ export const DailyCashView: React.FC = () => {
                                 <>
                                   <span className="text-indigo-200">الگ شفٹ کیش: <b>Rs. {u.totalCash.toLocaleString()}</b></span>
                                   <span className="text-rose-300">شفٹ پرچیز: <b>+Rs. {u.shiftPurchases.toLocaleString()}</b></span>
+                                  {u.shiftCashIn > 0 && (
+                                    <span className="text-sky-300">کیش ایڈ: <b>-Rs. {u.shiftCashIn.toLocaleString()}</b></span>
+                                  )}
                                   <span className="text-emerald-300">
-                                    حساب: {u.totalCash.toLocaleString()} + {u.shiftPurchases.toLocaleString()} = <b>Rs. {uSale.toLocaleString()}</b>
+                                    حساب: {u.totalCash.toLocaleString()} + {u.shiftPurchases.toLocaleString()}{u.shiftCashIn > 0 ? ` - ${u.shiftCashIn.toLocaleString()}` : ''} = <b>Rs. {uSale.toLocaleString()}</b>
                                   </span>
                                 </>
                               )}
@@ -1554,12 +1710,10 @@ export const DailyCashView: React.FC = () => {
           {entryType === 'shift_closing' && (() => {
             const previewAmountVal = parseFloat(amount) || 0;
             const uName = currentUser?.name || currentUser?.username || (currentUser?.role === 'admin' ? 'Admin' : 'Staff');
-            const dayShiftTxs = dailyTransactions.filter(
-              t => t.transaction_date === filterDate && t.type.toLowerCase() === 'shift_closing'
-            );
-            const dayOutTxs = dailyTransactions.filter(
-              t => t.transaction_date === filterDate && t.type.toLowerCase() === 'out'
-            );
+            const dayTxs = dailyTransactions.filter(t => t.transaction_date === filterDate);
+            const dayShiftTxs = dayTxs.filter(t => t.type.toLowerCase() === 'shift_closing');
+            const dayOutTxs = dayTxs.filter(t => t.type.toLowerCase() === 'out');
+            const dayNonSaleInTxs = dayTxs.filter(isNonSaleCashInTx);
 
             const previewAnalysis =
               previewAmountVal > 0
@@ -1578,6 +1732,7 @@ export const DailyCashView: React.FC = () => {
                       }
                     ],
                     dayOutTxs,
+                    dayNonSaleInTxs,
                     effectiveOpening,
                     shiftClosingMode
                   )
@@ -1658,24 +1813,27 @@ export const DailyCashView: React.FC = () => {
                       💡 <span className="font-bold text-indigo-900">اس شفٹ کا حساب ({activePreviewShift.userName}):</span>{' '}
                       {activePreviewShift.shiftIndex === 0 ? (
                         <>
-                          گنتی کیش (Rs. {activePreviewShift.totalCash.toLocaleString()}) + شفٹ پرچیز (Rs. {activePreviewShift.shiftPurchases.toLocaleString()}) - اوپننگ (Rs. {activePreviewShift.startingCash.toLocaleString()}) ={' '}
+                          گنتی کیش (Rs. {activePreviewShift.totalCash.toLocaleString()}) + شفٹ پرچیز (Rs. {activePreviewShift.shiftPurchases.toLocaleString()}) - اوپننگ (Rs. {activePreviewShift.startingCash.toLocaleString()})
+                          {activePreviewShift.shiftCashIn > 0 ? ` - کیش ایڈ (Rs. ${activePreviewShift.shiftCashIn.toLocaleString()})` : ''} ={' '}
                           <span className="font-bold text-emerald-700">شفٹ سیل Rs. {previewShiftSale.toLocaleString()}</span>
                         </>
-                      ) : shiftClosingMode === 'cumulative' ? (
+                      ) : activePreviewShift.usesCumulativeHandover ? (
                         <>
-                          مکمل دراز کیش (Rs. {activePreviewShift.totalCash.toLocaleString()}) + شفٹ پرچیز (Rs. {activePreviewShift.shiftPurchases.toLocaleString()}) - پچھلی شفٹ ہینڈ اوور (Rs. {activePreviewShift.startingCash.toLocaleString()}) ={' '}
+                          مکمل دراز کیش (Rs. {activePreviewShift.totalCash.toLocaleString()}) + شفٹ پرچیز (Rs. {activePreviewShift.shiftPurchases.toLocaleString()}) - پچھلی شفٹ ہینڈ اوور (Rs. {activePreviewShift.startingCash.toLocaleString()})
+                          {activePreviewShift.shiftCashIn > 0 ? ` - کیش ایڈ (Rs. ${activePreviewShift.shiftCashIn.toLocaleString()})` : ''} ={' '}
                           <span className={`font-bold ${previewShiftSale >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>شفٹ سیل Rs. {previewShiftSale.toLocaleString()}</span> | کل دن کی سیل: <span className="font-bold text-indigo-800">Rs. {previewCalculatedSale.toLocaleString()}</span>
                         </>
                       ) : (
                         <>
-                          الگ شفٹ کیش (Rs. {activePreviewShift.totalCash.toLocaleString()}) + شفٹ پرچیز (Rs. {activePreviewShift.shiftPurchases.toLocaleString()}) ={' '}
+                          الگ شفٹ کیش (Rs. {activePreviewShift.totalCash.toLocaleString()}) + شفٹ پرچیز (Rs. {activePreviewShift.shiftPurchases.toLocaleString()})
+                          {activePreviewShift.shiftCashIn > 0 ? ` - کیش ایڈ (Rs. ${activePreviewShift.shiftCashIn.toLocaleString()})` : ''} ={' '}
                           <span className="font-bold text-emerald-700">شفٹ سیل Rs. {previewShiftSale.toLocaleString()}</span> | کل دن کی سیل: <span className="font-bold text-indigo-800">Rs. {previewCalculatedSale.toLocaleString()}</span>
                         </>
                       )}
                     </p>
                   ) : (
                     <p className="text-slate-500">
-                      اوپر رقم والے خانے میں کیش لکھیں (بڑے نوٹ جیسے 1000/500 یا مجموعی کیش)۔ سسٹم خودکار طور پر ہر شفٹ کی اپنی پرچیزز اور اوپننگ/ہینڈ اوور کے مطابق اصل سیل نکال دے گا۔
+                      اوپر رقم والے خانے میں کیش لکھیں (بڑے نوٹ جیسے 1000/500 یا مجموعی کیش)۔ سسٹم خودکار طور پر ہر شفٹ کی اپنی پرچیزز، کیش ایڈ اور اوپننگ/ہینڈ اوور کے مطابق اصل سیل نکال دے گا۔
                     </p>
                   )}
                 </div>
@@ -1887,7 +2045,7 @@ export const DailyCashView: React.FC = () => {
                       const matchedShift = shiftClosingAnalysis.entryShiftMap.get(t.id);
                       const displaySale = matchedShift
                         ? matchedShift.shiftSale
-                        : (t.amount + totalOutPurchases) - effectiveOpening;
+                        : (t.amount + totalOutPurchases) - effectiveOpening - shiftClosingAnalysis.totalNonSaleCashIn;
                       return (
                         <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100 inline-block mt-0.5">
                           {matchedShift ? `شفٹ #${matchedShift.shiftIndex + 1} سیل:` : 'سیل:'} Rs. {displaySale.toLocaleString()}
@@ -2198,12 +2356,18 @@ export const DailyCashView: React.FC = () => {
             {/* Live Calculation Preview Card */}
             {(() => {
               const yStats = getShopCashStats(yesterdayDate);
-              const yOpening = yStats.opening > 0 ? yStats.opening : getYesterdayClosingCash(yesterdayDate);
+              const yOpening = yStats.opening > 0 ? yStats.opening : Math.max(0, getYesterdayClosingCash(yesterdayDate));
               const yOut = yStats.cashOut;
-              const yCalculatedSale = (pendingOpeningAmount + yOut) - yOpening;
-              const yShiftTxs = dailyTransactions.filter(t => t.transaction_date === yesterdayDate && t.type === 'shift_closing');
+              const yTxs = dailyTransactions.filter(t => t.transaction_date === yesterdayDate);
+              const yNonSaleCashIn = yTxs
+                .filter(isNonSaleCashInTx)
+                .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+              const yCalculatedSale = (pendingOpeningAmount + yOut) - yOpening - yNonSaleCashIn;
+              const yShiftTxs = yTxs.filter(t => t.type.toLowerCase() === 'shift_closing');
               const hasMorningClosing = yShiftTxs.length > 0;
-              const morningAmount = hasMorningClosing ? yShiftTxs[0].amount : 0;
+              const morningAmount = hasMorningClosing
+                ? yShiftTxs.reduce((sum, t) => sum + (Number(t.amount) || 0), 0)
+                : 0;
               const nightDiff = pendingOpeningAmount - morningAmount;
 
               return (
@@ -2237,6 +2401,13 @@ export const DailyCashView: React.FC = () => {
                       </span>
                     </div>
                   </div>
+
+                  {yNonSaleCashIn > 0 && (
+                    <div className="text-[10px] text-sky-800 bg-sky-50/80 p-2 rounded-xl border border-sky-200/80 flex items-center justify-between">
+                      <span>کل کیش ایڈ / بیک کیش (+) منفی ہوا:</span>
+                      <strong className="font-mono">-Rs. {yNonSaleCashIn.toLocaleString()}</strong>
+                    </div>
+                  )}
 
                   {hasMorningClosing && (
                     <div className="text-[10px] text-slate-600 bg-white p-2 rounded-xl border border-slate-200 flex items-center justify-between">
