@@ -6,8 +6,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Globe,
   Moon,
-  RotateCcw,
+  MoreVertical,
+  Power,
   Send,
   Sun,
   X
@@ -83,6 +85,29 @@ const RobotAvatarSvg: React.FC<{ className?: string; darkEyes?: boolean }> = ({
   </svg>
 );
 
+const BroomSvg: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    xmlns="http://www.w3.org/2000/svg"
+    className={className}
+    aria-hidden="true"
+  >
+    {/* Angled broom handle */}
+    <path d="M19 3L12.5 9.5" />
+    {/* Binding collar */}
+    <path d="M9.5 8.5L15.5 14.5" />
+    {/* Sweeping bristles */}
+    <path d="M10.5 9.5L4.5 13.5C3.7 14.1 3.6 15.2 4.3 15.9L8.1 19.7C8.8 20.4 9.9 20.3 10.5 19.5L14.5 13.5" />
+    <path d="M6.8 18.2L9.4 15.6" />
+    <path d="M5.2 16.4L7.8 13.8" />
+  </svg>
+);
+
 function buildWelcomeMessage(mode: AssistantLangMode): ChatMessage {
   return {
     id: `welcome_${mode}`,
@@ -137,6 +162,8 @@ export const SmartAssistantWidget: React.FC = () => {
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     buildWelcomeMessage(getSmartBotLangMode())
   ]);
+  const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const [showClearConfirm, setShowClearConfirm] = useState<boolean>(false);
   const [installBannerDismissed, setInstallBannerDismissed] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem('taj_pwa_banner_dismissed') === 'true';
@@ -148,6 +175,7 @@ export const SmartAssistantWidget: React.FC = () => {
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const replyTimerRef = useRef<number | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onDismiss = () => setInstallBannerDismissed(true);
@@ -179,14 +207,41 @@ export const SmartAssistantWidget: React.FC = () => {
     return () => window.removeEventListener(SMART_BOT_TOGGLE_EVENT, onToggle);
   }, []);
 
+  // Close header dropdown on outside click
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (ev: MouseEvent | TouchEvent) => {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(ev.target as Node)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
+  }, [menuOpen]);
+
   // Register Android / Browser hardware Back button handler when open
   useEffect(() => {
     if (!isOpen) return;
     return registerBackHandler(() => {
+      if (showClearConfirm) {
+        setShowClearConfirm(false);
+        return true;
+      }
+      if (menuOpen) {
+        setMenuOpen(false);
+        return true;
+      }
       setIsOpen(false);
       return true;
     });
-  }, [isOpen, registerBackHandler]);
+  }, [isOpen, menuOpen, showClearConfirm, registerBackHandler]);
 
   // Auto-scroll to latest message
   useEffect(() => {
@@ -235,19 +290,12 @@ export const SmartAssistantWidget: React.FC = () => {
   const isDark = theme === 'dark';
 
   const handleSelectLangMode = (target: AssistantLangMode) => {
-    const next: AssistantLangMode =
-      target === lang
-        ? lang === 'roman_ur'
-          ? 'ur'
-          : lang === 'ur'
-          ? 'en'
-          : 'roman_ur'
-        : target;
-    setLang(next);
-    setThinkingLangMode(next);
-    setSmartBotLangMode(next);
+    if (target === lang) return;
+    setLang(target);
+    setThinkingLangMode(target);
+    setSmartBotLangMode(target);
     setMessages(prev =>
-      prev.length === 1 && prev[0].isWelcome ? [buildWelcomeMessage(next)] : prev
+      prev.length === 1 && prev[0].isWelcome ? [buildWelcomeMessage(target)] : prev
     );
   };
 
@@ -255,15 +303,28 @@ export const SmartAssistantWidget: React.FC = () => {
     const next = isDark ? 'light' : 'dark';
     setTheme(next);
     setSmartBotTheme(next);
+    setMenuOpen(false);
   };
 
-  const handleClearChat = () => {
+  const handleRequestClearChat = () => {
+    setMenuOpen(false);
+    setShowClearConfirm(true);
+  };
+
+  const handleConfirmClearChat = () => {
+    if (replyTimerRef.current !== null) {
+      window.clearTimeout(replyTimerRef.current);
+      replyTimerRef.current = null;
+    }
     setActiveChipId(null);
     setIsThinking(false);
     setMessages([buildWelcomeMessage(lang)]);
+    setShowClearConfirm(false);
   };
 
   const handleTurnOffBot = () => {
+    setMenuOpen(false);
+    setShowClearConfirm(false);
     setIsOpen(false);
     setBotEnabled(false);
     setSmartBotEnabled(false);
@@ -410,89 +471,204 @@ export const SmartAssistantWidget: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
-              {/* 3-Mode Language Switcher (Roman Urdu / اردو / EN) */}
-              <div
-                role="group"
-                aria-label="Select Assistant Language"
-                className="inline-flex items-center rounded-full bg-black/20 p-0.5 border border-white/20"
-              >
+            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Settings Dropdown (Language, Day/Night Mode, Clear Chat, Turn OFF) */}
+              <div ref={menuContainerRef} className="relative">
                 <button
                   type="button"
-                  onClick={() => handleSelectLangMode('roman_ur')}
-                  title="Roman Urdu mein jawab lein (Recommended)"
-                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold transition-all cursor-pointer ${
-                    lang === 'roman_ur'
-                      ? 'bg-white text-[#075e54] shadow-xs'
-                      : 'text-white/85 hover:text-white'
+                  onClick={() => setMenuOpen(prev => !prev)}
+                  aria-label="Assistant menu"
+                  aria-expanded={menuOpen}
+                  aria-haspopup="menu"
+                  title={isUr ? 'مینو (زبان، موڈ، چیٹ صاف)' : isRoman ? 'Menu (Zaban, Mode, Clear Chat)' : 'Menu (Language, Mode, Clear Chat)'}
+                  className={`w-8 h-8 rounded-full flex items-center justify-center text-white transition-colors cursor-pointer ${
+                    menuOpen ? 'bg-white/25' : 'bg-white/12 hover:bg-white/25'
                   }`}
                 >
-                  Roman
+                  <MoreVertical className="w-4 h-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectLangMode('ur')}
-                  title="اردو میں جواب لیں"
-                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold transition-all cursor-pointer ${
-                    lang === 'ur'
-                      ? 'bg-white text-[#075e54] shadow-xs'
-                      : 'text-white/85 hover:text-white'
-                  }`}
-                >
-                  اردو
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectLangMode('en')}
-                  title="Reply in English"
-                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold transition-all cursor-pointer ${
-                    lang === 'en'
-                      ? 'bg-white text-[#075e54] shadow-xs'
-                      : 'text-white/85 hover:text-white'
-                  }`}
-                >
-                  EN
-                </button>
+
+                {menuOpen && (
+                  <div
+                    role="menu"
+                    dir={isUr ? 'rtl' : 'ltr'}
+                    className={`absolute right-0 mt-2 w-64 rounded-2xl shadow-2xl border overflow-hidden z-50 ${
+                      isDark
+                        ? 'bg-[#202c33] border-slate-700 text-slate-100'
+                        : 'bg-white border-slate-200 text-slate-800'
+                    }`}
+                  >
+                    {/* Language Mode Section */}
+                    <div
+                      className={`px-3.5 py-3 border-b ${
+                        isDark ? 'border-slate-700/80' : 'border-slate-100'
+                      }`}
+                    >
+                      <div
+                        className={`flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide mb-2 ${
+                          isDark ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                      >
+                        <Globe className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>
+                          {isUr ? 'زبان منتخب کریں' : isRoman ? 'Zaban / Language' : 'Language Mode'}
+                        </span>
+                      </div>
+                      <div
+                        role="group"
+                        aria-label="Select Assistant Language"
+                        className={`grid grid-cols-3 gap-1 p-1 rounded-xl ${
+                          isDark ? 'bg-[#111b21]' : 'bg-slate-100'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectLangMode('roman_ur')}
+                          className={`py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                            lang === 'roman_ur'
+                              ? 'bg-[#008069] text-white shadow-xs'
+                              : isDark
+                              ? 'text-slate-300 hover:bg-white/5'
+                              : 'text-slate-600 hover:bg-white'
+                          }`}
+                        >
+                          Roman
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectLangMode('ur')}
+                          className={`py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                            lang === 'ur'
+                              ? 'bg-[#008069] text-white shadow-xs'
+                              : isDark
+                              ? 'text-slate-300 hover:bg-white/5'
+                              : 'text-slate-600 hover:bg-white'
+                          }`}
+                        >
+                          اردو
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectLangMode('en')}
+                          className={`py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                            lang === 'en'
+                              ? 'bg-[#008069] text-white shadow-xs'
+                              : isDark
+                              ? 'text-slate-300 hover:bg-white/5'
+                              : 'text-slate-600 hover:bg-white'
+                          }`}
+                        >
+                          EN
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Menu Actions */}
+                    <div className="p-1.5 space-y-0.5">
+                      {/* Day / Night Mode */}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleToggleTheme}
+                        className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between gap-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                          isDark
+                            ? 'text-slate-100 hover:bg-white/8'
+                            : 'text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          {isDark ? (
+                            <Sun className="w-4 h-4 text-amber-400 shrink-0" />
+                          ) : (
+                            <Moon className="w-4 h-4 text-indigo-500 shrink-0" />
+                          )}
+                          <span>
+                            {isDark
+                              ? isUr
+                                ? 'ڈے موڈ (لائٹ)'
+                                : isRoman
+                                ? 'Day Mode (Light)'
+                                : 'Day Mode (Light)'
+                              : isUr
+                              ? 'نائٹ موڈ (ڈارک)'
+                              : isRoman
+                              ? 'Night Mode (Dark)'
+                              : 'Night Mode (Dark)'}
+                          </span>
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                            isDark
+                              ? 'bg-amber-500/15 text-amber-300'
+                              : 'bg-indigo-50 text-indigo-600'
+                          }`}
+                        >
+                          {isDark ? (isUr ? 'ڈارک' : 'Dark') : isUr ? 'لائٹ' : 'Light'}
+                        </span>
+                      </button>
+
+                      {/* Clear Chat (Broom / Jharoo Icon + Confirm Popup) */}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleRequestClearChat}
+                        className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                          isDark
+                            ? 'text-amber-300 hover:bg-amber-500/10'
+                            : 'text-amber-700 hover:bg-amber-50'
+                        }`}
+                      >
+                        <BroomSvg className="w-4 h-4 shrink-0" />
+                        <span>
+                          {isUr
+                            ? 'چیٹ صاف کریں'
+                            : isRoman
+                            ? 'Chat Clear Karein'
+                            : 'Clear Chat'}
+                        </span>
+                      </button>
+
+                      {/* Turn OFF Assistant */}
+                      <div
+                        className={`my-1 border-t ${
+                          isDark ? 'border-slate-700/80' : 'border-slate-100'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleTurnOffBot}
+                        className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                          isDark
+                            ? 'text-rose-400 hover:bg-rose-500/10'
+                            : 'text-rose-600 hover:bg-rose-50'
+                        }`}
+                      >
+                        <Power className="w-4 h-4 shrink-0" />
+                        <span>
+                          {isUr
+                            ? 'اسسٹنٹ بند کریں (OFF)'
+                            : isRoman
+                            ? 'Assistant Band Karein (OFF)'
+                            : 'Turn Off Assistant (OFF)'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {/* Light / Dark WhatsApp Mode */}
+              {/* Close Panel (Single Clean Top X Button) */}
               <button
                 type="button"
-                onClick={handleToggleTheme}
-                title={isDark ? 'Light WhatsApp Mode' : 'Dark WhatsApp Mode'}
-                aria-label="Toggle Light/Dark theme"
-                className="w-7 h-7 rounded-full bg-white/12 hover:bg-white/25 border border-white/15 flex items-center justify-center text-white transition-colors cursor-pointer"
-              >
-                {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              </button>
-
-              {/* Clear Chat */}
-              <button
-                type="button"
-                onClick={handleClearChat}
-                title={isUr ? 'چیٹ صاف کریں' : 'Clear Chat'}
-                aria-label="Clear chat"
-                className="w-7 h-7 rounded-full bg-white/12 hover:bg-white/25 border border-white/15 flex items-center justify-center text-white transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-
-              {/* Quick OFF Button (matches reference video) */}
-              <button
-                type="button"
-                onClick={handleTurnOffBot}
-                title={isUr ? 'بوٹ بند کریں (سائیڈ بار یا گائیڈ سے دوبارہ آن کریں)' : 'Turn OFF bot (re-enable anytime in Sidebar or User Guide)'}
-                className="px-2 py-1 rounded-full bg-white/15 hover:bg-rose-500/80 border border-white/20 text-[10px] font-extrabold tracking-wide text-white transition-colors cursor-pointer"
-              >
-                OFF
-              </button>
-
-              {/* Close Panel */}
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
+                onClick={() => {
+                  setMenuOpen(false);
+                  setShowClearConfirm(false);
+                  setIsOpen(false);
+                }}
                 aria-label="Close chat"
-                className="w-7 h-7 rounded-full bg-white/12 hover:bg-white/25 flex items-center justify-center text-white transition-colors cursor-pointer"
+                title={isUr ? 'بند کریں' : isRoman ? 'Band Karein' : 'Close'}
+                className="w-8 h-8 rounded-full bg-white/12 hover:bg-white/25 flex items-center justify-center text-white transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -702,26 +878,7 @@ export const SmartAssistantWidget: React.FC = () => {
               </div>
             )}
 
-            <div ref={scrollEndRef} className="h-10" />
-          </div>
-
-          {/* Floating "close chat" pill + Robot Close Badge (matching reference video) */}
-          <div className="px-3.5 pb-2 flex justify-end pointer-events-none -mt-12 relative z-10">
-            <button
-              type="button"
-              onClick={() => setIsOpen(false)}
-              className="pointer-events-auto inline-flex items-center gap-2 cursor-pointer group"
-            >
-              <span className="px-3 py-1 rounded-lg bg-slate-900/90 text-white text-xs font-semibold shadow-md group-hover:bg-slate-950 transition-colors">
-                {isUr ? 'چیٹ بند کریں' : 'close chat'}
-              </span>
-              <span className="relative w-10 h-10 rounded-full bg-gradient-to-br from-[#008069] to-[#059669] text-white shadow-lg flex items-center justify-center border-2 border-white">
-                <RobotAvatarSvg className="w-6 h-6 text-white" darkEyes />
-                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 border border-white text-white flex items-center justify-center">
-                  <X className="w-2.5 h-2.5" />
-                </span>
-              </span>
-            </button>
+            <div ref={scrollEndRef} className="h-2" />
           </div>
 
           {/* Bottom Dock: Quick Suggestion Chips + Input Bar */}
@@ -816,6 +973,88 @@ export const SmartAssistantWidget: React.FC = () => {
               </button>
             </form>
           </div>
+          {/* Localized Clear Chat Confirmation Pop-up (Roman Urdu / Pure Urdu / English) */}
+          {showClearConfirm && (
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-label={
+                isUr ? 'چیٹ صاف کرنے کی تصدیق' : isRoman ? 'Chat Clear Confirmation' : 'Confirm Clear Chat'
+              }
+              className="absolute inset-0 z-50 bg-black/55 backdrop-blur-[1px] flex items-center justify-center p-4"
+              onClick={() => setShowClearConfirm(false)}
+            >
+              <div
+                dir={isUr ? 'rtl' : 'ltr'}
+                onClick={e => e.stopPropagation()}
+                className={`w-full max-w-xs rounded-2xl p-5 shadow-2xl border space-y-4 ${
+                  isDark
+                    ? 'bg-[#202c33] border-slate-700 text-slate-100'
+                    : 'bg-white border-slate-200 text-slate-900'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                      isDark
+                        ? 'bg-amber-500/15 text-amber-300 border border-amber-500/25'
+                        : 'bg-amber-50 text-amber-700 border border-amber-200'
+                    }`}
+                  >
+                    <BroomSvg className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold leading-snug">
+                      {isUr
+                        ? 'چیٹ صاف کریں؟'
+                        : isRoman
+                        ? 'Chat Clear Karein?'
+                        : 'Clear Chat?'}
+                    </h3>
+                    <p
+                      className={`text-xs leading-relaxed mt-1 ${
+                        isDark ? 'text-slate-300' : 'text-slate-600'
+                      }`}
+                    >
+                      {isUr
+                        ? 'کیا آپ واقعی پوری چیٹ صاف کرنا چاہتے ہیں؟'
+                        : isRoman
+                        ? 'Kya aap waqai poori chat clear karna chahte hain?'
+                        : 'Are you sure you want to clear the chat?'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowClearConfirm(false)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                      isDark
+                        ? 'bg-slate-700/80 hover:bg-slate-700 text-slate-200'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {isUr ? 'نہیں' : isRoman ? 'Nahi' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmClearChat}
+                    className="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#008069] hover:bg-[#075e54] text-white shadow-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <BroomSvg className="w-3.5 h-3.5" />
+                    <span>
+                      {isUr
+                        ? 'جی ہاں، صاف کریں'
+                        : isRoman
+                        ? 'Haan, Clear Karein'
+                        : 'Yes, Clear'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </>
