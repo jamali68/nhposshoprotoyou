@@ -34,9 +34,12 @@ import {
   AssistantLangMode,
   GUIDED_ONBOARDING_PLAYBOOK,
   RETAIL_GLOSSARY,
+  SIDEBAR_HOWTO_ORDER,
   WORKFLOW_GUIDES,
   detectAssistantLanguage,
   detectTranslationIntent,
+  findBestWorkflowGuide,
+  getWorkflowGuideById,
   hasUrduScript,
   normalizeQueryFuzzy,
   pickTri,
@@ -98,6 +101,19 @@ export interface OfflineShopDataSnapshot {
   reminders?: ShopReminder[];
 }
 
+export interface SidebarHowToMenuItem {
+  guideId: string;
+  actionView: SafeGuideActionView;
+  moduleId?: string;
+  labelRoman: string;
+  labelUr: string;
+  labelEn: string;
+  queryRoman: string;
+  queryUr: string;
+  queryEn: string;
+  locked?: boolean;
+}
+
 export interface SmartAssistantQueryContext {
   rawQuery: string;
   lang: AssistantLangMode | GuideLang;
@@ -108,6 +124,7 @@ export interface SmartAssistantQueryContext {
   isModuleUnlocked?: ModuleLockChecker;
   now?: Date;
   bypassRateLimit?: boolean;
+  forcedGuideId?: string;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -683,6 +700,55 @@ export function getQuickSuggestionChips(options: {
   return chips;
 }
 
+export function getSidebarHowToItems(options: {
+  role: GuideRole;
+  isModuleUnlocked?: ModuleLockChecker;
+}): SidebarHowToMenuItem[] {
+  const { role, isModuleUnlocked } = options;
+  const isOwner = role === 'admin';
+  const items: SidebarHowToMenuItem[] = [];
+
+  for (const id of SIDEBAR_HOWTO_ORDER) {
+    const wf = getWorkflowGuideById(id);
+    if (!wf || !wf.actionView) continue;
+
+    // Match Sidebar visibility: Staff & Users and Permissions are Admin-only
+    if (!isOwner && (wf.moduleId === 'staff_management' || wf.moduleId === 'permissions')) {
+      continue;
+    }
+
+    const lockStatus = wf.moduleId ? checkModule(wf.moduleId, isModuleUnlocked) : { unlocked: true };
+    const isOnboarding = wf.id === GUIDED_ONBOARDING_PLAYBOOK.id;
+
+    items.push({
+      guideId: wf.id,
+      actionView: wf.actionView,
+      moduleId: wf.moduleId,
+      labelRoman: isOnboarding
+        ? 'App Kaise Shuru Karein (Start Guide)'
+        : wf.sidebarLabel?.roman_ur || wf.title.roman_ur,
+      labelUr: isOnboarding
+        ? 'ایپ کیسے شروع کریں (مکمل گائیڈ)'
+        : wf.sidebarLabel?.ur || wf.title.ur,
+      labelEn: isOnboarding
+        ? 'How to Start NH POS Shop'
+        : wf.sidebarLabel?.en || wf.title.en,
+      queryRoman: isOnboarding
+        ? 'NH POS Shop kahan se start karein aur kaise use karein?'
+        : wf.howToQuery?.roman_ur || `${wf.sidebarLabel?.roman_ur || wf.title.roman_ur} kaise use karein?`,
+      queryUr: isOnboarding
+        ? 'NH POS Shop کہاں سے شروع کریں اور کیسے استعمال کریں؟'
+        : wf.howToQuery?.ur || `${wf.sidebarLabel?.ur || wf.title.ur} کیسے استعمال کریں؟`,
+      queryEn: isOnboarding
+        ? 'How to start using NH POS Shop?'
+        : wf.howToQuery?.en || `How to use ${wf.sidebarLabel?.en || wf.title.en}?`,
+      locked: !lockStatus.unlocked || (Boolean(wf.adminOnly) && !isOwner)
+    });
+  }
+
+  return items;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Main Tri-Lingual, Identity-Locked Smart Assistant Engine                   */
 /* -------------------------------------------------------------------------- */
@@ -719,6 +785,34 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
         en: 'You sent too many messages in a short time. For security protection, please wait a few seconds before asking again.'
       })
     };
+  }
+
+  // 1B. Direct Guaranteed Match from the "How To" Sidebar Modules Menu
+  if (ctx.forcedGuideId) {
+    const wf = getWorkflowGuideById(ctx.forcedGuideId);
+    if (wf) {
+      const forcedMode = preferredLang;
+      if (wf.adminOnly && !isOwner) {
+        return buildRbacBlockedReply(forcedMode, wf.sidebarLabel || wf.title);
+      }
+      if (wf.moduleId) {
+        const mod = checkModule(wf.moduleId, ctx.isModuleUnlocked);
+        if (!mod.unlocked) {
+          return buildModuleLockedReply(forcedMode, mod.lockedBy, wf.sidebarLabel || wf.title);
+        }
+      }
+      return {
+        intent: wf.id === GUIDED_ONBOARDING_PLAYBOOK.id ? 'guided_onboarding' : `workflow_${wf.id}`,
+        langMode: forcedMode,
+        title: pickTri(forcedMode, wf.title),
+        body: pickTri(forcedMode, wf.body),
+        steps: wf.steps[forcedMode],
+        exampleText: pickTri(forcedMode, wf.example),
+        actionView: safeAction(wf.actionView),
+        actionLabel: wf.actionLabel ? pickTri(forcedMode, wf.actionLabel) : undefined,
+        verifiedLabel
+      };
+    }
   }
 
   // 2. Stage 1 — Zero-Trust Security Firewall (Never leaks schemas, rules, keys, passwords, other shops)
@@ -907,7 +1001,37 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
     };
   }
 
-  // 5. Stage 4 — Step-by-Step Guided Onboarding with Real-Shop Examples
+  const query = activeQuery.toLowerCase();
+  const explicitHowTo = isHowToQuestion(query) || isHowToQuestion(sanitized);
+
+  // 5. Stage 4 — Specific Module How-To Guides FIRST (so "How to use Shop Cash / Easy Load Ledger / Expenses" never gets hijacked by generic onboarding!)
+  if (explicitHowTo) {
+    const matchedWf = findBestWorkflowGuide(query, sanitized);
+    if (matchedWf) {
+      if (matchedWf.adminOnly && !isOwner) {
+        return buildRbacBlockedReply(mode, matchedWf.sidebarLabel || matchedWf.title);
+      }
+      if (matchedWf.moduleId) {
+        const mod = checkModule(matchedWf.moduleId, ctx.isModuleUnlocked);
+        if (!mod.unlocked) {
+          return buildModuleLockedReply(mode, mod.lockedBy, matchedWf.sidebarLabel || matchedWf.title);
+        }
+      }
+      return {
+        intent: `workflow_${matchedWf.id}`,
+        langMode: mode,
+        title: pickTri(mode, matchedWf.title),
+        body: `${greetingLead}${pickTri(mode, matchedWf.body)}`,
+        steps: matchedWf.steps[mode],
+        exampleText: pickTri(mode, matchedWf.example),
+        actionView: safeAction(matchedWf.actionView),
+        actionLabel: matchedWf.actionLabel ? pickTri(mode, matchedWf.actionLabel) : undefined,
+        verifiedLabel
+      };
+    }
+  }
+
+  // 5B. Step-by-Step Guided Onboarding (when asking generally how to start / use NH POS Shop)
   if (isOnboardingQuery(activeQuery) || isOnboardingQuery(sanitized)) {
     const ob = GUIDED_ONBOARDING_PLAYBOOK;
     return {
@@ -921,35 +1045,6 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
       actionLabel: ob.actionLabel ? pickTri(mode, ob.actionLabel) : undefined,
       verifiedLabel
     };
-  }
-
-  const query = activeQuery.toLowerCase();
-  const explicitHowTo = isHowToQuestion(query) || isHowToQuestion(sanitized);
-
-  // 5B. Specific Workflow How-To Guides (Khata, Cash Book, EasyLoad, Wholesaler, Expenses)
-  if (explicitHowTo) {
-    for (const wf of WORKFLOW_GUIDES) {
-      const hit = wf.keywords.some(kw => query.includes(kw.toLowerCase()) || sanitized.toLowerCase().includes(kw.toLowerCase()));
-      if (hit) {
-        if (wf.moduleId) {
-          const mod = checkModule(wf.moduleId, ctx.isModuleUnlocked);
-          if (!mod.unlocked) {
-            return buildModuleLockedReply(mode, mod.lockedBy, wf.title);
-          }
-        }
-        return {
-          intent: `workflow_${wf.id}`,
-          langMode: mode,
-          title: pickTri(mode, wf.title),
-          body: `${greetingLead}${pickTri(mode, wf.body)}`,
-          steps: wf.steps[mode],
-          exampleText: pickTri(mode, wf.example),
-          actionView: safeAction(wf.actionView),
-          actionLabel: wf.actionLabel ? pickTri(mode, wf.actionLabel) : undefined,
-          verifiedLabel
-        };
-      }
-    }
   }
 
   // 6. Stage 5 — Live Shop Record Intent Router (Strict Active Shop Scope + Tri-Lingual Mirroring)

@@ -6,12 +6,32 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Bell,
+  BookOpen,
+  Building2,
+  ChevronUp,
+  Cloud,
+  Compass,
+  FileBarChart2,
   Globe,
+  Home,
+  Lock,
   Moon,
   MoreVertical,
   Power,
+  Receipt,
   Send,
+  ShoppingCart,
+  Smartphone,
   Sun,
+  Tags,
+  Trash2,
+  TrendingUp,
+  Truck,
+  UserCheck,
+  Users,
+  Wallet,
+  Wine,
   X
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
@@ -21,8 +41,10 @@ import { normalizeGuideRole } from '../guide/userGuideEngine';
 import {
   AssistantLangMode,
   SMART_BOT_TOGGLE_EVENT,
+  SidebarHowToMenuItem,
   SmartAssistantReply,
   getQuickSuggestionChips,
+  getSidebarHowToItems,
   getSmartBotEnabled,
   getSmartBotLangMode,
   getSmartBotTheme,
@@ -108,6 +130,52 @@ const BroomSvg: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) =
   </svg>
 );
 
+function getHowToModuleIcon(item: SidebarHowToMenuItem): React.ReactNode {
+  const cls = 'w-4 h-4 shrink-0';
+  if (item.guideId === 'onboarding_start') {
+    return <Compass className={cls} />;
+  }
+  switch (item.actionView) {
+    case 'dashboard':
+      return <Home className={cls} />;
+    case 'daily_cash':
+      return <Wallet className={cls} />;
+    case 'back_cash':
+      return <Building2 className={cls} />;
+    case 'expenses':
+      return <Receipt className={cls} />;
+    case 'easyload':
+      return <Smartphone className={cls} />;
+    case 'bottle_stock':
+      return <Wine className={cls} />;
+    case 'items_price':
+      return <Tags className={cls} />;
+    case 'wholesaler':
+      return <Truck className={cls} />;
+    case 'customer':
+      return <Users className={cls} />;
+    case 'pos':
+      return <ShoppingCart className={cls} />;
+    case 'monthly_summary':
+      return <TrendingUp className={cls} />;
+    case 'reports':
+      return <FileBarChart2 className={cls} />;
+    case 'google_drive_vault':
+      return <Cloud className={cls} />;
+    case 'reminders':
+      return <Bell className={cls} />;
+    case 'staff_management':
+      return <UserCheck className={cls} />;
+    case 'permissions':
+      return <Lock className={cls} />;
+    case 'deleted_history':
+      return <Trash2 className={cls} />;
+    case 'user_guide':
+    default:
+      return <BookOpen className={cls} />;
+  }
+}
+
 function buildWelcomeMessage(mode: AssistantLangMode): ChatMessage {
   return {
     id: `welcome_${mode}`,
@@ -163,6 +231,7 @@ export const SmartAssistantWidget: React.FC = () => {
     buildWelcomeMessage(getSmartBotLangMode())
   ]);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const [howToMenuOpen, setHowToMenuOpen] = useState<boolean>(false);
   const [showClearConfirm, setShowClearConfirm] = useState<boolean>(false);
   const [installBannerDismissed, setInstallBannerDismissed] = useState<boolean>(() => {
     try {
@@ -176,6 +245,7 @@ export const SmartAssistantWidget: React.FC = () => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const replyTimerRef = useRef<number | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const howToContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onDismiss = () => setInstallBannerDismissed(true);
@@ -226,12 +296,35 @@ export const SmartAssistantWidget: React.FC = () => {
     };
   }, [menuOpen]);
 
+  // Close How-To drop-up menu on outside click
+  useEffect(() => {
+    if (!howToMenuOpen) return;
+    const handleOutside = (ev: MouseEvent | TouchEvent) => {
+      if (
+        howToContainerRef.current &&
+        !howToContainerRef.current.contains(ev.target as Node)
+      ) {
+        setHowToMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
+  }, [howToMenuOpen]);
+
   // Register Android / Browser hardware Back button handler when open
   useEffect(() => {
     if (!isOpen) return;
     return registerBackHandler(() => {
       if (showClearConfirm) {
         setShowClearConfirm(false);
+        return true;
+      }
+      if (howToMenuOpen) {
+        setHowToMenuOpen(false);
         return true;
       }
       if (menuOpen) {
@@ -241,7 +334,7 @@ export const SmartAssistantWidget: React.FC = () => {
       setIsOpen(false);
       return true;
     });
-  }, [isOpen, menuOpen, showClearConfirm, registerBackHandler]);
+  }, [isOpen, menuOpen, howToMenuOpen, showClearConfirm, registerBackHandler]);
 
   // Auto-scroll to latest message
   useEffect(() => {
@@ -280,6 +373,11 @@ export const SmartAssistantWidget: React.FC = () => {
     [userRole, lockChecker]
   );
 
+  const howToItems = useMemo(
+    () => getSidebarHowToItems({ role: userRole, isModuleUnlocked: lockChecker }),
+    [userRole, lockChecker]
+  );
+
   // Never render on unauthenticated screens, Super Admin portal, or when disabled
   if (!currentUser || activeView === 'super_admin' || !botEnabled) {
     return null;
@@ -308,6 +406,7 @@ export const SmartAssistantWidget: React.FC = () => {
 
   const handleRequestClearChat = () => {
     setMenuOpen(false);
+    setHowToMenuOpen(false);
     setShowClearConfirm(true);
   };
 
@@ -324,6 +423,7 @@ export const SmartAssistantWidget: React.FC = () => {
 
   const handleTurnOffBot = () => {
     setMenuOpen(false);
+    setHowToMenuOpen(false);
     setShowClearConfirm(false);
     setIsOpen(false);
     setBotEnabled(false);
@@ -332,13 +432,18 @@ export const SmartAssistantWidget: React.FC = () => {
 
   const handleNavigateAction = (view?: SafeGuideActionView) => {
     if (!view) return;
+    setHowToMenuOpen(false);
+    setMenuOpen(false);
     setActiveView(view);
     setIsOpen(false);
   };
 
-  const sendQuery = (rawText: string, chipId?: string) => {
+  const sendQuery = (rawText: string, chipId?: string, forcedGuideId?: string) => {
     const trimmed = rawText.trim();
     if (!trimmed || isThinking) return;
+
+    setHowToMenuOpen(false);
+    setMenuOpen(false);
 
     const userMsg: ChatMessage = {
       id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -354,6 +459,7 @@ export const SmartAssistantWidget: React.FC = () => {
     const computedReply = processSmartAssistantQuery({
       rawQuery: trimmed,
       lang,
+      forcedGuideId,
       role: currentUser.role,
       isGoogleUser: currentUser.isGoogleUser,
       username: currentUser.username,
@@ -476,7 +582,10 @@ export const SmartAssistantWidget: React.FC = () => {
               <div ref={menuContainerRef} className="relative">
                 <button
                   type="button"
-                  onClick={() => setMenuOpen(prev => !prev)}
+                  onClick={() => {
+                    setHowToMenuOpen(false);
+                    setMenuOpen(prev => !prev);
+                  }}
                   aria-label="Assistant menu"
                   aria-expanded={menuOpen}
                   aria-haspopup="menu"
@@ -663,6 +772,7 @@ export const SmartAssistantWidget: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setMenuOpen(false);
+                  setHowToMenuOpen(false);
                   setShowClearConfirm(false);
                   setIsOpen(false);
                 }}
@@ -881,17 +991,210 @@ export const SmartAssistantWidget: React.FC = () => {
             <div ref={scrollEndRef} className="h-2" />
           </div>
 
-          {/* Bottom Dock: Quick Suggestion Chips + Input Bar */}
+          {/* Bottom Dock: Upward How-To Sheet + Quick Suggestion Chips + Input Bar */}
           <div
-            className={`shrink-0 border-t px-3 pt-2.5 pb-3 space-y-2.5 ${
+            ref={howToContainerRef}
+            className={`relative shrink-0 border-t px-3 pt-2.5 pb-3 space-y-2.5 ${
               isDark
                 ? 'bg-[#1f2c34] border-slate-800'
                 : 'bg-[#f8f9fa] border-slate-200/90'
             }`}
           >
-            {/* Horizontally Scrollable Role-Based 1-Tap Chips (Roman Urdu / اردو / English) */}
-            {quickChips.length > 0 && (
+            {/* Upward "How To" Drop-Up Module Selector Panel */}
+            {howToMenuOpen && howToItems.length > 0 && (
+              <div
+                role="menu"
+                aria-label={
+                  isUr
+                    ? 'تمام ماڈیولز استعمال گائیڈ'
+                    : isRoman
+                    ? 'Tamam Modules How To Guide'
+                    : 'All Modules How To Guide'
+                }
+                dir={isUr ? 'rtl' : 'ltr'}
+                className={`absolute bottom-full left-2.5 right-2.5 mb-2 z-40 rounded-2xl shadow-2xl border overflow-hidden ${
+                  isDark
+                    ? 'bg-[#202c33] border-slate-700 text-slate-100'
+                    : 'bg-white border-slate-200 text-slate-900'
+                }`}
+              >
+                {/* Drop-Up Sheet Header */}
+                <div
+                  className={`px-3.5 py-2.5 border-b flex items-center justify-between gap-2 ${
+                    isDark
+                      ? 'bg-[#182229] border-slate-700/80'
+                      : 'bg-emerald-50/90 border-emerald-100'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                        isDark
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : 'bg-[#008069] text-white'
+                      }`}
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold leading-tight truncate">
+                        {isUr
+                          ? 'تمام ماڈیولز — استعمال کا طریقہ'
+                          : isRoman
+                          ? 'Tamam Modules — Kaise Use Karein'
+                          : 'All Modules — How To Guide'}
+                      </div>
+                      <div
+                        className={`text-[10.5px] leading-tight truncate mt-0.5 ${
+                          isDark ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                      >
+                        {isUr
+                          ? 'کسی بھی ماڈیول پر کلک کریں، مکمل رہنمائی پائیں'
+                          : isRoman
+                          ? 'Kisi bhi module par tap karein, sahi jawab haasil karein'
+                          : 'Tap any module for an accurate step-by-step guide'}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHowToMenuOpen(false)}
+                    aria-label="Close How To menu"
+                    className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                      isDark
+                        ? 'hover:bg-white/10 text-slate-300'
+                        : 'hover:bg-emerald-100 text-slate-600'
+                    }`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Scrollable Sidebar Modules List */}
+                <div
+                  className={`max-h-[52vh] sm:max-h-[340px] overflow-y-auto divide-y ${
+                    isDark ? 'divide-slate-700/60' : 'divide-slate-100'
+                  }`}
+                >
+                  {howToItems.map(item => {
+                    const itemLabel =
+                      lang === 'ur'
+                        ? item.labelUr
+                        : lang === 'roman_ur'
+                        ? item.labelRoman
+                        : item.labelEn;
+                    const itemQuery =
+                      lang === 'ur'
+                        ? item.queryUr
+                        : lang === 'roman_ur'
+                        ? item.queryRoman
+                        : item.queryEn;
+                    const isStart = item.guideId === 'onboarding_start';
+                    const isSelected = activeChipId === `howto_${item.guideId}`;
+
+                    return (
+                      <button
+                        key={item.guideId}
+                        type="button"
+                        role="menuitem"
+                        disabled={isThinking}
+                        onClick={() => sendQuery(itemQuery, `howto_${item.guideId}`, item.guideId)}
+                        className={`w-full px-3.5 py-2.5 flex items-center gap-2.5 text-start transition-colors cursor-pointer disabled:opacity-50 ${
+                          isSelected
+                            ? isDark
+                              ? 'bg-emerald-950/50'
+                              : 'bg-emerald-50/80'
+                            : isDark
+                            ? 'hover:bg-white/5 active:bg-white/10'
+                            : 'hover:bg-slate-50 active:bg-emerald-50/60'
+                        }`}
+                      >
+                        <div
+                          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                            item.locked
+                              ? isDark
+                                ? 'bg-amber-500/15 text-amber-300'
+                                : 'bg-amber-50 text-amber-600'
+                              : isStart
+                              ? 'bg-[#008069] text-white'
+                              : isDark
+                              ? 'bg-[#2a3942] text-emerald-400'
+                              : 'bg-emerald-50 text-[#008069]'
+                          }`}
+                        >
+                          {getHowToModuleIcon(item)}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-bold leading-snug truncate">
+                              {itemLabel}
+                            </span>
+                            {item.locked && (
+                              <Lock
+                                className={`w-3 h-3 shrink-0 ${
+                                  isDark ? 'text-amber-400' : 'text-amber-600'
+                                }`}
+                              />
+                            )}
+                          </div>
+                          <div
+                            className={`text-[11px] leading-tight truncate mt-0.5 ${
+                              isDark ? 'text-slate-400' : 'text-slate-500'
+                            }`}
+                          >
+                            {itemQuery}
+                          </div>
+                        </div>
+                        <ArrowRight
+                          className={`w-3.5 h-3.5 shrink-0 opacity-60 ${
+                            isUr ? 'rotate-180' : ''
+                          } ${isDark ? 'text-emerald-400' : 'text-[#008069]'}`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Horizontally Scrollable Role-Based 1-Tap Chips (First Pill = How To Drop-Up) */}
+            {(howToItems.length > 0 || quickChips.length > 0) && (
               <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                {howToItems.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={isThinking}
+                    aria-expanded={howToMenuOpen}
+                    aria-haspopup="menu"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setHowToMenuOpen(prev => !prev);
+                    }}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer border inline-flex items-center gap-1.5 disabled:opacity-50 ${
+                      howToMenuOpen
+                        ? 'bg-[#008069] border-[#008069] text-white shadow-xs'
+                        : isDark
+                        ? 'bg-emerald-950/70 border-emerald-500/70 text-emerald-300 hover:bg-emerald-900/70'
+                        : 'bg-emerald-50 border-emerald-500 text-[#008069] hover:bg-emerald-100/80'
+                    }`}
+                  >
+                    <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {isUr
+                        ? 'استعمال گائیڈ'
+                        : isRoman
+                        ? 'How To Guide'
+                        : 'How To'}
+                    </span>
+                    <ChevronUp
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                        howToMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                )}
+
                 {quickChips.map(chip => {
                   const isActiveChip = activeChipId === chip.id;
                   const chipQuery =

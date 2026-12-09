@@ -26,6 +26,9 @@ export interface WorkflowGuideEntry {
   id: string;
   moduleId?: string;
   actionView?: SafeGuideActionView;
+  adminOnly?: boolean;
+  sidebarLabel?: TriText;
+  howToQuery?: TriText;
   keywords: string[];
   title: TriText;
   body: TriText;
@@ -38,7 +41,7 @@ export interface WorkflowGuideEntry {
   actionLabel?: TriText;
 }
 
-export const ASSISTANT_KB_VERSION = '2.1.0';
+export const ASSISTANT_KB_VERSION = '2.2.0';
 const KB_STORAGE_KEY = 'nh_pos_smart_assistant_kb_meta_v2';
 const KB_IDB_NAME = 'nh_pos_assistant_kb';
 const KB_IDB_STORE = 'dictionaries';
@@ -242,8 +245,17 @@ export const TYPO_CORRECTION_MAP: Record<string, string> = {
   khrchay: 'kharchay',
   expens: 'expense',
   expnse: 'expense',
+  expns: 'expense',
   expences: 'expenses',
   expence: 'expense',
+  ladger: 'ledger',
+  ledgr: 'ledger',
+  lejar: 'ledger',
+  dashbord: 'dashboard',
+  deshboard: 'dashboard',
+  permision: 'permission',
+  permisions: 'permissions',
+  summry: 'summary',
   wholsaler: 'wholesaler',
   wholseler: 'wholesaler',
   wholeslar: 'wholesaler',
@@ -752,7 +764,17 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
     id: 'guide_customer_khata',
     moduleId: 'customer',
     actionView: 'customer',
-    keywords: ['khata', 'customer', 'udhar', 'wasooli', 'credit', 'gahak', 'کھاتہ', 'کسٹمر', 'ادھار'],
+    sidebarLabel: {
+      ur: 'کسٹمر کھاتہ (ادھار)',
+      roman_ur: 'Customer Ledger (Khata)',
+      en: 'Customer Ledger'
+    },
+    howToQuery: {
+      ur: 'کسٹمر کھاتہ (ادھار) کیسے استعمال کریں؟',
+      roman_ur: 'Customer Ledger (Khata) kaise use karein?',
+      en: 'How to use Customer Ledger?'
+    },
+    keywords: ['customer ledger', 'customer khata', 'khata', 'customer', 'udhar', 'wasooli', 'credit', 'gahak', 'کھاتہ', 'کسٹمر', 'ادھار'],
     title: {
       ur: 'کسٹمر کھاتہ (ادھار) بنانے اور وصولی کا طریقہ',
       roman_ur: 'Customer Khata (Udhar) Banane aur Wasooli ka Tareeqa',
@@ -798,7 +820,17 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
     id: 'guide_cash_book',
     moduleId: 'daily_cash',
     actionView: 'daily_cash',
-    keywords: ['cash book', 'daily cash', 'galla', 'opening', 'closing', 'sale', 'کیش بک', 'گلہ', 'سیل'],
+    sidebarLabel: {
+      ur: 'روزانہ کیش بک (شاپ کیش)',
+      roman_ur: 'Daily Cash Book (Shop Cash)',
+      en: 'Daily Cash Book'
+    },
+    howToQuery: {
+      ur: 'روزانہ کیش بک (شاپ کیش) کیسے استعمال کریں؟',
+      roman_ur: 'Daily Cash Book (Shop Cash) kaise use karein?',
+      en: 'How to use Daily Cash Book (Shop Cash)?'
+    },
+    keywords: ['daily cash book', 'daily cash', 'cash book', 'cashbook', 'shop cash', 'roznamcha', 'galla', 'opening', 'closing', 'کیش بک', 'شاپ کیش', 'گلہ', 'روزنامچہ'],
     title: {
       ur: 'روزانہ کیش بک (گلہ) استعمال کرنے کا طریقہ',
       roman_ur: 'Rozana Cash Book (Galla) Use Karne ka Tareeqa',
@@ -844,7 +876,17 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
     id: 'guide_easyload',
     moduleId: 'easyload',
     actionView: 'easyload',
-    keywords: ['easyload', 'jazzcash', 'easypaisa', 'load', 'commission', 'sim', 'ایزی لوڈ', 'جاز کیش', 'ایزی پیسہ', 'کمیشن'],
+    sidebarLabel: {
+      ur: 'ایزی لوڈ کھاتہ',
+      roman_ur: 'Easy Load Ledger',
+      en: 'Easy Load Ledger'
+    },
+    howToQuery: {
+      ur: 'ایزی لوڈ کھاتہ کیسے استعمال کریں؟',
+      roman_ur: 'Easy Load Ledger kaise use karein?',
+      en: 'How to use Easy Load Ledger?'
+    },
+    keywords: ['easy load ledger', 'easyload ledger', 'easy load', 'easyload', 'load ledger', 'jazzcash', 'easypaisa', 'load', 'commission', 'sim', 'ایزی لوڈ', 'جاز کیش', 'ایزی پیسہ', 'کمیشن'],
     title: {
       ur: 'ایزی لوڈ، جاز کیش اور کمیشن کا حساب کیسے رکھیں',
       roman_ur: 'EasyLoad, JazzCash aur Commission ka Hisab Kaise Rakhein',
@@ -890,7 +932,17 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
     id: 'guide_wholesaler',
     moduleId: 'wholesaler',
     actionView: 'wholesaler',
-    keywords: ['wholesaler', 'dealer', 'supplier', 'agency', 'payable', 'ہول سیلر', 'ڈیلر', 'سپلائر'],
+    sidebarLabel: {
+      ur: 'ہول سیلر کھاتہ',
+      roman_ur: 'Wholesaler Ledger',
+      en: 'Wholesaler Ledger'
+    },
+    howToQuery: {
+      ur: 'ہول سیلر کھاتہ کیسے استعمال کریں؟',
+      roman_ur: 'Wholesaler Ledger kaise use karein?',
+      en: 'How to use Wholesaler Ledger?'
+    },
+    keywords: ['wholesaler ledger', 'wholesaler khata', 'supplier ledger', 'wholesaler', 'dealer', 'supplier', 'agency', 'payable', 'ہول سیلر', 'ڈیلر', 'سپلائر'],
     title: {
       ur: 'ہول سیلر / ڈیلر کھاتہ استعمال کرنے کا طریقہ',
       roman_ur: 'Wholesaler / Dealer Khata Use Karne ka Tareeqa',
@@ -936,7 +988,17 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
     id: 'guide_expenses',
     moduleId: 'expenses',
     actionView: 'expenses',
-    keywords: ['expense', 'expenses', 'kharcha', 'kharchay', 'spending', 'اخراجات', 'خرچہ'],
+    sidebarLabel: {
+      ur: 'اخراجات (خرچہ)',
+      roman_ur: 'Expenses (Kharchay)',
+      en: 'Expenses'
+    },
+    howToQuery: {
+      ur: 'دکان کے اخراجات (خرچہ) کیسے استعمال کریں؟',
+      roman_ur: 'Expenses (Kharchay) kaise use karein?',
+      en: 'How to use Expenses?'
+    },
+    keywords: ['shop expense', 'shop expenses', 'expense', 'expenses', 'kharcha', 'kharchay', 'spending', 'اخراجات', 'خرچہ'],
     title: {
       ur: 'دکان کے اخراجات (خرچہ) درج کرنے کا طریقہ',
       roman_ur: 'Dukan ke Akhrajat (Kharcha) Darj Karne ka Tareeqa',
@@ -982,7 +1044,17 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
     id: 'guide_back_cash',
     moduleId: 'back_cash',
     actionView: 'back_cash',
-    keywords: ['back cash', 'safe cash', 'owner reserve', 'بیک کیش', 'محفوظ کیش'],
+    sidebarLabel: {
+      ur: 'بیک کیش مینیجر',
+      roman_ur: 'Back Cash Manager',
+      en: 'Back Cash Manager'
+    },
+    howToQuery: {
+      ur: 'بیک کیش مینیجر کیسے استعمال کریں؟',
+      roman_ur: 'Back Cash Manager kaise use karein?',
+      en: 'How to use Back Cash Manager?'
+    },
+    keywords: ['back cash manager', 'back cash', 'backcash', 'safe cash', 'owner reserve', 'بیک کیش', 'محفوظ کیش'],
     title: {
       ur: 'بیک کیش (مالک کا محفوظ کیش) استعمال کرنے کا طریقہ',
       roman_ur: 'Back Cash (Malik ka Safe Cash & Wallet) Use Karne ka Tareeqa',
@@ -1028,7 +1100,17 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
     id: 'guide_bottle_stock',
     moduleId: 'bottle_stock',
     actionView: 'bottle_stock',
-    keywords: ['bottle', 'stock', 'crate', 'inventory', 'maal', 'بوتل', 'اسٹاک', 'کریٹ'],
+    sidebarLabel: {
+      ur: 'بوتل اسٹاک',
+      roman_ur: 'Bottle Stock',
+      en: 'Bottle Stock'
+    },
+    howToQuery: {
+      ur: 'بوتل اسٹاک کیسے استعمال کریں؟',
+      roman_ur: 'Bottle Stock kaise use karein?',
+      en: 'How to use Bottle Stock?'
+    },
+    keywords: ['bottle stock', 'bottle', 'stock', 'crate', 'inventory', 'maal', 'بوتل', 'اسٹاک', 'کریٹ'],
     title: {
       ur: 'بوتل اسٹاک اور آئٹم انوینٹری منظم کرنے کا طریقہ',
       roman_ur: 'Bottle Stock aur Inventory Manage Karne ka Tareeqa',
@@ -1074,7 +1156,17 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
     id: 'guide_items_price',
     moduleId: 'items_price',
     actionView: 'items_price',
-    keywords: ['price list', 'rate list', 'item price', 'salesman price', 'پرائس لسٹ', 'ریٹ لسٹ', 'قیمت'],
+    sidebarLabel: {
+      ur: 'آئٹمز پرائس لسٹ',
+      roman_ur: 'Items Price List',
+      en: 'Items Price List'
+    },
+    howToQuery: {
+      ur: 'آئٹمز پرائس لسٹ کیسے استعمال کریں؟',
+      roman_ur: 'Items Price List kaise use karein?',
+      en: 'How to use Items Price List?'
+    },
+    keywords: ['items price list', 'item price list', 'price list', 'rate list', 'item price', 'salesman price', 'پرائس لسٹ', 'ریٹ لسٹ', 'قیمت'],
     title: {
       ur: 'آئٹمز پرائس لسٹ (ریٹ لسٹ) بنانے کا طریقہ',
       roman_ur: 'Items Price List (Rate List) Banane ka Tareeqa',
@@ -1117,7 +1209,17 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
     id: 'guide_reports',
     moduleId: 'reports',
     actionView: 'reports',
-    keywords: ['report', 'reports', 'pdf', 'print', 'download', 'audit', 'رپورٹ', 'رپورٹس', 'پرنٹ'],
+    sidebarLabel: {
+      ur: 'رپورٹس سینٹر',
+      roman_ur: 'Reports (PDF & Print)',
+      en: 'Reports'
+    },
+    howToQuery: {
+      ur: 'رپورٹس کیسے نکالیں اور استعمال کریں؟',
+      roman_ur: 'Reports kaise nikalein aur use karein?',
+      en: 'How to use Reports?'
+    },
+    keywords: ['reports center', 'report', 'reports', 'pdf', 'print', 'download', 'audit', 'رپورٹ', 'رپورٹس', 'پرنٹ'],
     title: {
       ur: 'رپورٹس نکالنے اور PDF ڈاؤن لوڈ کرنے کا طریقہ',
       roman_ur: 'Reports Nikalne aur PDF / Print Karne ka Tareeqa',
@@ -1160,6 +1262,16 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
     id: 'guide_reminders',
     moduleId: 'reminders',
     actionView: 'reminders',
+    sidebarLabel: {
+      ur: 'ریمائنڈرز (یاد دہانی)',
+      roman_ur: 'Reminders (Yaad Dahani)',
+      en: 'Reminders'
+    },
+    howToQuery: {
+      ur: 'ریمائنڈر (یاد دہانی) کیسے استعمال کریں؟',
+      roman_ur: 'Reminders kaise use karein?',
+      en: 'How to use Reminders?'
+    },
     keywords: ['reminder', 'reminders', 'alert', 'yaad dahani', 'ریمائنڈر', 'یاد دہانی'],
     title: {
       ur: 'ریمائنڈر (یاد دہانی) لگانے کا طریقہ',
@@ -1203,7 +1315,17 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
     id: 'guide_google_drive_vault',
     moduleId: 'google_drive_vault',
     actionView: 'google_drive_vault',
-    keywords: ['backup', 'google drive', 'vault', 'restore', 'cloud backup', 'بیک اپ', 'گوگل ڈرائیو'],
+    sidebarLabel: {
+      ur: 'گوگل ڈرائیو رسید والٹ',
+      roman_ur: 'Google Drive Receipt Vault',
+      en: 'Google Drive Receipt Vault'
+    },
+    howToQuery: {
+      ur: 'گوگل ڈرائیو رسید والٹ کیسے استعمال کریں؟',
+      roman_ur: 'Google Drive Receipt Vault kaise use karein?',
+      en: 'How to use Google Drive Receipt Vault?'
+    },
+    keywords: ['google drive receipt vault', 'google drive vault', 'receipt vault', 'backup', 'google drive', 'vault', 'restore', 'cloud backup', 'بیک اپ', 'گوگل ڈرائیو', 'رسید والٹ'],
     title: {
       ur: 'گوگل ڈرائیو والٹ اور ڈیٹا بیک اپ کا طریقہ',
       roman_ur: 'Google Drive Vault aur Data Backup Lene ka Tareeqa',
@@ -1241,8 +1363,446 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
       roman_ur: 'Google Drive Vault Kholein →',
       en: 'Open Google Drive Vault →'
     }
+  },
+  {
+    id: 'guide_dashboard',
+    moduleId: 'dashboard',
+    actionView: 'dashboard',
+    sidebarLabel: {
+      ur: 'ڈیش بورڈ',
+      roman_ur: 'Dashboard (Shop Overview)',
+      en: 'Dashboard'
+    },
+    howToQuery: {
+      ur: 'ڈیش بورڈ کیسے استعمال کریں؟',
+      roman_ur: 'Dashboard kaise use karein?',
+      en: 'How to use Dashboard?'
+    },
+    keywords: ['dashboard', 'home screen', 'main screen', 'overview', 'ڈیش بورڈ', 'مین اسکرین'],
+    title: {
+      ur: 'ڈیش بورڈ (روزانہ دکان کا خلاصہ) استعمال کرنے کا طریقہ',
+      roman_ur: 'Dashboard (Dukan ka Live Khulasa) Use Karne ka Tareeqa',
+      en: 'How to Use the Shop Dashboard'
+    },
+    body: {
+      ur: 'ڈیش بورڈ ایک ہی اسکرین پر آپ کے گلے کا نقد، بیک کیش، کل کی سیل، بچت، باقی ادھار اور اہم الرٹس دکھاتا ہے۔',
+      roman_ur: 'Dashboard ek hi screen par aap ke gallay ka cash, back cash, kal ki sale, bachat, baqi udhar aur aham alerts dikhata hai.',
+      en: 'The Dashboard gives you a live overview of counter cash, back cash, yesterday’s calculated sale, net bachat, pending khata, and alerts in one place.'
+    },
+    steps: {
+      ur: [
+        'سائیڈ بار سے "Dashboard" کھولیں اور اوپر سے مطلوبہ تاریخ منتخب کریں۔',
+        'کارڈز پر کلک کر کے شاپ کیش، بیک کیش، کسٹمر ادھار اور ہول سیلر بقایا کا فوری خلاصہ دیکھیں۔',
+        'کسی بھی الرٹ (کم اسٹاک یا ریمائنڈر) پر کلک کر کے سیدھا اسی اسکرین پر چلے جائیں۔'
+      ],
+      roman_ur: [
+        'Sidebar se "Dashboard" kholein aur upar se aaj ya kisi bhi purani tareekh ka intekhab karein.',
+        'Live cards par Shop Cash, Back Cash, Calculated Sale, Bachat aur pending udhar ka khulasa dekhein.',
+        'Kisi bhi Low Stock ya Reminder card par tap kar ke seedha us screen par chale jayein.'
+      ],
+      en: [
+        'Open "Dashboard" from the Sidebar and pick today or any date at the top.',
+        'Review live cards for Shop Cash, Back Cash, Calculated Sale, Net Bachat, and pending Khata.',
+        'Tap any summary or alert card to jump straight into that module.'
+      ]
+    },
+    example: {
+      ur: 'مثال: صبح دکان کھولتے ہی ڈیش بورڈ پر کل کی کلوزنگ سیل، بچت اور آج کے پینڈنگ ریمائنڈرز ایک نظر میں دیکھیں۔',
+      roman_ur: 'Misal: Subah dukan kholte hi Dashboard par kal ki closing sale, bachat aur aaj ke pending reminders ek nazar mein dekhein.',
+      en: 'Example: Check Dashboard first thing in the morning to see yesterday’s net bachat, closing galla, and due reminders at a glance.'
+    },
+    actionLabel: {
+      ur: 'ڈیش بورڈ کھولیں ←',
+      roman_ur: 'Dashboard Kholein →',
+      en: 'Open Dashboard →'
+    }
+  },
+  {
+    id: 'guide_pos',
+    moduleId: 'pos',
+    actionView: 'pos',
+    sidebarLabel: {
+      ur: 'نئی سیل (POS کاؤنٹر)',
+      roman_ur: 'New Sale (POS Counter)',
+      en: 'New Sale (POS Counter)'
+    },
+    howToQuery: {
+      ur: 'نئی سیل (POS کاؤنٹر) کیسے استعمال کریں؟',
+      roman_ur: 'New Sale (POS Counter) kaise use karein?',
+      en: 'How to use New Sale (POS Counter)?'
+    },
+    keywords: ['new sale', 'pos counter', 'counter billing', 'billing', 'invoice', 'parchi', 'thermal receipt', 'نئی سیل', 'کاؤنٹر بل', 'پرچی'],
+    title: {
+      ur: 'نئی سیل (POS کاؤنٹر بلنگ اور پرچی) کا طریقہ',
+      roman_ur: 'New Sale (POS Counter Billing & Parchi) Use Karne ka Tareeqa',
+      en: 'How to Use New Sale (POS Counter Billing)'
+    },
+    body: {
+      ur: 'POS کاؤنٹر سے گاہکوں کے فوری نقد یا ادھار بل بنائیں، اسٹاک خودکار کم کریں اور تھرمل پرچی پرنٹ یا شیئر کریں۔',
+      roman_ur: 'POS Counter se customers ke fori naqad ya udhar bill banayein, stock khud-ba-khud minus karein aur parchi print ya share karein.',
+      en: 'Create fast counter bills for cash or credit customers, deduct stock automatically, and print or share receipts.'
+    },
+    steps: {
+      ur: [
+        'سائیڈ بار سے "New Sale (POS Counter)" کھولیں۔',
+        'آئٹمز منتخب کر کے کارٹ (Cart) میں شامل کریں اور تعداد یا ڈسکاؤنٹ سیٹ کریں۔',
+        'ادائیگی کا طریقہ (Cash یا Credit/Khata) منتخب کریں اور "Complete Sale" دبائیں۔',
+        'بل کی پرچی پرنٹ کریں یا واٹس ایپ پر گاہک کو بھیج دیں — نقد رقم خودکار کیش بک میں شامل ہو جائے گی۔'
+      ],
+      roman_ur: [
+        'Sidebar se "New Sale (POS Counter)" kholein.',
+        'Items select kar ke Cart mein add karein aur quantity ya discount darj karein.',
+        'Payment mode (Cash ya Customer Udhar) select kar ke "Complete Sale" button dabayein.',
+        'Receipt (parchi) print karein ya WhatsApp share karein — cash sale khud-ba-khud Cash Book mein add ho jayegi.'
+      ],
+      en: [
+        'Open "New Sale (POS Counter)" from the Sidebar.',
+        'Tap products to add them to the cart and adjust quantities or discount.',
+        'Choose Cash or Credit (Khata) payment and tap "Complete Sale".',
+        'Print or share the receipt — cash sales automatically update your Daily Cash Book and stock.'
+      ]
+    },
+    example: {
+      ur: 'مثال: گاہک نے 2 بوتلیں اور 1 کلو چینی لی (کل Rs. 620) → آئٹمز شامل کر کے Cash منتخب کریں اور پرچی پرنٹ کر لیں۔',
+      roman_ur: 'Misal: Customer ne 2 botlein aur 1 kg cheeni li (kul Rs. 620) → Items add kar ke Cash select karein aur foran parchi print kar lein.',
+      en: 'Example: Add 2 drinks + 1 kg sugar (total Rs. 620), select Cash, complete the sale, and print the counter receipt.'
+    },
+    actionLabel: {
+      ur: 'POS کاؤنٹر کھولیں ←',
+      roman_ur: 'POS Counter Kholein →',
+      en: 'Open POS Counter →'
+    }
+  },
+  {
+    id: 'guide_monthly_summary',
+    moduleId: 'monthly_summary',
+    actionView: 'monthly_summary',
+    adminOnly: true,
+    sidebarLabel: {
+      ur: 'ماہانہ کیش اور ٹرینڈز',
+      roman_ur: 'Monthly Cash & Trends',
+      en: 'Monthly Cash & Trends'
+    },
+    howToQuery: {
+      ur: 'ماہانہ کیش اور ٹرینڈز کیسے استعمال کریں؟',
+      roman_ur: 'Monthly Cash & Trends kaise use karein?',
+      en: 'How to use Monthly Cash & Trends?'
+    },
+    keywords: ['monthly cash', 'monthly trends', 'monthly summary', 'trends', 'trend', 'analytics', 'bachat summary', 'ماہانہ کیش', 'ٹرینڈز', 'ماہانہ خلاصہ'],
+    title: {
+      ur: 'ماہانہ کیش، ٹرینڈز اور بچت (منافع) دیکھنے کا طریقہ',
+      roman_ur: 'Monthly Cash, Trends aur Bachat (Munafa) Dekhne ka Tareeqa',
+      en: 'How to Use Monthly Cash, Trends & Bachat Analytics'
+    },
+    body: {
+      ur: 'یہ شاپ ایڈمن ڈیش بورڈ پورے مہینے کی کیش آمد، اخراجات، روزانہ گراف اور کل خالص بچت (Total Net Bachat) دکھاتا ہے۔',
+      roman_ur: 'Yeh Shop Admin dashboard pooray mahinay ki cash aamad, kharchay, rozana graphs aur kul khalis bachat (Total Net Bachat) dikhata hai.',
+      en: 'This Owner-only analytics view shows full-month cash inflows, expenses, daily trend charts, and Total Net Bachat.'
+    },
+    steps: {
+      ur: [
+        'سائیڈ بار سے "Monthly Cash & Trends" کھولیں اور مطلوبہ مہینہ منتخب کریں۔',
+        'روزانہ سیل اور کیش اِن/آؤٹ کے گراف دیکھ کر کاروبار کی رفتار کا جائزہ لیں۔',
+        'نیچے بچت سیکشن میں شاپ سیل بچت + ایزی لوڈ کمیشن + والٹ کمیشن کا کل خالص منافع چیک کریں۔'
+      ],
+      roman_ur: [
+        'Sidebar se "Monthly Cash & Trends" kholein aur apna matlooba mahina select karein.',
+        'Rozana Cash In vs Cash Out ke bar/line graphs dekh kar sale ka trend samjhein.',
+        'Bachat breakdown mein Shop Sale Bachat + EasyLoad Commission + Wallet Commission ka kul munafa check karein.'
+      ],
+      en: [
+        'Open "Monthly Cash & Trends" from the Sidebar and select any month.',
+        'Inspect daily Cash In vs Cash Out charts to compare strong and slow days.',
+        'Review the Total Net Bachat breakdown combining Shop Sale Bachat, EasyLoad Commission, and Wallet Commission.'
+      ]
+    },
+    example: {
+      ur: 'مثال: پچھلے مہینے اور اس مہینے کی کل سیل، اخراجات اور خالص بچت کا موازنہ ایک ہی اسکرین پر کریں۔',
+      roman_ur: 'Misal: Pichlay mahinay aur is mahinay ki kul sale, kharchay aur net bachat ka muwazna ek hi screen par karein.',
+      en: 'Example: Pick the current month to compare total shop inflows, expenses, and combined Net Bachat in one owner dashboard.'
+    },
+    actionLabel: {
+      ur: 'ماہانہ ٹرینڈز کھولیں ←',
+      roman_ur: 'Monthly Trends Kholein →',
+      en: 'Open Monthly Cash & Trends →'
+    }
+  },
+  {
+    id: 'guide_staff_management',
+    moduleId: 'staff_management',
+    actionView: 'staff_management',
+    adminOnly: true,
+    sidebarLabel: {
+      ur: 'اسٹاف اور یوزرز',
+      roman_ur: 'Staff & Users',
+      en: 'Staff & Users'
+    },
+    howToQuery: {
+      ur: 'اسٹاف اور یوزرز کیسے مینج کریں؟',
+      roman_ur: 'Staff & Users kaise use aur manage karein?',
+      en: 'How to use Staff & Users?'
+    },
+    keywords: ['staff and users', 'staff & users', 'staff management', 'add staff', 'create staff', 'manage staff', 'staff account', 'اسٹاف', 'ملازم اکاؤنٹ'],
+    title: {
+      ur: 'اسٹاف اور یوزرز اکاؤنٹ بنانے اور منظم کرنے کا طریقہ',
+      roman_ur: 'Staff & Users Account Banane aur Manage Karne ka Tareeqa',
+      en: 'How to Manage Staff & User Accounts'
+    },
+    body: {
+      ur: 'شاپ ایڈمن اپنے ملازمین (کیشیئر، مینیجر، سیلز مین) کے لیے الگ لاگ ان اکاؤنٹ بنا سکتا ہے اور ان کی ایکٹیویٹی محفوظ رکھ سکتا ہے۔',
+      roman_ur: 'Shop Admin apnay mulazimeen (Cashier, Manager, Salesman) ke liye alag login IDs bana sakta hai aur jab chahay active ya band kar sakta hai.',
+      en: 'Shop Admins can create separate login accounts for Cashiers, Managers, and Salesmen and control their access anytime.'
+    },
+    steps: {
+      ur: [
+        'سائیڈ بار سے "Staff & Users" کھولیں (صرف شاپ ایڈمن کیلئے)۔',
+        '"نیا اسٹاف شامل کریں" پر کلک کر کے نام، یوزر نیم، رول (Cashier/Manager/Salesman) اور مضبوط پاس ورڈ سیٹ کریں۔',
+        'کسی بھی اسٹاف کو کسی بھی وقت عارضی طور پر بند (Deactivate) یا ایڈٹ کیا جا سکتا ہے۔'
+      ],
+      roman_ur: [
+        'Sidebar se "Staff & Users" kholein (sirf Shop Admin ke liye).',
+        '"Add Staff" par click kar ke naam, username, role (Cashier/Manager/Salesman) aur mazboot password set karein.',
+        'Aap kisi bhi waqt staff ka role badal sakte hain ya account temporary band kar sakte hain.'
+      ],
+      en: [
+        'Open "Staff & Users" from the Sidebar (Shop Admin only).',
+        'Tap "Add Staff", enter their name, username, role (Cashier, Manager, or Salesman), and set a strong password.',
+        'Edit roles or deactivate any staff account anytime with immediate effect.'
+      ]
+    },
+    example: {
+      ur: 'مثال: کاؤنٹر کے لڑکے کیلئے Cashier رول کا الگ لاگ ان بنائیں تاکہ وہ صرف روزانہ انٹری کرے اور آپ کی پرائیویٹ رپورٹس محفوظ رہیں۔',
+      roman_ur: 'Misal: Counter ke cashier ke liye alag Cashier login banayein taake woh sirf rozana entry kare aur aap ki profit reports mehfooz rahein.',
+      en: 'Example: Create a Cashier login for your counter staff so they record daily sales while profit analytics stay private to you.'
+    },
+    actionLabel: {
+      ur: 'اسٹاف مینجمنٹ کھولیں ←',
+      roman_ur: 'Staff & Users Kholein →',
+      en: 'Open Staff & Users →'
+    }
+  },
+  {
+    id: 'guide_permissions',
+    moduleId: 'permissions',
+    actionView: 'permissions',
+    adminOnly: true,
+    sidebarLabel: {
+      ur: 'پرمیشنز (لاک / ان لاک)',
+      roman_ur: 'Permissions (Lock/Unlock)',
+      en: 'Permissions (Lock/Unlock)'
+    },
+    howToQuery: {
+      ur: 'پرمیشنز (لاک / ان لاک) کیسے استعمال کریں؟',
+      roman_ur: 'Permissions (Lock/Unlock) kaise use karein?',
+      en: 'How to use Permissions (Lock/Unlock)?'
+    },
+    keywords: ['permissions', 'permission', 'lock unlock', 'module lock', 'staff lock', 'access control', 'پرمیشنز', 'لاک ان لاک'],
+    title: {
+      ur: 'پرمیشنز (اسکرین لاک / ان لاک) کنٹرول کرنے کا طریقہ',
+      roman_ur: 'Permissions (Module Lock / Unlock) Use Karne ka Tareeqa',
+      en: 'How to Use Permissions (Lock / Unlock Modules)'
+    },
+    body: {
+      ur: 'شاپ ایڈمن طے کر سکتا ہے کہ اسٹاف کون سی اسکرین کھول سکے اور کون سے حساس فیچرز (جیسے منافع یا بیک کیش) لاک رہیں۔',
+      roman_ur: 'Shop Admin aasani se control kar sakta hai ke staff kaun si screens khol sakay aur kaun se sensitive modules (jaise Profit ya Back Cash) lock rahein.',
+      en: 'Shop Admins can lock or unlock individual POS modules per staff role so sensitive screens stay protected.'
+    },
+    steps: {
+      ur: [
+        'سائیڈ بار سے "Permissions (Lock/Unlock)" کھولیں۔',
+        'اسٹاف رول یا صارف منتخب کریں اور جس ماڈیول کو بند یا کھولنا ہو اس کا ٹوگل (Switch) آن/آف کریں۔',
+        'تبدیلی محفوظ کریں — لاک شدہ ماڈیولز پر اسٹاف کو تالے کا نشان نظر آئے گا۔'
+      ],
+      roman_ur: [
+        'Sidebar se "Permissions (Lock/Unlock)" screen kholein.',
+        'Staff role ya user select karein aur jis module ko allow ya lock karna ho uska toggle ON/OFF karein.',
+        'Save karein — lock kiye huay modules staff ke liye foran lock ho jayenge.'
+      ],
+      en: [
+        'Open "Permissions (Lock/Unlock)" from the Sidebar.',
+        'Select a staff role or user and toggle access ON or OFF for each POS module.',
+        'Save changes — locked modules immediately display a lock badge for staff.'
+      ]
+    },
+    example: {
+      ur: 'مثال: کیشیئر کیلئے Back Cash اور Monthly Summary لاک رکھیں جبکہ Daily Cash اور Customer Khata ان لاک کر دیں۔',
+      roman_ur: 'Misal: Cashier ke liye Back Cash aur Monthly Summary lock rakhein jabke Daily Cash Book aur Customer Khata unlock kar dein.',
+      en: 'Example: Keep Back Cash and Monthly Summary locked for a Cashier while unlocking Daily Cash Book and Customer Ledger.'
+    },
+    actionLabel: {
+      ur: 'پرمیشنز کھولیں ←',
+      roman_ur: 'Permissions Kholein →',
+      en: 'Open Permissions →'
+    }
+  },
+  {
+    id: 'guide_deleted_history',
+    moduleId: 'deleted_history',
+    actionView: 'deleted_history',
+    adminOnly: true,
+    sidebarLabel: {
+      ur: 'ڈیلیٹ لاگز (ٹریش)',
+      roman_ur: 'Deleted Logs (Trash)',
+      en: 'Deleted Logs (Trash)'
+    },
+    howToQuery: {
+      ur: 'ڈیلیٹ لاگز (ٹریش) کیسے استعمال کریں؟',
+      roman_ur: 'Deleted Logs (Trash) kaise use karein?',
+      en: 'How to use Deleted Logs (Trash)?'
+    },
+    keywords: ['deleted logs', 'deleted history', 'trash', 'recycle bin', 'restore deleted', 'ڈیلیٹ لاگز', 'ٹریش', 'حذف شدہ'],
+    title: {
+      ur: 'ڈیلیٹ لاگز (ٹریش) سے ریکارڈ چیک اور بحال کرنے کا طریقہ',
+      roman_ur: 'Deleted Logs (Trash) Check aur Restore Karne ka Tareeqa',
+      en: 'How to Use Deleted Logs (Trash & Restore)'
+    },
+    body: {
+      ur: 'اگر غلطی سے کوئی انٹری یا بل ڈیلیٹ ہو جائے تو وہ سیدھا ٹریش (Deleted Logs) میں محفوظ رہتا ہے جہاں سے ایڈمن اسے چیک یا بحال کر سکتا ہے۔',
+      roman_ur: 'Agar ghalti se koi entry ya bill delete ho jaye to woh Trash (Deleted Logs) mein mehfooz rehta hai jahan se Shop Admin usay check ya restore kar sakta hai.',
+      en: 'Deleted transactions and bills move to Deleted Logs (Trash) so the Shop Admin can audit who deleted them or restore mistakes.'
+    },
+    steps: {
+      ur: [
+        'سائیڈ بار سے "Deleted Logs (Trash)" کھولیں۔',
+        'ڈیلیٹ شدہ انٹری کی تفصیل، وقت اور ڈیلیٹ کرنے والے صارف کا نام چیک کریں۔',
+        'اگر انٹری غلطی سے ڈیلیٹ ہوئی ہو تو "Restore (بحال کریں)" بٹن دبا کر واپس لائیں۔'
+      ],
+      roman_ur: [
+        'Sidebar se "Deleted Logs (Trash)" kholein.',
+        'Delete ki gayi entry ki tafseel, waqt aur delete karne walay user ka naam check karein.',
+        'Agar entry ghalti se delete hui ho to "Restore" button daba kar foran wapas le aayein.'
+      ],
+      en: [
+        'Open "Deleted Logs (Trash)" from the Sidebar.',
+        'Review the deleted entry details, timestamp, and who deleted it.',
+        'Tap "Restore" to recover an accidentally deleted record back to its ledger.'
+      ]
+    },
+    example: {
+      ur: 'مثال: اگر کسی کیشیئر نے Rs. 2,500 کی کیش انٹری غلطی سے مٹا دی ہو تو ایڈمن Trash سے ایک کلک میں بحال کر سکتا ہے۔',
+      roman_ur: 'Misal: Agar kisi cashier ne Rs. 2,500 ki cash entry ghalti se delete kar di ho to Shop Admin Trash se ek click mein restore kar sakta hai.',
+      en: 'Example: If a Rs. 2,500 cash entry was deleted by mistake, open Deleted Logs and click Restore to bring it back safely.'
+    },
+    actionLabel: {
+      ur: 'ڈیلیٹ لاگز کھولیں ←',
+      roman_ur: 'Deleted Logs Kholein →',
+      en: 'Open Deleted Logs →'
+    }
+  },
+  {
+    id: 'guide_user_guide',
+    moduleId: 'user_guide',
+    actionView: 'user_guide',
+    sidebarLabel: {
+      ur: 'یوزر گائیڈ (ٹریننگ)',
+      roman_ur: 'User Guide (Training)',
+      en: 'User Guide (Training)'
+    },
+    howToQuery: {
+      ur: 'یوزر گائیڈ (ٹریننگ) کیسے استعمال کریں؟',
+      roman_ur: 'User Guide (Training) kaise use karein?',
+      en: 'How to use User Guide (Training)?'
+    },
+    keywords: ['user guide', 'training', 'manual', 'help center', 'tutorials', 'یوزر گائیڈ', 'ٹریننگ'],
+    title: {
+      ur: 'یوزر گائیڈ (مکمل ٹریننگ سینٹر) استعمال کرنے کا طریقہ',
+      roman_ur: 'User Guide (Mukammal Training Center) Use Karne ka Tareeqa',
+      en: 'How to Use the User Guide (Training Center)'
+    },
+    body: {
+      ur: 'یوزر گائیڈ میں NH POS Shop کے ہر ماڈیول کی تفصیلی تربیت، پہلے دن کی چیک لسٹ اور اردو/انگلش میں عملی مثالیں موجود ہیں۔',
+      roman_ur: 'User Guide mein NH POS Shop ke har module ki tafseeli training, Day-1 setup checklist aur Urdu/English mein amali misalein maujood hain.',
+      en: 'The built-in User Guide provides detailed chapters, a Day-1 shop setup checklist, and bilingual training for every module.'
+    },
+    steps: {
+      ur: [
+        'سائیڈ بار سے "User Guide (ٹریننگ)" کھولیں۔',
+        'اوپر سے اپنی زبان (اردو یا انگلش) اور کیٹیگری (جیسے کریانہ، جاز کیش یا کھاتہ) منتخب کریں۔',
+        'کسی بھی باب (Chapter) پر کلک کر کے مرحلہ وار رہنمائی پڑھیں یا سیدھا متعلقہ اسکرین کھولیں۔'
+      ],
+      roman_ur: [
+        'Sidebar se "User Guide (Training)" kholein.',
+        'Upar se apni zaban aur section (jaise Daily Ops, Khata, EasyLoad ya Stock) select karein.',
+        'Kisi bhi chapter par click kar ke step-by-step guide parhein ya direct us module ko open karein.'
+      ],
+      en: [
+        'Open "User Guide (Training)" from the Sidebar.',
+        'Switch language or filter by topic group (Daily Ops, Khata, JazzCash & Load, Stock, Reports).',
+        'Open any chapter to read full instructions, FAQs, and jump straight to the feature.'
+      ]
+    },
+    example: {
+      ur: 'مثال: نئے ملازم کو دکان پر رکھنے کے بعد "Day-1 Setup Checklist" اور "Role Guides" دکھا کر 10 منٹ میں ٹریننگ دیں۔',
+      roman_ur: 'Misal: Naye staff ko "Day-1 Setup Checklist" aur "Role Guides" dikha kar 10 minute mein poora POS sikhayein.',
+      en: 'Example: Walk new staff through the Day-1 Setup Checklist and Role Guides to train them in minutes.'
+    },
+    actionLabel: {
+      ur: 'یوزر گائیڈ کھولیں ←',
+      roman_ur: 'User Guide Kholein →',
+      en: 'Open User Guide →'
+    }
   }
 ];
+
+export const SIDEBAR_HOWTO_ORDER: string[] = [
+  'onboarding_start',
+  'guide_dashboard',
+  'guide_cash_book',
+  'guide_back_cash',
+  'guide_expenses',
+  'guide_easyload',
+  'guide_bottle_stock',
+  'guide_items_price',
+  'guide_wholesaler',
+  'guide_customer_khata',
+  'guide_pos',
+  'guide_monthly_summary',
+  'guide_reports',
+  'guide_google_drive_vault',
+  'guide_reminders',
+  'guide_staff_management',
+  'guide_permissions',
+  'guide_deleted_history',
+  'guide_user_guide'
+];
+
+export function getWorkflowGuideById(id: string): WorkflowGuideEntry | undefined {
+  if (id === GUIDED_ONBOARDING_PLAYBOOK.id) {
+    return GUIDED_ONBOARDING_PLAYBOOK;
+  }
+  return WORKFLOW_GUIDES.find(g => g.id === id);
+}
+
+/**
+ * Scores all workflow guides by keyword specificity so multi-word module names
+ * (e.g. "shop cash", "easy load ledger", "wholesaler ledger", "back cash")
+ * always win over generic single-word overlaps or generic app onboarding.
+ */
+export function findBestWorkflowGuide(
+  normalizedQuery: string,
+  rawQuery: string
+): WorkflowGuideEntry | undefined {
+  const qNorm = normalizedQuery.toLowerCase();
+  const qRaw = rawQuery.toLowerCase();
+  let best: WorkflowGuideEntry | undefined;
+  let bestScore = 0;
+
+  for (const wf of WORKFLOW_GUIDES) {
+    let score = 0;
+    for (const kw of wf.keywords) {
+      const k = kw.toLowerCase();
+      if (qNorm.includes(k) || qRaw.includes(k)) {
+        // Longer multi-word phrases get significantly higher weight
+        score += k.length + (k.includes(' ') ? 12 : 0);
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = wf;
+    }
+  }
+  return bestScore > 0 ? best : undefined;
+}
 
 /* -------------------------------------------------------------------------- */
 /* 5. Translation Query Parser & Lookup                                       */
