@@ -71,6 +71,7 @@ export interface SmartAssistantReply {
   exampleText?: string;
   actionView?: SafeGuideActionView;
   actionLabel?: string;
+  lockedUpgradeNotice?: string;
   verifiedLabel?: string;
   blockedReason?: 'security' | 'rbac' | 'module_locked' | 'rate_limit';
   usesRecords?: boolean;
@@ -449,6 +450,32 @@ function buildModuleLockedReply(
   };
 }
 
+function buildLockedUpgradeNotice(
+  mode: AssistantLangMode,
+  lockedBy?: 'super_admin' | 'admin',
+  adminOnlyForStaff = false
+): string {
+  if (adminOnlyForStaff) {
+    return pickTri(mode, {
+      ur: 'یہ ماڈیول صرف شاپ ایڈمن (Owner) کے لیے کھلا ہے۔ مکمل رسائی کے لیے اپنے شاپ ایڈمن سے رابطہ کریں۔',
+      roman_ur: 'Ye module sirf Shop Admin (Owner) ke liye khula hai. Mukammal access ke liye apne Shop Admin se rabta karein.',
+      en: 'This module is restricted to the Shop Admin (Owner). Please contact your Shop Admin for access.'
+    });
+  }
+  if (lockedBy === 'admin') {
+    return pickTri(mode, {
+      ur: 'یہ ماڈیول فی الحال آپ کے اکاؤنٹ پر لاک ہے۔ اسے ان لاک کروانے کے لیے اپنے شاپ ایڈمن یا سپر ایڈمن سے رابطہ کریں۔',
+      roman_ur: 'Ye module filhal aap ke account par lock hai. Isay unlock karwane ke liye apne Shop Admin ya Super Admin se rabta karein.',
+      en: 'This module is currently locked on your account. Contact your Shop Admin or Super Admin to unlock it.'
+    });
+  }
+  return pickTri(mode, {
+    ur: 'یہ ماڈیول فی الحال آپ کے موجودہ پیکج میں لاک ہے۔ اس فیچر کے تمام فوائد استعمال کرنے کے لیے سپر ایڈمن سے رابطہ کر کے اپنا پیکج اپ گریڈ کروائیں۔',
+    roman_ur: 'Ye module filhal aap ke maujooda package mein lock hai. Is feature ke tamam faiday hasil karne ke liye Super Admin se rabta kar ke apna package upgrade karwayein.',
+    en: 'This module is currently locked on your current package. Contact your Super Admin to upgrade your package and unlock all of these features.'
+  });
+}
+
 function buildRbacBlockedReply(
   mode: AssistantLangMode,
   topic: { ur: string; roman_ur: string; en: string }
@@ -549,7 +576,7 @@ function isOnboardingQuery(q: string): boolean {
 }
 
 function isHowToQuestion(q: string): boolean {
-  return /\b(how\s+to|how\s+do\s+i|how\s+can\s+i|how\s+does|what\s+is\s+(a\s+)?(cash\s*book|khata|back\s*cash|easyload|wholesaler|udhar)|kya\s+hai|guide|tutorial|steps|example|examples|misal|samjhao|samjhayein|explain|working|kaise|tareeqa|kaise\s+kaam|kya\s+kaam|kaise\s+kare|kaise\s+banay|kaise\s+add|kaise\s+darj|kaise\s+likh|use\s+ai\s+bot|kya\s+kar\s+sakt)\b|کیسے|طریقہ|گائیڈ|مثال|سمجھائیں|کام\s*کرتا|کیا\s*ہے/i.test(
+  return /\b(how\s+to|how\s+do\s+i|how\s+can\s+i|how\s+does|what\s+is|kya\s+hai|guide|tutorial|steps|example|examples|misal|samjhao|samjhayein|explain|working|kaise|tareeqa|kaise\s+kaam|kya\s+kaam|kaise\s+kare|kaise\s+banay|kaise\s+add|kaise\s+darj|kaise\s+likh|use\s+ai\s+bot|kya\s+kar\s+sakt|faida|faiday|fayda|fayde|benefit|benefits|info|information|maloomat|detail|details|about)\b|کیسے|طریقہ|گائیڈ|مثال|سمجھائیں|کام\s*کرتا|کیا\s*ہے|فائدہ|فوائد|معلومات/i.test(
     q
   );
 }
@@ -788,19 +815,14 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
   }
 
   // 1B. Direct Guaranteed Match from the "How To" Sidebar Modules Menu
+  // Always deliver full educational information even for locked modules (so Free/Pro users learn its benefits and can contact Super Admin to upgrade)
   if (ctx.forcedGuideId) {
     const wf = getWorkflowGuideById(ctx.forcedGuideId);
     if (wf) {
       const forcedMode = preferredLang;
-      if (wf.adminOnly && !isOwner) {
-        return buildRbacBlockedReply(forcedMode, wf.sidebarLabel || wf.title);
-      }
-      if (wf.moduleId) {
-        const mod = checkModule(wf.moduleId, ctx.isModuleUnlocked);
-        if (!mod.unlocked) {
-          return buildModuleLockedReply(forcedMode, mod.lockedBy, wf.sidebarLabel || wf.title);
-        }
-      }
+      const mod = wf.moduleId ? checkModule(wf.moduleId, ctx.isModuleUnlocked) : { unlocked: true };
+      const adminOnlyLocked = Boolean(wf.adminOnly) && !isOwner;
+      const isLocked = !mod.unlocked || adminOnlyLocked;
       return {
         intent: wf.id === GUIDED_ONBOARDING_PLAYBOOK.id ? 'guided_onboarding' : `workflow_${wf.id}`,
         langMode: forcedMode,
@@ -808,8 +830,11 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
         body: pickTri(forcedMode, wf.body),
         steps: wf.steps[forcedMode],
         exampleText: pickTri(forcedMode, wf.example),
-        actionView: safeAction(wf.actionView),
-        actionLabel: wf.actionLabel ? pickTri(forcedMode, wf.actionLabel) : undefined,
+        lockedUpgradeNotice: isLocked
+          ? buildLockedUpgradeNotice(forcedMode, mod.lockedBy, mod.unlocked && adminOnlyLocked)
+          : undefined,
+        actionView: isLocked ? undefined : safeAction(wf.actionView),
+        actionLabel: !isLocked && wf.actionLabel ? pickTri(forcedMode, wf.actionLabel) : undefined,
         verifiedLabel
       };
     }
@@ -1005,18 +1030,13 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
   const explicitHowTo = isHowToQuestion(query) || isHowToQuestion(sanitized);
 
   // 5. Stage 4 — Specific Module How-To Guides FIRST (so "How to use Shop Cash / Easy Load Ledger / Expenses" never gets hijacked by generic onboarding!)
+  // Always deliver full module information regardless of Free/Pro lock status, with a clear upgrade notice when locked
   if (explicitHowTo) {
     const matchedWf = findBestWorkflowGuide(query, sanitized);
     if (matchedWf) {
-      if (matchedWf.adminOnly && !isOwner) {
-        return buildRbacBlockedReply(mode, matchedWf.sidebarLabel || matchedWf.title);
-      }
-      if (matchedWf.moduleId) {
-        const mod = checkModule(matchedWf.moduleId, ctx.isModuleUnlocked);
-        if (!mod.unlocked) {
-          return buildModuleLockedReply(mode, mod.lockedBy, matchedWf.sidebarLabel || matchedWf.title);
-        }
-      }
+      const mod = matchedWf.moduleId ? checkModule(matchedWf.moduleId, ctx.isModuleUnlocked) : { unlocked: true };
+      const adminOnlyLocked = Boolean(matchedWf.adminOnly) && !isOwner;
+      const isLocked = !mod.unlocked || adminOnlyLocked;
       return {
         intent: `workflow_${matchedWf.id}`,
         langMode: mode,
@@ -1024,8 +1044,11 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
         body: `${greetingLead}${pickTri(mode, matchedWf.body)}`,
         steps: matchedWf.steps[mode],
         exampleText: pickTri(mode, matchedWf.example),
-        actionView: safeAction(matchedWf.actionView),
-        actionLabel: matchedWf.actionLabel ? pickTri(mode, matchedWf.actionLabel) : undefined,
+        lockedUpgradeNotice: isLocked
+          ? buildLockedUpgradeNotice(mode, mod.lockedBy, mod.unlocked && adminOnlyLocked)
+          : undefined,
+        actionView: isLocked ? undefined : safeAction(matchedWf.actionView),
+        actionLabel: !isLocked && matchedWf.actionLabel ? pickTri(mode, matchedWf.actionLabel) : undefined,
         verifiedLabel
       };
     }
@@ -2110,41 +2133,41 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
 
   // 7. Stage 6 — User Guide Knowledge Base Search (Skip for obviously off-topic queries)
   if (!isObviouslyOffTopic(query)) {
-    // Check if any Tri-Lingual Workflow Guide matches directly (gives native Roman Urdu steps & examples)
-    for (const wf of WORKFLOW_GUIDES) {
-      const hit = wf.keywords.some(
-        kw => query.includes(kw.toLowerCase()) || sanitized.toLowerCase().includes(kw.toLowerCase())
-      );
-      if (hit) {
-        if (wf.moduleId) {
-          const mod = checkModule(wf.moduleId, ctx.isModuleUnlocked);
-          if (!mod.unlocked) {
-            return buildModuleLockedReply(mode, mod.lockedBy, wf.title);
-          }
-        }
-        return {
-          intent: `workflow_${wf.id}`,
-          langMode: mode,
-          title: pickTri(mode, wf.title),
-          body: `${greetingLead}${pickTri(mode, wf.body)}`,
-          steps: wf.steps[mode],
-          exampleText: pickTri(mode, wf.example),
-          actionView: safeAction(wf.actionView),
-          actionLabel: wf.actionLabel ? pickTri(mode, wf.actionLabel) : undefined,
-          verifiedLabel
-        };
-      }
+    // Check if any Tri-Lingual Workflow Guide matches directly (always deliver educational info even if module is locked)
+    const matchedWf = findBestWorkflowGuide(query, sanitized);
+    if (matchedWf) {
+      const mod = matchedWf.moduleId ? checkModule(matchedWf.moduleId, ctx.isModuleUnlocked) : { unlocked: true };
+      const adminOnlyLocked = Boolean(matchedWf.adminOnly) && !isOwner;
+      const isLocked = !mod.unlocked || adminOnlyLocked;
+      return {
+        intent: `workflow_${matchedWf.id}`,
+        langMode: mode,
+        title: pickTri(mode, matchedWf.title),
+        body: `${greetingLead}${pickTri(mode, matchedWf.body)}`,
+        steps: matchedWf.steps[mode],
+        exampleText: pickTri(mode, matchedWf.example),
+        lockedUpgradeNotice: isLocked
+          ? buildLockedUpgradeNotice(mode, mod.lockedBy, mod.unlocked && adminOnlyLocked)
+          : undefined,
+        actionView: isLocked ? undefined : safeAction(matchedWf.actionView),
+        actionLabel: !isLocked && matchedWf.actionLabel ? pickTri(mode, matchedWf.actionLabel) : undefined,
+        verifiedLabel
+      };
     }
 
-    const filteredChapters = getFilteredGuideChapters({
-      role,
-      isModuleUnlocked: ctx.isModuleUnlocked
+    // Search all User Guide chapters (including locked modules) so users always get module info & benefits
+    const allChaptersForInfo = getFilteredGuideChapters({
+      role: 'admin',
+      isModuleUnlocked: () => ({ unlocked: true })
     });
 
-    const guideMatches = searchGuideChapters(filteredChapters, `${sanitized} ${fuzzyFull}`, 3);
+    const guideMatches = searchGuideChapters(allChaptersForInfo, `${sanitized} ${fuzzyFull}`, 3);
     if (guideMatches.length > 0 && guideMatches[0].score >= 6) {
       const top = guideMatches[0];
       const ch = top.chapter;
+      const chMod = ch.moduleId ? checkModule(ch.moduleId, ctx.isModuleUnlocked) : { unlocked: true };
+      const chAdminOnly = Boolean(ch.roles && !ch.roles.includes(role));
+      const chIsLocked = !chMod.unlocked || chAdminOnly;
 
       // If user is in Roman Urdu mode and a matching Workflow Guide exists for this chapter's actionView, serve full Roman Urdu
       if (mode === 'roman_ur' && ch.actionView) {
@@ -2157,8 +2180,11 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
             body: `${greetingLead}${pickTri(mode, wfByView.body)}`,
             steps: wfByView.steps[mode],
             exampleText: pickTri(mode, wfByView.example),
-            actionView: safeAction(wfByView.actionView),
-            actionLabel: wfByView.actionLabel ? pickTri(mode, wfByView.actionLabel) : undefined,
+            lockedUpgradeNotice: chIsLocked
+              ? buildLockedUpgradeNotice(mode, chMod.lockedBy, chMod.unlocked && chAdminOnly)
+              : undefined,
+            actionView: chIsLocked ? undefined : safeAction(wfByView.actionView),
+            actionLabel: !chIsLocked && wfByView.actionLabel ? pickTri(mode, wfByView.actionLabel) : undefined,
             verifiedLabel
           };
         }
@@ -2196,8 +2222,13 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
         body: `${greetingLead}${summary}`,
         steps,
         exampleText,
-        actionView: safeAction(ch.actionView),
-        actionLabel: usePureUr
+        lockedUpgradeNotice: chIsLocked
+          ? buildLockedUpgradeNotice(mode, chMod.lockedBy, chMod.unlocked && chAdminOnly)
+          : undefined,
+        actionView: chIsLocked ? undefined : safeAction(ch.actionView),
+        actionLabel: chIsLocked
+          ? undefined
+          : usePureUr
           ? `${ch.titleUr} کھولیں ←`
           : mode === 'roman_ur'
           ? `${ch.titleEn.split('(')[0].trim()} Kholein →`

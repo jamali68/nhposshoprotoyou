@@ -928,6 +928,37 @@ export const SmartAssistantWidget: React.FC = () => {
                       </div>
                     )}
 
+                    {/* Locked Module / Package Upgrade Notice (Shows full info + prompts Super Admin upgrade) */}
+                    {reply.lockedUpgradeNotice && (
+                      <div
+                        className={`p-2.5 rounded-xl border text-xs leading-relaxed flex items-start gap-2 ${
+                          isDark
+                            ? 'bg-amber-950/35 border-amber-700/60 text-amber-200'
+                            : 'bg-amber-50 border-amber-200 text-amber-900'
+                        }`}
+                      >
+                        <Lock
+                          className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                            isDark ? 'text-amber-400' : 'text-amber-600'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div
+                            className={`text-[10.5px] font-bold uppercase tracking-wide mb-0.5 ${
+                              isDark ? 'text-amber-300' : 'text-amber-800'
+                            }`}
+                          >
+                            {replyMode === 'ur'
+                              ? 'لاک ماڈیول — پیکج اپ گریڈ'
+                              : replyMode === 'roman_ur'
+                              ? 'Locked Module — Package Upgrade'
+                              : 'Locked Module — Upgrade Package'}
+                          </div>
+                          <div>{reply.lockedUpgradeNotice}</div>
+                        </div>
+                      </div>
+                    )}
+
                     {/* Footer: Verified Timestamp + Allowlisted Open Screen Button */}
                     {(reply.verifiedLabel || reply.actionView) && (
                       <div
