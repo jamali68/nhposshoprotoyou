@@ -1026,7 +1026,19 @@ export const WholesalerBillsView: React.FC = () => {
                   <div key={tx.id} className="pt-2 flex justify-between items-center">
                     <div>
                       <div className="font-bold text-slate-800">{tx.description}</div>
-                      <div className="text-[10px] text-slate-400">{tx.transaction_date} | By: {tx.created_by_name || tx.created_by}</div>
+                      <div className="text-[10px] text-slate-400">
+                        {tx.transaction_date} | By: {tx.created_by_name || tx.created_by}
+                        {(tx.deleted_by_name || tx.deleted_by) && (
+                          <span className="text-rose-600 font-semibold">
+                            {' '}| Del By: {tx.deleted_by_name || tx.deleted_by}
+                          </span>
+                        )}
+                        {(tx.restored_by_name || tx.restored_by) && (
+                          <span className="text-emerald-700 font-semibold">
+                            {' '}| Restored By: {tx.restored_by_name || tx.restored_by}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div>
                       {tx.amount === 0 ? (

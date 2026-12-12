@@ -358,11 +358,11 @@ interface POSContextType {
   completeSale: () => { success: boolean; saleId?: string; total?: number; error?: string };
 
   // CRUD Actions
-  addDailyTransaction: (tx: Omit<DailyTransaction, 'id' | 'created_by'>) => void;
+  addDailyTransaction: (tx: Omit<DailyTransaction, 'id' | 'created_by'> & { created_by?: string }) => void;
   updateDailyTransaction: (id: string, newAmount: number, newDesc: string, newType?: string, newDate?: string) => void;
   deleteDailyTransaction: (id: string) => void;
 
-  addBackCash: (tx: Omit<BackCashTransaction, 'id' | 'created_by'>) => void;
+  addBackCash: (tx: Omit<BackCashTransaction, 'id' | 'created_by'> & { created_by?: string }) => void;
   updateBackCash: (id: string, newAmount: number, newNote: string, newType?: BackCashTransaction['type'], newDate?: string) => void;
   deleteBackCash: (id: string) => void;
   transferBetweenCashAccounts: (params: {
@@ -7817,7 +7817,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   // Daily Cash (Shop Galla)
-  const addDailyTransaction = (tx: Omit<DailyTransaction, 'id' | 'created_by'>) => {
+  const addDailyTransaction = (tx: Omit<DailyTransaction, 'id' | 'created_by'> & { created_by?: string }) => {
     if (
       !isExecutingScheduledMutationRef.current &&
       !ensureStaffActionUnlocked('allowAddEntry', '🔒 نئی انٹری شامل کرنے کی اجازت لاک (Locked) ہے۔')
@@ -7828,7 +7828,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const newTx: DailyTransaction = {
       ...tx,
       id: `dt-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      created_by: (tx as Partial<DailyTransaction>).created_by || currentUser?.role || 'user',
+      created_by: tx.created_by || currentUser?.role || 'user',
       created_by_name: tx.created_by_name || currentUser?.name || currentUser?.username || (currentUser?.role === 'admin' ? 'Admin' : 'Staff'),
       created_at: tx.created_at || new Date().toISOString()
     };
@@ -8176,6 +8176,18 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 ? { ...(tx.extra_fields || {}), ...(khataReversalExtra || {}) }
                 : undefined;
 
+            const deleterRole = currentUser?.role || 'user';
+            const deleterName =
+              currentUser?.name ||
+              currentUser?.username ||
+              (deleterRole === 'admin' ? 'Admin' : deleterRole.charAt(0).toUpperCase() + deleterRole.slice(1));
+            const origCreatorRole = tx.created_by || 'user';
+            const origCreatorName =
+              tx.created_by_name ||
+              (origCreatorRole === 'admin'
+                ? 'Admin'
+                : origCreatorRole.charAt(0).toUpperCase() + origCreatorRole.slice(1));
+
             const delRecord: DeletedHistoryRecord = {
               id: `del-${Date.now()}`,
               original_id: id,
@@ -8184,7 +8196,12 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               amount: tx.amount,
               note: tx.description,
               transaction_date: tx.transaction_date,
-              deleted_by: currentUser?.role || 'user',
+              created_by: origCreatorRole,
+              created_by_role: origCreatorRole,
+              created_by_name: origCreatorName,
+              ...(tx.created_at ? { created_at: tx.created_at } : {}),
+              deleted_by: deleterRole,
+              deleted_by_name: deleterName,
               deleted_at: new Date().toISOString(),
               bill_id: tx.bill_id,
               party_type: tx.party_type,
@@ -8223,7 +8240,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   // Back Cash
-  const addBackCash = (tx: Omit<BackCashTransaction, 'id' | 'created_by'>) => {
+  const addBackCash = (tx: Omit<BackCashTransaction, 'id' | 'created_by'> & { created_by?: string }) => {
     if (
       !isExecutingScheduledMutationRef.current &&
       !ensureStaffActionUnlocked('allowAddEntry', '🔒 نئی انٹری شامل کرنے کی اجازت لاک (Locked) ہے۔')
@@ -8233,14 +8250,15 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     rememberTextSuggestion(tx.note, 'note');
     const role = currentUser?.role || 'user';
     const name = currentUser?.name || currentUser?.username || (role.charAt(0).toUpperCase() + role.slice(1));
-    const designation = role.charAt(0).toUpperCase() + role.slice(1);
+    const resolvedRole = tx.created_by_role || role;
+    const designation = tx.created_by_designation || (resolvedRole.charAt(0).toUpperCase() + resolvedRole.slice(1));
 
     const newTx: BackCashTransaction = {
       ...tx,
       id: `bc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      created_by: currentUser?.username || role,
-      created_by_role: role,
-      created_by_name: name,
+      created_by: tx.created_by || currentUser?.username || role,
+      created_by_role: resolvedRole,
+      created_by_name: tx.created_by_name || name,
       created_by_designation: designation,
       created_at: tx.created_at || new Date().toISOString()
     };
@@ -8344,6 +8362,18 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       'بیک کیش ریکارڈ حذف کیا جا رہا ہے...',
       'Deleting Back Cash Entry...',
       () => {
+        const deleterRole = currentUser?.role || 'user';
+        const deleterName =
+          currentUser?.name ||
+          currentUser?.username ||
+          (deleterRole === 'admin' ? 'Admin' : deleterRole.charAt(0).toUpperCase() + deleterRole.slice(1));
+        const origCreator = tx.created_by || tx.created_by_role || 'user';
+        const origCreatorRole = tx.created_by_role || tx.created_by || 'user';
+        const origCreatorName =
+          tx.created_by_name ||
+          tx.created_by_designation ||
+          (origCreatorRole === 'admin' ? 'Admin' : origCreator);
+
         const delRecord: DeletedHistoryRecord = {
           id: `del-${Date.now()}`,
           original_id: id,
@@ -8352,7 +8382,13 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           amount: tx.amount,
           note: tx.note,
           transaction_date: tx.transaction_date,
-          deleted_by: currentUser?.role || 'user',
+          created_by: origCreator,
+          created_by_role: origCreatorRole,
+          created_by_name: origCreatorName,
+          ...(tx.created_by_designation ? { created_by_designation: tx.created_by_designation } : {}),
+          ...(tx.created_at ? { created_at: tx.created_at } : {}),
+          deleted_by: deleterRole,
+          deleted_by_name: deleterName,
           deleted_at: new Date().toISOString(),
           ...(tx.extra_fields ? { extra_fields: tx.extra_fields } : {})
         };
@@ -8475,6 +8511,11 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     rememberTextSuggestion(bill.customer_name, 'note');
     const openingAmt = Number(bill.total_bill) || 0;
     const isZero = openingAmt <= 0;
+    const creatorRole = currentUser?.role || 'user';
+    const creatorName =
+      currentUser?.name ||
+      currentUser?.username ||
+      (creatorRole === 'admin' ? 'Admin' : creatorRole.charAt(0).toUpperCase() + creatorRole.slice(1));
     const newBill: WholesalerBill = {
       ...bill,
       total_bill: openingAmt,
@@ -8482,7 +8523,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       id: `w-${Date.now()}`,
       remaining_balance: openingAmt,
       created_date: filterDate,
-      status: isZero ? 'paid' : 'pending'
+      status: isZero ? 'paid' : 'pending',
+      created_by: bill.created_by || creatorRole,
+      created_by_name: bill.created_by_name || creatorName
     };
     scheduleDataMutation(
       'add',
@@ -8619,6 +8662,11 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       'ہول سیلر کھاتہ حذف کیا جا رہا ہے...',
       'Deleting Wholesaler Account...',
       () => {
+        const deleterRole = currentUser?.role || 'user';
+        const deleterName =
+          currentUser?.name ||
+          currentUser?.username ||
+          (deleterRole === 'admin' ? 'Admin' : deleterRole.charAt(0).toUpperCase() + deleterRole.slice(1));
         const delRecord: DeletedHistoryRecord = {
           id: `del-${Date.now()}`,
           original_id: target.id,
@@ -8627,7 +8675,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           amount: Math.max(0, Number(target.remaining_balance) || 0),
           note: `Khata Deleted (Wholesaler): ${target.customer_name}`,
           transaction_date: target.created_date || filterDate,
-          deleted_by: currentUser?.role || 'user',
+          ...(target.created_by ? { created_by: target.created_by, created_by_role: target.created_by } : {}),
+          ...(target.created_by_name ? { created_by_name: target.created_by_name } : {}),
+          deleted_by: deleterRole,
+          deleted_by_name: deleterName,
           deleted_at: new Date().toISOString(),
           bill_id: target.id,
           party_type: 'wholesaler',
@@ -8653,6 +8704,11 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     rememberTextSuggestion(bill.customer_name, 'note');
     const openingAmt = Math.max(0, Number(bill.total_bill) || 0);
     const isZero = openingAmt <= 0;
+    const creatorRole = currentUser?.role || 'user';
+    const creatorName =
+      currentUser?.name ||
+      currentUser?.username ||
+      (creatorRole === 'admin' ? 'Admin' : creatorRole.charAt(0).toUpperCase() + creatorRole.slice(1));
     const newBill: CustomerBill = {
       ...bill,
       total_bill: openingAmt,
@@ -8660,7 +8716,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       id: `c-${Date.now()}`,
       remaining_balance: openingAmt,
       created_date: filterDate,
-      status: isZero ? 'paid' : 'pending'
+      status: isZero ? 'paid' : 'pending',
+      created_by: bill.created_by || creatorRole,
+      created_by_name: bill.created_by_name || creatorName
     };
     scheduleDataMutation(
       'add',
@@ -8816,6 +8874,11 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       'کسٹمر کھاتہ حذف کیا جا رہا ہے...',
       'Deleting Customer Account...',
       () => {
+        const deleterRole = currentUser?.role || 'user';
+        const deleterName =
+          currentUser?.name ||
+          currentUser?.username ||
+          (deleterRole === 'admin' ? 'Admin' : deleterRole.charAt(0).toUpperCase() + deleterRole.slice(1));
         const delRecord: DeletedHistoryRecord = {
           id: `del-${Date.now()}`,
           original_id: target.id,
@@ -8824,7 +8887,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           amount: Math.max(0, Number(target.remaining_balance) || 0),
           note: `Khata Deleted (Customer): ${target.customer_name}`,
           transaction_date: target.created_date || filterDate,
-          deleted_by: currentUser?.role || 'user',
+          ...(target.created_by ? { created_by: target.created_by, created_by_role: target.created_by } : {}),
+          ...(target.created_by_name ? { created_by_name: target.created_by_name } : {}),
+          deleted_by: deleterRole,
+          deleted_by_name: deleterName,
           deleted_at: new Date().toISOString(),
           bill_id: target.id,
           party_type: 'customer',
@@ -9270,6 +9336,40 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           'ڈیلیٹ شدہ ریکارڈ بحال کیا جا رہا ہے...',
           'Restoring Deleted Entry...',
           () => {
+            const restorerRole = currentUser?.role || 'user';
+            const restorerName =
+              currentUser?.name ||
+              currentUser?.username ||
+              (restorerRole === 'admin'
+                ? 'Admin'
+                : restorerRole.charAt(0).toUpperCase() + restorerRole.slice(1));
+            const restoredAtIso = new Date().toISOString();
+
+            // Always preserve the original creator who originally added this entry
+            const origCreatedBy = item.created_by || item.created_by_role || item.deleted_by || 'user';
+            const origCreatedByRole = item.created_by_role || item.created_by || 'user';
+            const origCreatedByName =
+              item.created_by_name ||
+              item.created_by_designation ||
+              (origCreatedBy === 'admin'
+                ? 'Admin'
+                : origCreatedBy.charAt(0).toUpperCase() + origCreatedBy.slice(1));
+            const origDeletedBy = item.deleted_by || 'user';
+            const origDeletedByName =
+              item.deleted_by_name ||
+              (origDeletedBy === 'admin'
+                ? 'Admin'
+                : origDeletedBy.charAt(0).toUpperCase() + origDeletedBy.slice(1));
+
+            const restoreAuditMeta = {
+              deleted_by: origDeletedBy,
+              deleted_by_name: origDeletedByName,
+              deleted_at: item.deleted_at,
+              restored_by: restorerRole,
+              restored_by_name: restorerName,
+              restored_at: restoredAtIso
+            };
+
             if (item.source === 'shop_cash') {
               addDailyTransaction({
                 type: item.type as any,
@@ -9278,6 +9378,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 transaction_date: restoreDate,
                 bill_id: item.bill_id,
                 party_type: item.party_type,
+                created_by: origCreatedBy,
+                created_by_name: origCreatedByName,
+                ...(item.created_at ? { created_at: item.created_at } : {}),
+                ...restoreAuditMeta,
                 ...(item.extra_fields ? { extra_fields: item.extra_fields } : {})
               });
 
@@ -9307,6 +9411,12 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 amount: item.amount,
                 note: item.note,
                 transaction_date: restoreDate,
+                created_by: origCreatedBy,
+                created_by_role: origCreatedByRole,
+                created_by_name: origCreatedByName,
+                ...(item.created_by_designation ? { created_by_designation: item.created_by_designation } : {}),
+                ...(item.created_at ? { created_at: item.created_at } : {}),
+                ...restoreAuditMeta,
                 ...(item.extra_fields ? { extra_fields: item.extra_fields } : {})
               });
             } else if (item.source === 'customer_khata') {
@@ -9329,7 +9439,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   total_received: restoredRec,
                   remaining_balance: restoredRem,
                   created_date: snap?.created_date || restoreDate,
-                  status: restoredRem <= 0 ? 'paid' : 'pending'
+                  status: restoredRem <= 0 ? 'paid' : 'pending',
+                  created_by: snap?.created_by || item.created_by || origCreatedBy,
+                  created_by_name: snap?.created_by_name || item.created_by_name || origCreatedByName
                 };
                 setCustomers(prev =>
                   prev.some(c => c.id === restoredCustomer.id)
@@ -9357,6 +9469,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   transaction_date: restoreDate,
                   bill_id: item.bill_id,
                   party_type: item.party_type || 'customer',
+                  created_by: origCreatedBy,
+                  created_by_name: origCreatedByName,
+                  ...(item.created_at ? { created_at: item.created_at } : {}),
+                  ...restoreAuditMeta,
                   ...(cleanedExtra ? { extra_fields: cleanedExtra } : {})
                 });
                 if (item.bill_id && item.type === 'in') {
@@ -9446,7 +9562,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   total_paid: restoredPaid,
                   remaining_balance: restoredRem,
                   created_date: snap?.created_date || restoreDate,
-                  status: restoredRem <= 0 ? 'paid' : 'pending'
+                  status: restoredRem <= 0 ? 'paid' : 'pending',
+                  created_by: snap?.created_by || item.created_by || origCreatedBy,
+                  created_by_name: snap?.created_by_name || item.created_by_name || origCreatedByName
                 };
                 setWholesalers(prev =>
                   prev.some(w => w.id === restoredWholesaler.id)
@@ -9474,6 +9592,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   transaction_date: restoreDate,
                   bill_id: item.bill_id,
                   party_type: item.party_type || 'wholesaler',
+                  created_by: origCreatedBy,
+                  created_by_name: origCreatedByName,
+                  ...(item.created_at ? { created_at: item.created_at } : {}),
+                  ...restoreAuditMeta,
                   ...(cleanedExtra ? { extra_fields: cleanedExtra } : {})
                 });
                 if (item.bill_id && item.type === 'out') {

@@ -83,6 +83,12 @@ export interface DailyTransaction {
   created_by: string;
   created_by_name?: string;
   created_at?: string;
+  deleted_by?: string;
+  deleted_by_name?: string;
+  deleted_at?: string;
+  restored_by?: string;
+  restored_by_name?: string;
+  restored_at?: string;
   party_type?: 'customer' | 'wholesaler' | 'none';
   bill_id?: string;
   linked_transfer_id?: string;
@@ -107,6 +113,12 @@ export interface BackCashTransaction {
   edited_by_role?: string;
   edited_by_name?: string;
   edited_at?: string;
+  deleted_by?: string;
+  deleted_by_name?: string;
+  deleted_at?: string;
+  restored_by?: string;
+  restored_by_name?: string;
+  restored_at?: string;
   linked_transfer_id?: string;
   transfer_direction?: 'to_shop' | 'from_shop';
   extra_fields?: Record<string, any>;
@@ -163,6 +175,8 @@ export interface WholesalerBill {
   supplier_number?: string;
   order_day?: string;
   supply_day?: string;
+  created_by?: string;
+  created_by_name?: string;
   extra_fields?: Record<string, any>;
 }
 
@@ -179,6 +193,8 @@ export interface CustomerBill {
   address?: string;
   order_day?: string;
   supply_day?: string;
+  created_by?: string;
+  created_by_name?: string;
   extra_fields?: Record<string, any>;
 }
 
@@ -242,7 +258,13 @@ export interface DeletedHistoryRecord {
   amount: number;
   note: string;
   transaction_date: string;
+  created_by?: string;
+  created_by_role?: string;
+  created_by_name?: string;
+  created_by_designation?: string;
+  created_at?: string;
   deleted_by: string;
+  deleted_by_name?: string;
   deleted_at: string;
   bill_id?: string;
   party_type?: 'customer' | 'wholesaler' | 'none';

@@ -1964,9 +1964,44 @@ export const DailyCashView: React.FC = () => {
                         className={`text-[9px] font-bold px-1.5 py-0.2 rounded text-white ${
                           t.created_by === 'admin' ? 'bg-emerald-600' : 'bg-slate-700'
                         }`}
+                        title={`Added by: ${t.created_by_name || t.created_by || 'User'}`}
                       >
                         {String(t.created_by_name || t.created_by || 'USER').toUpperCase()}
                       </span>
+                      {(t.deleted_by || t.deleted_by_name) && (
+                        <span
+                          className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200"
+                          title={`Deleted by: ${t.deleted_by_name || t.deleted_by}`}
+                        >
+                          🗑️ Del By:{' '}
+                          {(() => {
+                            const r = (t.deleted_by || '').trim();
+                            const n = (t.deleted_by_name || '').trim();
+                            const rCap = r ? r.charAt(0).toUpperCase() + r.slice(1) : '';
+                            if (n && rCap && n.toLowerCase() !== rCap.toLowerCase() && !n.toLowerCase().includes(rCap.toLowerCase())) {
+                              return `${n} (${rCap})`;
+                            }
+                            return n || rCap || 'Unknown';
+                          })()}
+                        </span>
+                      )}
+                      {(t.restored_by || t.restored_by_name) && (
+                        <span
+                          className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200"
+                          title={`Restored by: ${t.restored_by_name || t.restored_by}`}
+                        >
+                          ♻️ Restored By:{' '}
+                          {(() => {
+                            const r = (t.restored_by || '').trim();
+                            const n = (t.restored_by_name || '').trim();
+                            const rCap = r ? r.charAt(0).toUpperCase() + r.slice(1) : '';
+                            if (n && rCap && n.toLowerCase() !== rCap.toLowerCase() && !n.toLowerCase().includes(rCap.toLowerCase())) {
+                              return `${n} (${rCap})`;
+                            }
+                            return n || rCap || 'Unknown';
+                          })()}
+                        </span>
+                      )}
                     </div>
 
                     <p className={`font-bold text-[13px] leading-snug break-words whitespace-pre-wrap mt-1 ${isOpening ? 'text-emerald-700' : 'text-slate-800'}`}>

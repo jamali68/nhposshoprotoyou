@@ -1301,6 +1301,40 @@ export const BackCashView: React.FC = () => {
                           ✏️ Edit: {editorBadge.displayName}
                         </span>
                       )}
+                      {(t.deleted_by || t.deleted_by_name) && (
+                        <span
+                          className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200"
+                          title={`Deleted by: ${t.deleted_by_name || t.deleted_by}`}
+                        >
+                          🗑️ Del By:{' '}
+                          {(() => {
+                            const r = (t.deleted_by || '').trim();
+                            const n = (t.deleted_by_name || '').trim();
+                            const rCap = r ? r.charAt(0).toUpperCase() + r.slice(1) : '';
+                            if (n && rCap && n.toLowerCase() !== rCap.toLowerCase() && !n.toLowerCase().includes(rCap.toLowerCase())) {
+                              return `${n} (${rCap})`;
+                            }
+                            return n || rCap || 'Unknown';
+                          })()}
+                        </span>
+                      )}
+                      {(t.restored_by || t.restored_by_name) && (
+                        <span
+                          className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200"
+                          title={`Restored by: ${t.restored_by_name || t.restored_by}`}
+                        >
+                          ♻️ Restored By:{' '}
+                          {(() => {
+                            const r = (t.restored_by || '').trim();
+                            const n = (t.restored_by_name || '').trim();
+                            const rCap = r ? r.charAt(0).toUpperCase() + r.slice(1) : '';
+                            if (n && rCap && n.toLowerCase() !== rCap.toLowerCase() && !n.toLowerCase().includes(rCap.toLowerCase())) {
+                              return `${n} (${rCap})`;
+                            }
+                            return n || rCap || 'Unknown';
+                          })()}
+                        </span>
+                      )}
                       {isClosing && (
                         <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-orange-100 text-orange-900 border border-orange-300">
                           ORANGE CLOSING

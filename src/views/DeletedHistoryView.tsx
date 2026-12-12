@@ -22,6 +22,16 @@ export const DeletedHistoryView: React.FC = () => {
   const [restoreTarget, setRestoreTarget] = useState<DeletedHistoryRecord | null>(null);
   const [restoreDate, setRestoreDate] = useState<string>('');
 
+  const formatActorLabel = (role?: string, name?: string) => {
+    const r = (role || '').trim();
+    const n = (name || '').trim();
+    const rCap = r ? r.charAt(0).toUpperCase() + r.slice(1) : '';
+    if (n && rCap && n.toLowerCase() !== rCap.toLowerCase() && !n.toLowerCase().includes(rCap.toLowerCase())) {
+      return `${n} (${rCap})`;
+    }
+    return n || rCap || 'Unknown';
+  };
+
   const openRestoreModal = (item: DeletedHistoryRecord) => {
     if (!preValidateDeletedEntryRestore(item.id)) {
       return;
@@ -133,17 +143,30 @@ export const DeletedHistoryView: React.FC = () => {
             sortedDeletedHistory.map(item => (
               <div key={item.id} className="py-3.5 flex items-center justify-between gap-3 text-xs">
                 <div className="flex-1 min-w-0 space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="bg-slate-200 text-slate-800 px-2 py-0.5 rounded text-[10px] font-extrabold uppercase">
                       {item.type}
                     </span>
                     {getSourceBadge(item.source)}
+                    {(item.created_by_name || item.created_by) && (
+                      <span
+                        className={`text-[9px] font-bold px-2 py-0.5 rounded text-white ${
+                          (item.created_by_role || item.created_by) === 'admin' ? 'bg-emerald-600' : 'bg-slate-700'
+                        }`}
+                        title="Original entry creator"
+                      >
+                        Added By: {formatActorLabel(item.created_by_role || item.created_by, item.created_by_name)}
+                      </span>
+                    )}
                     <span
-                      className={`text-[9px] font-bold px-1.5 py-0.2 rounded text-white ${
-                        item.deleted_by === 'admin' ? 'bg-rose-600' : 'bg-slate-700'
+                      className={`text-[9px] font-bold px-2 py-0.5 rounded border ${
+                        item.deleted_by === 'admin'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
                       }`}
+                      title="Deleted by user/admin"
                     >
-                      {String(item.deleted_by || 'UNKNOWN').toUpperCase()}
+                      Deleted By: {formatActorLabel(item.deleted_by, item.deleted_by_name)}
                     </span>
                   </div>
 
@@ -218,6 +241,16 @@ export const DeletedHistoryView: React.FC = () => {
               </div>
               <div className="text-[11px] text-slate-500">
                 Original Date: <b className="text-slate-700">{restoreTarget.transaction_date}</b>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[10px] pt-0.5">
+                {(restoreTarget.created_by_name || restoreTarget.created_by) && (
+                  <span className="px-2 py-0.5 rounded bg-slate-200/80 text-slate-800 font-bold">
+                    Added By: {formatActorLabel(restoreTarget.created_by_role || restoreTarget.created_by, restoreTarget.created_by_name)}
+                  </span>
+                )}
+                <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold">
+                  Deleted By: {formatActorLabel(restoreTarget.deleted_by, restoreTarget.deleted_by_name)}
+                </span>
               </div>
             </div>
 
