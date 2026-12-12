@@ -34,7 +34,9 @@ import {
   Phone,
   Calendar,
   Send,
-  Trash2
+  Trash2,
+  Edit2,
+  Plus
 } from 'lucide-react';
 import { SuperAdminPushPanel } from './SuperAdminPushPanel';
 import { SuperAdminDeletedEntriesPanel } from './SuperAdminDeletedEntriesPanel';
@@ -100,6 +102,69 @@ import {
   getTotalDemoRecordCount,
   updateDemoResetIntervalCloud
 } from '../utils/demoTemplateService';
+
+interface SuperAdminWhatsAppTemplate {
+  id: string;
+  title: string;
+  message: string;
+  isBuiltIn?: boolean;
+}
+
+const SA_WHATSAPP_TEMPLATES_STORAGE_KEY = 'nh_sa_whatsapp_templates_v1';
+
+const DEFAULT_SA_WHATSAPP_TEMPLATES: SuperAdminWhatsAppTemplate[] = [
+  {
+    id: 'tpl_welcome',
+    title: 'Welcome Message',
+    message:
+      'Assalam-o-Alaikum {owner_name}! NH POS Shop ({shop_name}) mein aap ka khush-aamdeed. Aap ka account kamyabi se active ho gaya hai. Agar aapko NH POS Shop use karne mein koi bhi madad chahiye ho to aap is number par kisi bhi waqt reply kar sakte hain. Shukriya!',
+    isBuiltIn: true
+  },
+  {
+    id: 'tpl_again_welcome',
+    title: 'Again Welcome Message',
+    message:
+      'Assalam-o-Alaikum {owner_name}! Aap ka NH POS Shop mein again welcome karte hain. Agar aapko account use karne mein koi masla aa raha hai to aap yahan reply kar ke question kar sakte hain, hum aap ki poori rahnumai karenge.',
+    isBuiltIn: true
+  },
+  {
+    id: 'tpl_subscription_expiry',
+    title: 'Subscription Expiry Reminder',
+    message:
+      'Assalam-o-Alaikum {owner_name}! Yaad-dihani karwana chahte hain ke aap ke {shop_name} ka {package_name} package ({expiry_date}) khatam hone wala hai. Barah-e-karam waqt par apni subscription renew karwa lein taake aap ki shop ki service bina kisi rukawat ke chalti rahe. Shukriya!',
+    isBuiltIn: true
+  }
+];
+
+function loadSavedWhatsAppTemplates(): SuperAdminWhatsAppTemplate[] {
+  try {
+    const raw = localStorage.getItem(SA_WHATSAPP_TEMPLATES_STORAGE_KEY);
+    if (!raw) return DEFAULT_SA_WHATSAPP_TEMPLATES.map(t => ({ ...t }));
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return DEFAULT_SA_WHATSAPP_TEMPLATES.map(t => ({ ...t }));
+    }
+    const valid = parsed.filter(
+      (item): item is SuperAdminWhatsAppTemplate =>
+        Boolean(item && typeof item.id === 'string' && typeof item.title === 'string' && typeof item.message === 'string')
+    );
+    if (valid.length === 0) return DEFAULT_SA_WHATSAPP_TEMPLATES.map(t => ({ ...t }));
+    // Ensure all 3 built-in templates exist (preserving any saved edits)
+    const byId = new Map(valid.map(t => [t.id, t]));
+    const merged: SuperAdminWhatsAppTemplate[] = DEFAULT_SA_WHATSAPP_TEMPLATES.map(def => {
+      const saved = byId.get(def.id);
+      return saved ? { ...def, title: saved.title, message: saved.message, isBuiltIn: true } : { ...def };
+    });
+    valid.forEach(item => {
+      if (!DEFAULT_SA_WHATSAPP_TEMPLATES.some(def => def.id === item.id)) {
+        merged.push({ id: item.id, title: item.title, message: item.message, isBuiltIn: false });
+      }
+    });
+    return merged;
+  } catch {
+    return DEFAULT_SA_WHATSAPP_TEMPLATES.map(t => ({ ...t }));
+  }
+}
 
 export const SuperAdminView: React.FC = () => {
   const {
@@ -172,6 +237,10 @@ export const SuperAdminView: React.FC = () => {
   const [metrics, setMetrics] = useState<PlatformMetrics | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [searchTerm, setSearchTerm] = useState<string>('');
+  const [shopSortOrder, setShopSortOrder] = useState<'new_to_old' | 'old_to_new'>('new_to_old');
+  const [shopDateRange, setShopDateRange] = useState<'all' | '7d' | '15d' | '30d' | '3m' | '6m' | '1y' | 'custom'>('all');
+  const [shopCustomFrom, setShopCustomFrom] = useState<string>('');
+  const [shopCustomTo, setShopCustomTo] = useState<string>('');
   const [selectedSeverity, setSelectedSeverity] = useState<string>('all');
 
   // Module & Function Control State
@@ -746,6 +815,129 @@ export const SuperAdminView: React.FC = () => {
   const [resetPassFeedback, setResetPassFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isResettingPass, setIsResettingPass] = useState<boolean>(false);
 
+  // Super Admin Customer WhatsApp Templates Modal State
+  const [waTemplateShop, setWaTemplateShop] = useState<TenantShopInfo | null>(null);
+  const [waTemplates, setWaTemplates] = useState<SuperAdminWhatsAppTemplate[]>(() =>
+    loadSavedWhatsAppTemplates()
+  );
+  const [selectedWaTemplateId, setSelectedWaTemplateId] = useState<string>('tpl_welcome');
+  const [editingWaTemplateId, setEditingWaTemplateId] = useState<string | null>(null);
+  const [editWaTitle, setEditWaTitle] = useState<string>('');
+  const [editWaMessage, setEditWaMessage] = useState<string>('');
+  const [showCreateWaTemplate, setShowCreateWaTemplate] = useState<boolean>(false);
+  const [newWaTitle, setNewWaTitle] = useState<string>('');
+  const [newWaMessage, setNewWaMessage] = useState<string>('');
+  const [waTemplateNotice, setWaTemplateNotice] = useState<string | null>(null);
+
+  const persistWhatsAppTemplates = (next: SuperAdminWhatsAppTemplate[]) => {
+    setWaTemplates(next);
+    try {
+      localStorage.setItem(SA_WHATSAPP_TEMPLATES_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+  };
+
+  const openWhatsAppTemplatesForShop = (shop: TenantShopInfo) => {
+    setWaTemplateShop(shop);
+    setSelectedWaTemplateId(waTemplates[0]?.id || 'tpl_welcome');
+    setEditingWaTemplateId(null);
+    setShowCreateWaTemplate(false);
+    setWaTemplateNotice(null);
+  };
+
+  const renderWhatsAppTemplateText = (rawTemplate: string, shop: TenantShopInfo): string => {
+    const sub = superAdminService.getShopPackageSubscriptionStatus(shop.id);
+    const pkgLabel =
+      sub.configuredPackageType === 'pro'
+        ? 'PRO'
+        : sub.configuredPackageType === 'basic'
+        ? 'BASIC'
+        : 'FREE';
+    const expiryLabel =
+      sub.expiresAt && sub.formattedExpiresAt
+        ? sub.formattedExpiresAt
+        : sub.configuredPackageType === 'free'
+        ? 'Free Plan'
+        : 'jald';
+    const ownerLabel = (shop.owner_name || shop.shop_name || 'Customer').trim();
+    const shopLabel = (shop.shop_name || 'NH POS Shop').trim();
+
+    return rawTemplate
+      .replace(/\{owner_name\}/gi, ownerLabel)
+      .replace(/\{shop_name\}/gi, shopLabel)
+      .replace(/\{package_name\}/gi, pkgLabel)
+      .replace(/\{expiry_date\}/gi, expiryLabel);
+  };
+
+  const handleStartEditWaTemplate = (tpl: SuperAdminWhatsAppTemplate) => {
+    setShowCreateWaTemplate(false);
+    setEditingWaTemplateId(tpl.id);
+    setEditWaTitle(tpl.title);
+    setEditWaMessage(tpl.message);
+    setWaTemplateNotice(null);
+  };
+
+  const handleSaveEditWaTemplate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingWaTemplateId) return;
+    const cleanTitle = editWaTitle.trim();
+    const cleanMsg = editWaMessage.trim();
+    if (!cleanTitle || !cleanMsg) return;
+    const next = waTemplates.map(t =>
+      t.id === editingWaTemplateId ? { ...t, title: cleanTitle, message: cleanMsg } : t
+    );
+    persistWhatsAppTemplates(next);
+    setEditingWaTemplateId(null);
+    setWaTemplateNotice('✅ Template update aur save ho gaya!');
+    setTimeout(() => setWaTemplateNotice(null), 3000);
+  };
+
+  const handleResetBuiltInWaTemplate = (tplId: string) => {
+    const def = DEFAULT_SA_WHATSAPP_TEMPLATES.find(d => d.id === tplId);
+    if (!def) return;
+    const next = waTemplates.map(t => (t.id === tplId ? { ...def } : t));
+    persistWhatsAppTemplates(next);
+    if (editingWaTemplateId === tplId) {
+      setEditWaTitle(def.title);
+      setEditWaMessage(def.message);
+    }
+    setWaTemplateNotice('↺ Default template restore ho gaya.');
+    setTimeout(() => setWaTemplateNotice(null), 2500);
+  };
+
+  const handleCreateNewWaTemplate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTitle = newWaTitle.trim();
+    const cleanMsg = newWaMessage.trim();
+    if (!cleanTitle || !cleanMsg) return;
+    const created: SuperAdminWhatsAppTemplate = {
+      id: `tpl_custom_${Date.now()}`,
+      title: cleanTitle,
+      message: cleanMsg,
+      isBuiltIn: false
+    };
+    const next = [...waTemplates, created];
+    persistWhatsAppTemplates(next);
+    setSelectedWaTemplateId(created.id);
+    setNewWaTitle('');
+    setNewWaMessage('');
+    setShowCreateWaTemplate(false);
+    setWaTemplateNotice('✅ Naya WhatsApp template save ho gaya!');
+    setTimeout(() => setWaTemplateNotice(null), 3000);
+  };
+
+  const handleDeleteCustomWaTemplate = (tplId: string) => {
+    const next = waTemplates.filter(t => t.id !== tplId || t.isBuiltIn);
+    persistWhatsAppTemplates(next);
+    if (selectedWaTemplateId === tplId) {
+      setSelectedWaTemplateId(next[0]?.id || 'tpl_welcome');
+    }
+    if (editingWaTemplateId === tplId) {
+      setEditingWaTemplateId(null);
+    }
+    setWaTemplateNotice('🗑️ Custom template delete ho gaya.');
+    setTimeout(() => setWaTemplateNotice(null), 2500);
+  };
+
   useEffect(() => {
     setInspectReminderTitle('Package & Account Reminder');
     setInspectReminderMessage('');
@@ -870,21 +1062,109 @@ export const SuperAdminView: React.FC = () => {
     return null;
   }
 
-  // Filtered Shops
+  const getShopCreatedTimestamp = (shop: TenantShopInfo): number => {
+    const raw: unknown = shop.created_at;
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      return raw > 1e12 ? raw : raw * 1000;
+    }
+    if (raw && typeof raw === 'object') {
+      const obj = raw as { seconds?: number; toMillis?: () => number; toDate?: () => Date };
+      if (typeof obj.toMillis === 'function') {
+        const ms = obj.toMillis();
+        if (Number.isFinite(ms)) return ms;
+      }
+      if (typeof obj.toDate === 'function') {
+        const ms = obj.toDate().getTime();
+        if (Number.isFinite(ms)) return ms;
+      }
+      if (typeof obj.seconds === 'number' && Number.isFinite(obj.seconds)) {
+        return obj.seconds * 1000;
+      }
+    }
+    if (typeof raw === 'string' && raw.trim()) {
+      const parsed = Date.parse(raw);
+      if (!Number.isNaN(parsed)) return parsed;
+    }
+    const idMatch = shop.id?.match(/(\d{13})/);
+    if (idMatch) {
+      const ts = Number(idMatch[1]);
+      if (Number.isFinite(ts) && ts > 1500000000000) return ts;
+    }
+    return 0;
+  };
+
+  // Filtered & Sorted Shops (Default: New to Old — newest accounts on top)
   const filteredShops = useMemo(() => {
-    if (!searchTerm.trim()) return shops;
-    const term = searchTerm.toLowerCase();
-    return shops.filter(
-      s =>
-        s.shop_name.toLowerCase().includes(term) ||
-        s.owner_name.toLowerCase().includes(term) ||
-        s.owner_email.toLowerCase().includes(term) ||
-        s.id.toLowerCase().includes(term) ||
-        (s.province || '').toLowerCase().includes(term) ||
-        (s.district || '').toLowerCase().includes(term) ||
-        (s.city || '').toLowerCase().includes(term)
-    );
-  }, [shops, searchTerm]);
+    const term = searchTerm.trim().toLowerCase();
+    const now = Date.now();
+    const DAY_MS = 24 * 60 * 60 * 1000;
+
+    let minCreatedMs: number | null = null;
+    let maxCreatedMs: number | null = null;
+
+    if (shopDateRange === '7d') {
+      minCreatedMs = now - 7 * DAY_MS;
+    } else if (shopDateRange === '15d') {
+      minCreatedMs = now - 15 * DAY_MS;
+    } else if (shopDateRange === '30d') {
+      minCreatedMs = now - 30 * DAY_MS;
+    } else if (shopDateRange === '3m') {
+      const d = new Date(now);
+      d.setMonth(d.getMonth() - 3);
+      minCreatedMs = d.getTime();
+    } else if (shopDateRange === '6m') {
+      const d = new Date(now);
+      d.setMonth(d.getMonth() - 6);
+      minCreatedMs = d.getTime();
+    } else if (shopDateRange === '1y') {
+      const d = new Date(now);
+      d.setFullYear(d.getFullYear() - 1);
+      minCreatedMs = d.getTime();
+    } else if (shopDateRange === 'custom') {
+      if (shopCustomFrom) {
+        const fromMs = new Date(`${shopCustomFrom}T00:00:00`).getTime();
+        if (!Number.isNaN(fromMs)) minCreatedMs = fromMs;
+      }
+      if (shopCustomTo) {
+        const toMs = new Date(`${shopCustomTo}T23:59:59.999`).getTime();
+        if (!Number.isNaN(toMs)) maxCreatedMs = toMs;
+      }
+    }
+
+    const filtered = shops.filter(s => {
+      if (term) {
+        const matchesText =
+          s.shop_name.toLowerCase().includes(term) ||
+          s.owner_name.toLowerCase().includes(term) ||
+          s.owner_email.toLowerCase().includes(term) ||
+          s.id.toLowerCase().includes(term) ||
+          (s.province || '').toLowerCase().includes(term) ||
+          (s.district || '').toLowerCase().includes(term) ||
+          (s.city || '').toLowerCase().includes(term);
+        if (!matchesText) return false;
+      }
+
+      if (minCreatedMs !== null || maxCreatedMs !== null) {
+        const createdTs = getShopCreatedTimestamp(s);
+        if (createdTs <= 0) return false;
+        if (minCreatedMs !== null && createdTs < minCreatedMs) return false;
+        if (maxCreatedMs !== null && createdTs > maxCreatedMs) return false;
+      }
+
+      return true;
+    });
+
+    return filtered.sort((a, b) => {
+      const ta = getShopCreatedTimestamp(a);
+      const tb = getShopCreatedTimestamp(b);
+      if (ta !== tb) {
+        return shopSortOrder === 'new_to_old' ? tb - ta : ta - tb;
+      }
+      return shopSortOrder === 'new_to_old'
+        ? (b.id || '').localeCompare(a.id || '')
+        : (a.id || '').localeCompare(b.id || '');
+    });
+  }, [shops, searchTerm, shopSortOrder, shopDateRange, shopCustomFrom, shopCustomTo]);
 
   // Filtered Audit Logs
   const filteredLogs = useMemo(() => {
@@ -1686,33 +1966,140 @@ export const SuperAdminView: React.FC = () => {
             )}
           </div>
 
-          {/* Quick Metrics & Search Header */}
-          <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div className="flex items-center gap-3 w-full sm:w-auto">
-              <div className="relative flex-1 sm:w-80">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchTerm}
-                  onChange={e => setSearchTerm(e.target.value)}
-                  placeholder="Search store name, owner, email, or ID..."
-                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:border-indigo-500 focus:bg-white"
-                />
+          {/* Quick Metrics, Search & Created-Date Filters Header */}
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs space-y-3">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="flex items-center gap-3 w-full sm:w-auto">
+                <div className="relative flex-1 sm:w-80">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={e => setSearchTerm(e.target.value)}
+                    placeholder="Search store name, owner, email, or ID..."
+                    className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:border-indigo-500 focus:bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center flex-wrap gap-2.5 text-xs font-semibold text-slate-600 w-full sm:w-auto justify-end">
+                {(shopDateRange !== 'all' || searchTerm.trim()) && (
+                  <span className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-[11px]">
+                    Showing: <b className="font-mono">{filteredShops.length}</b> / {shops.length}
+                  </span>
+                )}
+                <span>
+                  Total Stores: <b className="text-slate-900 font-mono">{shops.length}</b>
+                </span>
+                <span>·</span>
+                <span>
+                  Unlocked: <b className="text-emerald-600 font-mono">{shops.filter(s => s.is_active).length}</b>
+                </span>
+                <span>·</span>
+                <span>
+                  Locked: <b className="text-rose-600 font-mono">{shops.filter(s => !s.is_active).length}</b>
+                </span>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 text-xs font-semibold text-slate-600 w-full sm:w-auto justify-end">
-              <span>
-                Total Stores: <b className="text-slate-900 font-mono">{shops.length}</b>
-              </span>
-              <span>·</span>
-              <span>
-                Unlocked: <b className="text-emerald-600 font-mono">{shops.filter(s => s.is_active).length}</b>
-              </span>
-              <span>·</span>
-              <span>
-                Locked: <b className="text-rose-600 font-mono">{shops.filter(s => !s.is_active).length}</b>
-              </span>
+            {/* Sort Order (New → Old / Old → New) & Created Date Range Filters */}
+            <div className="pt-2.5 border-t border-slate-100 flex flex-col gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* Sort Order Toggle */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Sort:</span>
+                  <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setShopSortOrder('new_to_old')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                        shopSortOrder === 'new_to_old'
+                          ? 'bg-indigo-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      New → Old
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShopSortOrder('old_to_new')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                        shopSortOrder === 'old_to_new'
+                          ? 'bg-indigo-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Old → New
+                    </button>
+                  </div>
+                </div>
+
+                {/* Created Date Presets */}
+                <div className="flex items-center gap-1 flex-wrap">
+                  <Calendar className="w-3.5 h-3.5 text-slate-400 mr-0.5 shrink-0" />
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      { id: '7d', label: 'Last 7d' },
+                      { id: '15d', label: 'Last 15d' },
+                      { id: '30d', label: 'Last 30d' },
+                      { id: '3m', label: 'Last 3m' },
+                      { id: '6m', label: 'Last 6m' },
+                      { id: '1y', label: 'Last 1y' },
+                      { id: 'custom', label: 'Custom Range' }
+                    ] as const
+                  ).map(opt => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setShopDateRange(opt.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                        shopDateRange === opt.id
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Custom Date Range Pickers */}
+              {shopDateRange === 'custom' && (
+                <div className="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-[11px] font-bold text-slate-600">From:</label>
+                    <input
+                      type="date"
+                      value={shopCustomFrom}
+                      onChange={e => setShopCustomFrom(e.target.value)}
+                      className="px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-[11px] font-bold text-slate-600">To:</label>
+                    <input
+                      type="date"
+                      value={shopCustomTo}
+                      onChange={e => setShopCustomTo(e.target.value)}
+                      className="px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  {(shopCustomFrom || shopCustomTo) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShopCustomFrom('');
+                        setShopCustomTo('');
+                      }}
+                      className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 rounded-lg text-[11px] font-bold cursor-pointer"
+                    >
+                      Clear Dates
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -1739,13 +2126,35 @@ export const SuperAdminView: React.FC = () => {
                       const uRow = shopUsageRows.find(r => r.shopId === shop.id);
                       const dUsage = uRow?.last24h || uRow?.daily;
                       const wUsage = uRow?.weekly;
+                      const createdTs = getShopCreatedTimestamp(shop);
+                      const createdLabel = createdTs
+                        ? new Date(createdTs).toLocaleDateString('en-GB', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric'
+                          })
+                        : '';
                       return (
                         <tr key={shop.id} className="hover:bg-slate-50/70 transition-colors">
                           <td className="py-3.5 px-4">
                             <div className="font-bold text-slate-900 text-sm">{shop.shop_name}</div>
                             <div className="text-[10px] text-slate-400 font-mono mt-0.5 flex flex-wrap items-center gap-1.5">
                               <span>ID: {shop.id.slice(0, 18)}</span>
-                              {shop.phone && <span>· 📞 {shop.phone}</span>}
+                              {createdLabel && <span className="text-slate-500 font-semibold">· 📅 {createdLabel}</span>}
+                              {shop.phone &&
+                                (formatWhatsAppNumber(shop.phone) ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openWhatsAppTemplatesForShop(shop)}
+                                    title="WhatsApp Templates Kholein"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold cursor-pointer transition-colors"
+                                  >
+                                    <MessageCircle className="w-2.5 h-2.5 shrink-0" />
+                                    <span>{shop.phone}</span>
+                                  </button>
+                                ) : (
+                                  <span>· 📞 {shop.phone}</span>
+                                ))}
                             </div>
                             {formatShopLocationLine(shop) && (
                               <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
@@ -5631,31 +6040,29 @@ export const SuperAdminView: React.FC = () => {
                   </span>
                 </div>
 
-                {/* Mobile Number + Direct WhatsApp Click */}
+                {/* Mobile Number + WhatsApp Templates Picker */}
                 <div className="p-3 bg-slate-50 rounded-xl">
                   <span className="text-[10px] text-slate-400 font-bold uppercase block">Mobile Number</span>
                   {waPhone ? (
                     <div className="flex items-center justify-between gap-1.5 mt-1">
-                      <a
-                        href={waDirectUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="Open WhatsApp Chat"
-                        className="font-bold text-slate-800 hover:text-emerald-700 font-mono flex items-center gap-1 break-all transition-colors"
+                      <button
+                        type="button"
+                        onClick={() => openWhatsAppTemplatesForShop(inspectShop)}
+                        title="Open WhatsApp Templates"
+                        className="font-bold text-slate-800 hover:text-emerald-700 font-mono flex items-center gap-1 break-all text-left transition-colors cursor-pointer"
                       >
                         <Phone className="w-3 h-3 text-indigo-500 shrink-0" />
                         <span>{cleanPhoneDisplay}</span>
-                      </a>
-                      <a
-                        href={waDirectUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="Message on WhatsApp"
-                        aria-label="Message on WhatsApp"
-                        className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs shrink-0 transition-colors"
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openWhatsAppTemplatesForShop(inspectShop)}
+                        title="WhatsApp Templates & Direct Send"
+                        aria-label="Open WhatsApp Templates"
+                        className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs shrink-0 transition-colors cursor-pointer"
                       >
                         <MessageCircle className="w-4 h-4" />
-                      </a>
+                      </button>
                     </div>
                   ) : (
                     <span className="font-bold text-slate-500 font-mono flex items-center gap-1 mt-0.5 break-all">
@@ -5863,17 +6270,27 @@ export const SuperAdminView: React.FC = () => {
                 )}
 
                 <div className="flex flex-wrap items-center justify-end gap-2">
-                  {waPhone && (
-                    <a
-                      href={waDirectUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded-lg flex items-center gap-1.5 shadow-xs transition-colors"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      <span>WhatsApp Message</span>
-                    </a>
-                  )}
+                  {waPhone &&
+                    (inspectReminderMessage.trim() ? (
+                      <a
+                        href={waDirectUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded-lg flex items-center gap-1.5 shadow-xs transition-colors"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>WhatsApp Message</span>
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openWhatsAppTemplatesForShop(inspectShop)}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded-lg flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>WhatsApp Templates</span>
+                      </button>
+                    ))}
                   <button
                     type="submit"
                     disabled={isSendingInspectReminder || !inspectReminderMessage.trim()}
@@ -6027,6 +6444,340 @@ export const SuperAdminView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Customer WhatsApp Templates & Direct Send Modal */}
+      {waTemplateShop && (() => {
+        const waPhone = formatWhatsAppNumber(waTemplateShop.phone);
+        const directOpenUrl = waPhone ? `https://wa.me/${waPhone}` : '';
+        const placeholderTokens = ['{owner_name}', '{shop_name}', '{package_name}', '{expiry_date}'];
+
+        return (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-xs animate-in fade-in duration-150"
+            onClick={() => setWaTemplateShop(null)}
+          >
+            <div
+              onClick={e => e.stopPropagation()}
+              className="bg-white rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200"
+            >
+              {/* Modal Header */}
+              <div className="px-4 py-3.5 bg-gradient-to-r from-[#075e54] to-[#059669] text-white flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                    <MessageCircle className="w-5 h-5 text-white" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-black text-sm leading-tight truncate">
+                      WhatsApp Templates — {waTemplateShop.shop_name}
+                    </h3>
+                    <p className="text-[11px] text-emerald-100 font-mono truncate mt-0.5">
+                      {waTemplateShop.owner_name || 'Customer'} · {waTemplateShop.phone}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWaTemplateShop(null)}
+                  className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white cursor-pointer shrink-0 transition-colors"
+                  aria-label="Close WhatsApp templates"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Scrollable Body */}
+              <div className="p-4 overflow-y-auto space-y-3 flex-1">
+                {waTemplateNotice && (
+                  <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                    {waTemplateNotice}
+                  </div>
+                )}
+
+                {/* Quick Top Actions: Direct Send (Open WhatsApp) + Create New Template */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {directOpenUrl && (
+                    <a
+                      href={directOpenUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4 shrink-0" />
+                      <span>Direct Send (Open WhatsApp)</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingWaTemplateId(null);
+                      setShowCreateWaTemplate(prev => !prev);
+                    }}
+                    className={`px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
+                      showCreateWaTemplate
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200'
+                    }`}
+                  >
+                    <Plus className="w-4 h-4 shrink-0" />
+                    <span>{showCreateWaTemplate ? 'Close New Form' : 'Create New Template'}</span>
+                  </button>
+                </div>
+
+                {/* Inline Create New Template Form */}
+                {showCreateWaTemplate && (
+                  <form
+                    onSubmit={handleCreateNewWaTemplate}
+                    className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2.5 text-xs"
+                  >
+                    <div className="font-black text-indigo-900 text-xs">
+                      + Naya WhatsApp Template Banayein
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={newWaTitle}
+                      onChange={e => setNewWaTitle(e.target.value)}
+                      placeholder="Template Name (e.g. Discount Offer / Eid Mubarak)"
+                      className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500"
+                    />
+                    <textarea
+                      required
+                      rows={3}
+                      maxLength={1000}
+                      value={newWaMessage}
+                      onChange={e => setNewWaMessage(e.target.value)}
+                      placeholder="Apna WhatsApp message yahan likhein (Roman Urdu / Urdu / English)..."
+                      className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:border-indigo-500 resize-y"
+                    />
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[10px] font-bold text-slate-500 mr-1">Auto tags:</span>
+                      {placeholderTokens.map(tok => (
+                        <button
+                          key={tok}
+                          type="button"
+                          onClick={() => setNewWaMessage(prev => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${tok}`)}
+                          className="px-2 py-0.5 rounded-md bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-mono font-bold cursor-pointer"
+                        >
+                          {tok}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowCreateWaTemplate(false);
+                          setNewWaTitle('');
+                          setNewWaMessage('');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-xs font-bold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                      >
+                        Save Template
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Saved Templates List (1. Welcome, 2. Again Welcome, 3. Subscription Reminder + Custom) */}
+                <div className="space-y-2.5">
+                  {waTemplates.map((tpl, index) => {
+                    const isSelected = selectedWaTemplateId === tpl.id;
+                    const isEditing = editingWaTemplateId === tpl.id;
+                    const renderedText = renderWhatsAppTemplateText(tpl.message, waTemplateShop);
+                    const waSendHref = waPhone
+                      ? `https://wa.me/${waPhone}?text=${encodeURIComponent(renderedText)}`
+                      : '';
+                    const builtInDef = DEFAULT_SA_WHATSAPP_TEMPLATES.find(d => d.id === tpl.id);
+                    const isModifiedBuiltIn =
+                      Boolean(builtInDef) &&
+                      (builtInDef!.title !== tpl.title || builtInDef!.message !== tpl.message);
+
+                    if (isEditing) {
+                      return (
+                        <form
+                          key={tpl.id}
+                          onSubmit={handleSaveEditWaTemplate}
+                          className="p-3.5 rounded-xl bg-amber-50/70 border-2 border-amber-300 space-y-2.5 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-black text-amber-900">
+                              Edit Template #{index + 1}
+                            </span>
+                            {builtInDef && (
+                              <button
+                                type="button"
+                                onClick={() => handleResetBuiltInWaTemplate(tpl.id)}
+                                className="text-[10px] font-bold text-amber-800 hover:underline cursor-pointer"
+                              >
+                                Reset Default
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            type="text"
+                            required
+                            maxLength={80}
+                            value={editWaTitle}
+                            onChange={e => setEditWaTitle(e.target.value)}
+                            className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500"
+                          />
+                          <textarea
+                            required
+                            rows={4}
+                            maxLength={1000}
+                            value={editWaMessage}
+                            onChange={e => setEditWaMessage(e.target.value)}
+                            className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:border-amber-500 resize-y"
+                          />
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[10px] font-bold text-slate-500 mr-1">Auto tags:</span>
+                            {placeholderTokens.map(tok => (
+                              <button
+                                key={tok}
+                                type="button"
+                                onClick={() => setEditWaMessage(prev => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${tok}`)}
+                                className="px-2 py-0.5 rounded-md bg-white hover:bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-mono font-bold cursor-pointer"
+                              >
+                                {tok}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="flex items-center justify-end gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setEditingWaTemplateId(null)}
+                              className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-xs font-bold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                            >
+                              Save Changes
+                            </button>
+                          </div>
+                        </form>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={tpl.id}
+                        onClick={() => setSelectedWaTemplateId(tpl.id)}
+                        className={`p-3 rounded-xl border transition-all cursor-pointer space-y-2 ${
+                          isSelected
+                            ? 'bg-emerald-50/70 border-emerald-400 shadow-xs'
+                            : 'bg-slate-50/80 border-slate-200 hover:border-emerald-300 hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center shrink-0 ${
+                                isSelected
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {index + 1}
+                            </span>
+                            <span className="font-black text-xs text-slate-900 truncate">
+                              {tpl.title}
+                            </span>
+                            {!tpl.isBuiltIn && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[9px] font-bold uppercase shrink-0">
+                                Custom
+                              </span>
+                            )}
+                          </div>
+
+                          <div
+                            className="flex items-center gap-1 shrink-0"
+                            onClick={e => e.stopPropagation()}
+                          >
+                            {isModifiedBuiltIn && (
+                              <button
+                                type="button"
+                                onClick={() => handleResetBuiltInWaTemplate(tpl.id)}
+                                title="Reset to default message"
+                                className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-bold cursor-pointer"
+                              >
+                                Reset
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditWaTemplate(tpl)}
+                              title="Edit Template"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold cursor-pointer"
+                            >
+                              <Edit2 className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                            {!tpl.isBuiltIn && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCustomWaTemplate(tpl.id)}
+                                title="Delete Custom Template"
+                                className="inline-flex items-center justify-center p-1 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <p className="text-[11.5px] text-slate-700 leading-relaxed whitespace-pre-line bg-white/90 border border-slate-200/80 rounded-lg p-2.5">
+                          {renderedText}
+                        </p>
+
+                        <div
+                          className="flex items-center justify-end"
+                          onClick={e => e.stopPropagation()}
+                        >
+                          {waSendHref && (
+                            <a
+                              href={waSendHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#008069] hover:bg-[#075e54] text-white font-bold text-xs shadow-xs transition-colors"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>WhatsApp par Send Karein</span>
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Footer */}
+              <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
+                <span className="text-[10.5px] text-slate-500 font-medium">
+                  Kisi bhi template par click kar ke WhatsApp par direct bhejein.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setWaTemplateShop(null)}
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Sticky Bottom Cloud Sync Toast (Always visible even when scrolled down to Global Permissions!) */}
       {(moduleSaveBanner || hasUnsyncedCloudChanges) && (
