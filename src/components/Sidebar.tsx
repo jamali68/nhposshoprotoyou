@@ -43,7 +43,14 @@ import {
   BookOpen,
   Bot,
   FileBarChart2,
-  Receipt
+  Receipt,
+  LayoutDashboard,
+  Activity,
+  Sliders,
+  Cpu,
+  Radio,
+  KeyRound,
+  ArrowLeftRight
 } from 'lucide-react';
 import { useAppVersion, refreshAppVersion } from '../utils/version';
 import { usePOS, ActiveView } from '../context/POSContext';
@@ -165,7 +172,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     activeShopPackageType,
     syncNow,
     isAppInstalled,
-    installApp
+    installApp,
+    isSuperAdminSupportMode,
+    exitStoreAsSuperAdmin
   } = usePOS();
 
   const { version: appVersion } = useAppVersion();
@@ -264,6 +273,22 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   const [saDeletedEntriesCount, setSaDeletedEntriesCount] = useState<number>(() =>
     getCachedDeletedEntriesCount()
   );
+  const [saActiveTab, setSaActiveTab] = useState<string>('overview');
+
+  useEffect(() => {
+    const handleSaTabSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      if (detail && typeof detail === 'string') {
+        setSaActiveTab(detail);
+      }
+    };
+    window.addEventListener('nh_superadmin_active_tab_changed', handleSaTabSync);
+    window.addEventListener('nh_superadmin_open_tab', handleSaTabSync);
+    return () => {
+      window.removeEventListener('nh_superadmin_active_tab_changed', handleSaTabSync);
+      window.removeEventListener('nh_superadmin_open_tab', handleSaTabSync);
+    };
+  }, []);
 
   useEffect(() => {
     const syncSmartBot = (ev: Event) => {
@@ -290,7 +315,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
 
   useEffect(() => {
     if (currentUser?.role !== 'super_admin') return;
-    if (!isOpen && !showMaintConfig && !isMaintenanceMode) return;
+    if (!isOpen && activeView !== 'super_admin' && !showMaintConfig && !isMaintenanceMode) return;
     let active = true;
     setIsLoadingMaintShops(true);
     superAdminService
@@ -307,7 +332,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     return () => {
       active = false;
     };
-  }, [currentUser?.role, isOpen, showMaintConfig, isMaintenanceMode]);
+  }, [currentUser?.role, isOpen, activeView, showMaintConfig, isMaintenanceMode]);
 
   useEffect(() => {
     const handleModuleUpdate = () => {
@@ -324,7 +349,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     const syncCount = () => setSaDeletedEntriesCount(getCachedDeletedEntriesCount());
     syncCount();
     window.addEventListener(SA_DELETED_ENTRIES_UPDATED_EVENT, syncCount);
-    if (isOpen) {
+    if (isOpen || activeView === 'super_admin') {
       void fetchSuperAdminDeletedEntries()
         .then(res => setSaDeletedEntriesCount(res.entries.length))
         .catch(() => {});
@@ -332,7 +357,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     return () => {
       window.removeEventListener(SA_DELETED_ENTRIES_UPDATED_EVENT, syncCount);
     };
-  }, [currentUser?.role, isOpen]);
+  }, [currentUser?.role, isOpen, activeView]);
 
   useEffect(() => {
     setRelativeTimeStr(formatRelativeTime(lastSyncTime));
@@ -450,6 +475,65 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     return true;
   });
 
+  const isSuperAdminMode = isVerifiedSuperAdmin && activeView === 'super_admin';
+
+  const openSuperAdminSection = (tabId: string) => {
+    setSaActiveTab(tabId);
+    try {
+      sessionStorage.setItem('nh_superadmin_initial_tab', tabId);
+    } catch {}
+    window.dispatchEvent(new CustomEvent('nh_superadmin_open_tab', { detail: tabId }));
+    if (activeView !== 'super_admin') {
+      setActiveView('super_admin');
+    }
+    onClose();
+  };
+
+  const superAdminNavGroups: Array<{
+    groupLabel: string;
+    items: Array<{
+      id: string;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+      badge?: string | number;
+    }>;
+  }> = [
+    {
+      groupLabel: 'Executive',
+      items: [
+        { id: 'overview', label: 'Overview Dashboard', icon: LayoutDashboard },
+        {
+          id: 'shops',
+          label: 'All Stores & Users',
+          icon: Building2,
+          badge: maintShops.length > 0 ? maintShops.length : undefined
+        }
+      ]
+    },
+    {
+      groupLabel: 'Controls & Growth',
+      items: [
+        { id: 'modules', label: 'Packages & Permissions', icon: Sliders },
+        { id: 'quota', label: 'Quota & Usage (99%)', icon: Activity },
+        { id: 'push', label: 'Geo Push & Popup Ads', icon: Megaphone }
+      ]
+    },
+    {
+      groupLabel: 'Safety & Security',
+      items: [
+        {
+          id: 'deleted_entries',
+          label: 'Deleted Entries (90d)',
+          icon: Trash2,
+          badge: saDeletedEntriesCount
+        },
+        { id: 'analytics', label: 'Global Audit Logs', icon: Radio },
+        { id: 'diagnostics', label: 'System & Diagnostics', icon: Cpu },
+        { id: 'security', label: 'Master Security & Maint.', icon: KeyRound }
+      ]
+    }
+  ];
+
   return (
     <>
       {/* Dark Backdrop for mobile */}
@@ -460,12 +544,565 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
         />
       )}
 
-      {/* Main Sidebar */}
+      {/* Main Sidebar (Dedicated Super Admin Mode vs Regular Shop Admin Mode) */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-40 w-64 bg-[#1b263b] text-slate-100 flex flex-col shadow-2xl transition-transform duration-300 ease-in-out ${
+        className={`fixed top-0 bottom-0 left-0 z-40 w-64 ${
+          isSuperAdminMode ? 'bg-[#0b1220]' : 'bg-[#1b263b]'
+        } text-slate-100 flex flex-col shadow-2xl transition-transform duration-300 ease-in-out ${
           isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
+        {isSuperAdminMode ? (
+          <>
+            {/* Executive Super Admin Brand Header */}
+            <div className="p-4 bg-[#070d18] border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-5 h-5 text-indigo-400" />
+                </div>
+                <div className="min-w-0">
+                  <h1 className="font-bold text-sm tracking-tight text-white flex items-center gap-1.5 truncate">
+                    <span className="truncate">Super Admin</span>
+                    <span className="text-[10px] px-1.5 py-0.5 bg-indigo-600/30 text-indigo-200 border border-indigo-500/40 rounded font-mono font-semibold shrink-0">
+                      {appVersion}
+                    </span>
+                  </h1>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    NH POS Command Center
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="md:hidden p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 shrink-0"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Master Account Summary */}
+            <div className="px-4 py-3 bg-[#0e1729] border-b border-slate-800/90 flex items-center gap-2.5 text-xs">
+              <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center font-bold text-amber-300 uppercase shrink-0">
+                {(currentUser?.name || currentUser?.username || 'S').charAt(0)}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold text-white truncate">
+                  {currentUser?.name || 'Master Super Admin'}
+                </div>
+                <div className="text-[10px] text-slate-400 font-mono truncate">
+                  {currentUser?.email || `@${currentUser?.username}`}
+                </div>
+              </div>
+            </div>
+
+            {/* Firebase Cloud Connection Bar (Super Admin Only) */}
+            <div className="px-4 py-2 bg-[#0a1324] border-b border-slate-800/80 flex items-center justify-between text-[11px]">
+              <div className="flex items-center gap-1.5 text-slate-300 font-medium">
+                <Cloud
+                  className={`w-3.5 h-3.5 ${
+                    isFirebaseConnected || (typeof navigator !== 'undefined' && navigator.onLine)
+                      ? 'text-emerald-400'
+                      : 'text-slate-400'
+                  }`}
+                />
+                <span>Firebase Cloud:</span>
+              </div>
+              <div className="flex items-center gap-1 font-bold">
+                <span
+                  className={
+                    isFirebaseConnected || (typeof navigator !== 'undefined' && navigator.onLine)
+                      ? 'text-emerald-400'
+                      : 'text-rose-400'
+                  }
+                >
+                  {isFirebaseConnected || (typeof navigator !== 'undefined' && navigator.onLine)
+                    ? 'Connected (آن لائن)'
+                    : 'Offline (آف لائن)'}
+                </span>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    isFirebaseConnected || (typeof navigator !== 'undefined' && navigator.onLine)
+                      ? 'bg-emerald-400 animate-pulse'
+                      : 'bg-rose-400'
+                  }`}
+                />
+              </div>
+            </div>
+
+            {/* Dedicated Super Admin Module Navigation */}
+            <nav className="flex-1 overflow-y-auto py-3 px-2.5 space-y-4 scrollbar-thin scrollbar-thumb-slate-700">
+              {superAdminNavGroups.map(group => (
+                <div key={group.groupLabel} className="space-y-1">
+                  <div className="px-3 text-[10px] font-semibold text-slate-500 tracking-wider uppercase">
+                    {group.groupLabel}
+                  </div>
+                  {group.items.map(item => {
+                    const Icon = item.icon;
+                    const isActive = saActiveTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => openSuperAdminSection(item.id)}
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                        }`}
+                      >
+                        <Icon
+                          className={`w-4 h-4 shrink-0 ${
+                            isActive ? 'text-white' : 'text-slate-400'
+                          }`}
+                        />
+                        <span className="truncate flex-1 text-left">{item.label}</span>
+                        {item.badge !== undefined && (
+                          <span
+                            className={`text-[10px] font-mono font-bold tabular-nums px-1.5 py-0.5 rounded ${
+                              isActive
+                                ? 'bg-white/20 text-white'
+                                : 'bg-slate-800 text-slate-300'
+                            }`}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+
+              {/* Platform Quick Controls & Utilities (Moved exclusively into Super Admin) */}
+              <div className="pt-2 border-t border-slate-800/90 space-y-2">
+                <div className="px-3 text-[10px] font-semibold text-slate-500 tracking-wider uppercase">
+                  Super Admin Utilities
+                </div>
+
+                {/* System Maintenance with ON/OFF Toggle Switch & Targeted Broadcast Control */}
+                <div className="px-3 py-2.5 bg-slate-900/80 rounded-xl border border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Wrench className="w-4 h-4 text-orange-400 shrink-0" />
+                      <div className="min-w-0">
+                        <span className="text-xs font-semibold text-slate-200 block leading-tight">
+                          System Maintenance
+                        </span>
+                        <span className="text-[10px] text-slate-400 block truncate">
+                          {isMaintenanceMode
+                            ? maintenanceConfig.targetMode === 'package'
+                              ? `Active: ${maintenanceConfig.targetPackages.map(p => p.toUpperCase()).join(', ') || '0 pkgs'}`
+                              : maintenanceConfig.targetMode === 'shops'
+                              ? `Active: ${maintenanceConfig.targetShopIds.length} shop(s)`
+                              : 'Active: All User Shops'
+                            : 'OFF — Users Normal'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setShowMaintConfig(prev => !prev)}
+                        className={`text-[9px] font-bold px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                          showMaintConfig || isMaintenanceMode
+                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                            : 'bg-slate-800 text-slate-300 border-slate-700 hover:text-white'
+                        }`}
+                      >
+                        {showMaintConfig ? 'Hide' : 'Target'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isMaintenanceMode) {
+                            setShowMaintConfig(true);
+                          }
+                          toggleMaintenanceMode();
+                        }}
+                        title={isMaintenanceMode ? 'Turn Maintenance Mode OFF' : 'Turn Maintenance Mode ON'}
+                        className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                          isMaintenanceMode ? 'bg-orange-600' : 'bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                            isMaintenanceMode ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[9px] px-2 py-1 rounded-lg bg-emerald-950/40 border border-emerald-500/30 text-emerald-300">
+                    <span>✓ Super Admin Always Exempt</span>
+                    <span>
+                      {maintenanceCloudStatus === 'saving'
+                        ? 'Syncing...'
+                        : maintenanceCloudStatus === 'error'
+                        ? 'Local Only'
+                        : 'Users Only'}
+                    </span>
+                  </div>
+
+                  {(isMaintenanceMode || showMaintConfig) && (
+                    <div className="pt-2 border-t border-slate-800 space-y-2.5">
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-300 block mb-1">
+                          Target Scope (Kis par lagana hai?):
+                        </span>
+                        <div className="grid grid-cols-3 gap-1">
+                          {(
+                            [
+                              { id: 'all', label: 'All Shops' },
+                              { id: 'package', label: 'Package' },
+                              { id: 'shops', label: 'Pick Shops' }
+                            ] as const
+                          ).map(opt => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => void updateMaintenanceConfig({ targetMode: opt.id })}
+                              className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
+                                maintenanceConfig.targetMode === opt.id
+                                  ? 'bg-orange-600 text-white border-orange-500'
+                                  : 'bg-[#070d18] text-slate-300 border-slate-700 hover:border-slate-500'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {maintenanceConfig.targetMode === 'package' && (
+                        <div className="space-y-1.5">
+                          <span className="text-[10px] text-amber-300 font-semibold block">
+                            Select Packages:
+                          </span>
+                          <div className="grid grid-cols-3 gap-1">
+                            {(['free', 'basic', 'pro'] as ShopPackageType[]).map(pkg => {
+                              const selected = maintenanceConfig.targetPackages.includes(pkg);
+                              const count = maintShops.filter(
+                                s =>
+                                  (superAdminService.getShopPackageSubscriptionStatus(s.id)
+                                    .effectivePackageType ||
+                                    s.package_type ||
+                                    'free') === pkg
+                              ).length;
+                              return (
+                                <button
+                                  key={pkg}
+                                  type="button"
+                                  onClick={() => {
+                                    const nextPkgs = selected
+                                      ? maintenanceConfig.targetPackages.filter(p => p !== pkg)
+                                      : [...maintenanceConfig.targetPackages, pkg];
+                                    void updateMaintenanceConfig({ targetPackages: nextPkgs });
+                                  }}
+                                  className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border text-center cursor-pointer ${
+                                    selected
+                                      ? 'bg-amber-500/25 text-amber-200 border-amber-400'
+                                      : 'bg-[#070d18] text-slate-400 border-slate-700'
+                                  }`}
+                                >
+                                  <span className="uppercase block">{pkg}</span>
+                                  <span className="text-[8px] opacity-80">{count} shops</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <label className="flex items-center gap-1.5 text-[10px] text-slate-300 cursor-pointer pt-0.5">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(maintenanceConfig.includeTrialOnly)}
+                              onChange={e =>
+                                void updateMaintenanceConfig({ includeTrialOnly: e.target.checked })
+                              }
+                              className="rounded border-slate-600 bg-slate-900 text-orange-500"
+                            />
+                            <span>Only Trial Accounts inside selected package</span>
+                          </label>
+                        </div>
+                      )}
+
+                      {maintenanceConfig.targetMode === 'shops' && (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] text-amber-300 font-semibold">
+                              Selected: {maintenanceConfig.targetShopIds.length} shop(s)
+                            </span>
+                            {maintenanceConfig.targetShopIds.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => void updateMaintenanceConfig({ targetShopIds: [] })}
+                                className="text-[9px] text-rose-300 hover:text-rose-200 underline cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            type="text"
+                            value={maintShopSearch}
+                            onChange={e => setMaintShopSearch(e.target.value)}
+                            placeholder="Search shop name or owner..."
+                            className="w-full text-[10px] px-2 py-1 bg-[#070d18] border border-slate-700 rounded-lg text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                          />
+                          <div className="max-h-28 overflow-y-auto space-y-1 pr-0.5">
+                            {isLoadingMaintShops && maintShops.length === 0 ? (
+                              <p className="text-[10px] text-slate-400 py-1">Loading shops...</p>
+                            ) : (
+                              maintShops
+                                .filter(s => {
+                                  const q = maintShopSearch.trim().toLowerCase();
+                                  if (!q) return true;
+                                  return (
+                                    s.shop_name.toLowerCase().includes(q) ||
+                                    s.owner_name.toLowerCase().includes(q) ||
+                                    (s.city || '').toLowerCase().includes(q)
+                                  );
+                                })
+                                .map(s => {
+                                  const checked = maintenanceConfig.targetShopIds.includes(s.id);
+                                  const effPkg =
+                                    superAdminService.getShopPackageSubscriptionStatus(s.id)
+                                      .effectivePackageType ||
+                                    s.package_type ||
+                                    'free';
+                                  return (
+                                    <button
+                                      key={s.id}
+                                      type="button"
+                                      onClick={() => {
+                                        const nextIds = checked
+                                          ? maintenanceConfig.targetShopIds.filter(id => id !== s.id)
+                                          : [...maintenanceConfig.targetShopIds, s.id];
+                                        void updateMaintenanceConfig({ targetShopIds: nextIds });
+                                      }}
+                                      className={`w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg border text-left text-[10px] cursor-pointer ${
+                                        checked
+                                          ? 'bg-orange-600/25 border-orange-500/60 text-white'
+                                          : 'bg-[#070d18] border-slate-700/80 text-slate-300 hover:border-slate-500'
+                                      }`}
+                                    >
+                                      <span className="truncate flex-1 font-medium">
+                                        {checked ? '☑ ' : '☐ '}
+                                        {s.shop_name}
+                                      </span>
+                                      <span className="text-[8px] uppercase px-1 py-0.5 rounded bg-slate-800 text-amber-300 shrink-0">
+                                        {effPkg}
+                                      </span>
+                                    </button>
+                                  );
+                                })
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div>
+                          <span className="text-[9px] text-slate-400 block mb-0.5">Users Scope:</span>
+                          <select
+                            value={maintenanceConfig.targetRoles}
+                            onChange={e =>
+                              void updateMaintenanceConfig({
+                                targetRoles: e.target.value as 'all' | 'staff_only' | 'admin_only'
+                              })
+                            }
+                            className="w-full text-[10px] px-1.5 py-1 bg-[#070d18] border border-slate-700 rounded-lg text-slate-200 focus:outline-none"
+                          >
+                            <option value="all">Admin + Staff</option>
+                            <option value="staff_only">Staff Only</option>
+                            <option value="admin_only">Admins Only</option>
+                          </select>
+                        </div>
+                        <div>
+                          <span className="text-[9px] text-slate-400 block mb-0.5">Duration:</span>
+                          <select
+                            value={maintenanceConfig.durationMinutes}
+                            onChange={e =>
+                              void updateMaintenanceConfig({
+                                durationMinutes: Number(e.target.value)
+                              })
+                            }
+                            className="w-full text-[10px] px-1.5 py-1 bg-[#070d18] border border-slate-700 rounded-lg text-slate-200 focus:outline-none"
+                          >
+                            {MAINTENANCE_DURATION_PRESETS.map(d => (
+                              <option key={d.minutes} value={d.minutes}>
+                                {d.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[10px] text-amber-300 font-medium">
+                            Notice Message:
+                          </label>
+                          <select
+                            value=""
+                            onChange={e => {
+                              const preset = MAINTENANCE_NOTICE_PRESETS.find(
+                                p => p.id === e.target.value
+                              );
+                              if (preset) {
+                                setMaintNoticeDraft(preset.notice);
+                                void updateMaintenanceConfig({ notice: preset.notice });
+                              }
+                            }}
+                            className="text-[9px] px-1.5 py-0.5 bg-[#070d18] border border-slate-700 rounded text-amber-300 focus:outline-none"
+                          >
+                            <option value="">+ Quick Template</option>
+                            {MAINTENANCE_NOTICE_PRESETS.map(p => (
+                              <option key={p.id} value={p.id}>
+                                {p.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={maintNoticeDraft}
+                          onChange={e => setMaintNoticeDraft(e.target.value)}
+                          placeholder="Enter maintenance message for targeted users..."
+                          className="w-full text-[11px] p-2 bg-[#070d18] border border-amber-500/40 rounded-lg text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-400 resize-none"
+                        />
+                        <div className="flex items-center gap-1.5 mt-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await updateMaintenanceConfig({
+                                notice: maintNoticeDraft
+                              });
+                              setMaintSaveFeedback(
+                                ok
+                                  ? '✓ Notice & Targets Cloud par update ho gaye!'
+                                  : 'Saved locally — Verify Master Google in Portal for Cloud sync'
+                              );
+                              setTimeout(() => setMaintSaveFeedback(null), 3500);
+                            }}
+                            className="flex-1 py-1 px-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-[10px] cursor-pointer"
+                          >
+                            Save &amp; Broadcast
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openSuperAdminSection('security')}
+                            className="py-1 px-2 rounded-lg bg-indigo-600/80 hover:bg-indigo-600 text-white font-bold text-[10px] cursor-pointer"
+                          >
+                            Full Studio →
+                          </button>
+                        </div>
+                        {maintSaveFeedback && (
+                          <p className="text-[9px] text-emerald-300 mt-1">{maintSaveFeedback}</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Demo Store Baseline Manager (Super Admin Only) */}
+                <div className="px-3 py-2.5 bg-slate-900/80 rounded-xl border border-slate-800 space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                    <div className="min-w-0">
+                      <span className="text-xs font-semibold text-slate-200 block leading-tight">
+                        Demo Store Baseline
+                      </span>
+                      <span className="text-[10px] text-slate-400 block truncate">
+                        Save current records as demo template
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      saveCurrentAsDemoTemplate();
+                      setDemoTemplateSavedMessage(true);
+                      setTimeout(() => setDemoTemplateSavedMessage(false), 3000);
+                    }}
+                    className="w-full mt-1 py-1.5 px-2 bg-amber-600/25 hover:bg-amber-600/45 text-amber-300 border border-amber-500/30 rounded-lg text-[10px] font-bold transition-all text-center cursor-pointer active:scale-95"
+                  >
+                    {demoTemplateSavedMessage
+                      ? '✓ Demo Baseline Saved!'
+                      : 'Save Current Data as Demo Template'}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowWhatsNewModal(true);
+                    onClose();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium text-amber-300 hover:bg-amber-950/30 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span className="truncate">What&apos;s New ({appVersion})</span>
+                  </span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 shrink-0">
+                    View
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowIndependenceModal(true);
+                    onClose();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium text-emerald-400 hover:bg-emerald-950/30 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    <Flag className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="truncate">Independence Banner</span>
+                  </span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
+                    View
+                  </span>
+                </button>
+              </div>
+            </nav>
+
+            {/* Super Admin Footer: Switch to Normal Admin + Logout */}
+            <div className="p-3 bg-[#070d18] border-t border-slate-800 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  setActiveView('dashboard');
+                }}
+                className="w-full flex items-center justify-between gap-2 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                title="Switch back to Normal Shop Admin Account"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <ArrowLeftRight className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Switch to Normal Admin</span>
+                </span>
+                <span className="text-[10px] font-mono bg-black/20 px-1.5 py-0.5 rounded shrink-0">
+                  POS
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowLogoutModal(true)}
+                className="w-full flex items-center justify-center gap-2 py-2 px-3 bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <Power className="w-4 h-4" />
+                <span>Logout System</span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
         {/* Header Branding */}
         <div className="p-4 bg-[#0d1b2a] border-b border-slate-700/60 flex items-center justify-between">
           <div className="flex items-center gap-3 min-w-0">
@@ -531,26 +1168,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
             {userRole === 'super_admin' ? 'Super Admin' : userRole}
           </span>
         </div>
-
-        {/* Firebase Cloud Sync Status Bar (Hidden for normal admin/staff, visible ONLY for Super Admin) */}
-        {userRole === 'super_admin' && (
-          <div className="px-4 py-2 bg-[#121e30] border-b border-slate-700/50 flex items-center justify-between text-[11px]">
-            <div className="flex items-center gap-1.5 text-slate-300 font-medium">
-              <Cloud className={`w-3.5 h-3.5 ${(isFirebaseConnected || (typeof navigator !== 'undefined' && navigator.onLine)) ? 'text-emerald-400' : 'text-slate-400'}`} />
-              <span>Firebase Cloud:</span>
-            </div>
-            <div className="flex items-center gap-1 font-bold">
-              <span className={(isFirebaseConnected || (typeof navigator !== 'undefined' && navigator.onLine)) ? 'text-emerald-400' : 'text-rose-400'}>
-                {(isFirebaseConnected || (typeof navigator !== 'undefined' && navigator.onLine)) ? 'Connected (آن لائن)' : 'Offline (آف لائن)'}
-              </span>
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  (isFirebaseConnected || (typeof navigator !== 'undefined' && navigator.onLine)) ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
-                }`}
-              />
-            </div>
-          </div>
-        )}
 
         {/* Navigation List */}
         <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-1 scrollbar-thin scrollbar-thumb-slate-700">
@@ -894,473 +1511,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
             </div>
           )}
 
-          {/* Super Admin Special Controls (Hidden for regular accounts) */}
-          {userRole === 'super_admin' && (
-            <>
-              <div className="pt-2 pb-1 px-3">
-                <div className="h-px bg-slate-700/60" />
-                <span className="text-[10px] font-bold text-amber-400 tracking-wider uppercase block mt-1.5">
-                  Super Admin Controls
-                </span>
-              </div>
-
-              {/* Super Admin ONLY: Geo Audience, Rich Push Alerts & Private Popup Ads Studio */}
-              <button
-                type="button"
-                onClick={() => {
-                  try {
-                    sessionStorage.setItem('nh_superadmin_initial_tab', 'push');
-                  } catch {}
-                  window.dispatchEvent(new CustomEvent('nh_superadmin_open_tab', { detail: 'push' }));
-                  setActiveView('super_admin');
-                  onClose();
-                }}
-                className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-bold text-rose-200 bg-gradient-to-r from-rose-950/60 via-amber-950/40 to-indigo-950/60 hover:from-rose-900/70 hover:to-indigo-900/70 border border-rose-500/30 rounded-xl transition-all"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <Megaphone className="w-4 h-4 text-rose-400 shrink-0" />
-                  <div className="text-left min-w-0">
-                    <span className="block truncate text-white font-bold">Geo Push &amp; Popup Ads</span>
-                    <span className="block text-[10px] text-amber-300/90 truncate">
-                      Province / District / City Targeting
-                    </span>
-                  </div>
-                </div>
-                <span className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/30 text-rose-200 font-black uppercase shrink-0">
-                  Ads
-                </span>
-              </button>
-
-              {/* Super Admin ONLY: 90-Day Permanent Delete Archive ("Delete Entries") */}
-              <button
-                type="button"
-                onClick={() => {
-                  try {
-                    sessionStorage.setItem('nh_superadmin_initial_tab', 'deleted_entries');
-                  } catch {}
-                  window.dispatchEvent(
-                    new CustomEvent('nh_superadmin_open_tab', { detail: 'deleted_entries' })
-                  );
-                  setActiveView('super_admin');
-                  onClose();
-                }}
-                className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-bold text-rose-100 bg-gradient-to-r from-rose-950/75 via-slate-900/80 to-rose-950/60 hover:from-rose-900/80 hover:to-rose-900/70 border border-rose-500/35 rounded-xl transition-all cursor-pointer"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />
-                  <div className="text-left min-w-0">
-                    <span className="block truncate text-white font-bold">Delete Entries</span>
-                    <span className="block text-[10px] text-rose-300/90 truncate">
-                      90-Day Permanent Delete Archive
-                    </span>
-                  </div>
-                </div>
-                <span
-                  className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/30 text-rose-100 border border-rose-400/40 font-mono font-black shrink-0"
-                  title={`${saDeletedEntriesCount} permanently deleted entries stored for 90 days`}
-                >
-                  {saDeletedEntriesCount}
-                </span>
-              </button>
-
-              {/* What's New trigger */}
-              <button
-                type="button"
-                onClick={() => {
-                  setShowWhatsNewModal(true);
-                  onClose();
-                }}
-                className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-medium text-amber-300 hover:bg-amber-950/30 rounded-xl transition-colors"
-              >
-                <div className="flex items-center gap-3">
-                  <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>What&apos;s New ({appVersion})</span>
-                </div>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">View</span>
-              </button>
-
-              {/* Independence Celebration trigger */}
-              <button
-                type="button"
-                onClick={() => {
-                  setShowIndependenceModal(true);
-                  onClose();
-                }}
-                className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-medium text-emerald-400 hover:bg-emerald-950/30 rounded-xl transition-colors"
-              >
-                <div className="flex items-center gap-3">
-                  <Flag className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Independence Banner</span>
-                </div>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">View</span>
-              </button>
-
-              {/* System Maintenance with ON/OFF Toggle Switch & Targeted Broadcast Control */}
-              <div className="px-3.5 py-2.5 bg-slate-800/40 rounded-xl border border-slate-700/50 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Wrench className="w-4 h-4 text-orange-400 shrink-0" />
-                    <div className="min-w-0">
-                      <span className="text-xs font-semibold text-slate-200 block leading-tight">
-                        System Maintenance
-                      </span>
-                      <span className="text-[10px] text-slate-400 block truncate">
-                        {isMaintenanceMode
-                          ? maintenanceConfig.targetMode === 'package'
-                            ? `Active: ${maintenanceConfig.targetPackages.map(p => p.toUpperCase()).join(', ') || '0 pkgs'}`
-                            : maintenanceConfig.targetMode === 'shops'
-                            ? `Active: ${maintenanceConfig.targetShopIds.length} shop(s)`
-                            : 'Active: All User Shops'
-                          : 'OFF — Users Normal'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setShowMaintConfig(prev => !prev)}
-                      className={`text-[9px] font-bold px-2 py-0.5 rounded border transition-colors cursor-pointer ${
-                        showMaintConfig || isMaintenanceMode
-                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                          : 'bg-slate-700/60 text-slate-300 border-slate-600/60 hover:text-white'
-                      }`}
-                    >
-                      {showMaintConfig ? 'Hide' : 'Target'}
-                    </button>
-                    {/* Compact ON / OFF Toggle Switch */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!isMaintenanceMode) {
-                          setShowMaintConfig(true);
-                        }
-                        toggleMaintenanceMode();
-                      }}
-                      title={isMaintenanceMode ? 'Turn Maintenance Mode OFF' : 'Turn Maintenance Mode ON'}
-                      className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                        isMaintenanceMode ? 'bg-orange-600' : 'bg-slate-700'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                          isMaintenanceMode ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Super Admin Always Exempt Confirmation */}
-                <div className="flex items-center justify-between text-[9px] px-2 py-1 rounded-lg bg-emerald-950/40 border border-emerald-500/30 text-emerald-300">
-                  <span>✓ Super Admin Always Exempt</span>
-                  <span>
-                    {maintenanceCloudStatus === 'saving'
-                      ? 'Syncing...'
-                      : maintenanceCloudStatus === 'error'
-                      ? 'Local Only'
-                      : 'Users Only'}
-                  </span>
-                </div>
-
-                {(isMaintenanceMode || showMaintConfig) && (
-                  <div className="pt-2 border-t border-slate-700/50 space-y-2.5">
-                    {/* Target Mode Pills */}
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-300 block mb-1">
-                        Target Scope (Kis par lagana hai?):
-                      </span>
-                      <div className="grid grid-cols-3 gap-1">
-                        {(
-                          [
-                            { id: 'all', label: 'All Shops' },
-                            { id: 'package', label: 'Package' },
-                            { id: 'shops', label: 'Pick Shops' }
-                          ] as const
-                        ).map(opt => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => void updateMaintenanceConfig({ targetMode: opt.id })}
-                            className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
-                              maintenanceConfig.targetMode === opt.id
-                                ? 'bg-orange-600 text-white border-orange-500'
-                                : 'bg-[#0d1b2a] text-slate-300 border-slate-700 hover:border-slate-500'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Package-Wise Picker */}
-                    {maintenanceConfig.targetMode === 'package' && (
-                      <div className="space-y-1.5">
-                        <span className="text-[10px] text-amber-300 font-semibold block">
-                          Select Packages:
-                        </span>
-                        <div className="grid grid-cols-3 gap-1">
-                          {(['free', 'basic', 'pro'] as ShopPackageType[]).map(pkg => {
-                            const selected = maintenanceConfig.targetPackages.includes(pkg);
-                            const count = maintShops.filter(
-                              s =>
-                                (superAdminService.getShopPackageSubscriptionStatus(s.id)
-                                  .effectivePackageType ||
-                                  s.package_type ||
-                                  'free') === pkg
-                            ).length;
-                            return (
-                              <button
-                                key={pkg}
-                                type="button"
-                                onClick={() => {
-                                  const nextPkgs = selected
-                                    ? maintenanceConfig.targetPackages.filter(p => p !== pkg)
-                                    : [...maintenanceConfig.targetPackages, pkg];
-                                  void updateMaintenanceConfig({ targetPackages: nextPkgs });
-                                }}
-                                className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border text-center cursor-pointer ${
-                                  selected
-                                    ? 'bg-amber-500/25 text-amber-200 border-amber-400'
-                                    : 'bg-[#0d1b2a] text-slate-400 border-slate-700'
-                                }`}
-                              >
-                                <span className="uppercase block">{pkg}</span>
-                                <span className="text-[8px] opacity-80">{count} shops</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <label className="flex items-center gap-1.5 text-[10px] text-slate-300 cursor-pointer pt-0.5">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(maintenanceConfig.includeTrialOnly)}
-                            onChange={e =>
-                              void updateMaintenanceConfig({ includeTrialOnly: e.target.checked })
-                            }
-                            className="rounded border-slate-600 bg-slate-900 text-orange-500"
-                          />
-                          <span>Only Trial Accounts inside selected package</span>
-                        </label>
-                      </div>
-                    )}
-
-                    {/* Single / Multiple Shop Picker */}
-                    {maintenanceConfig.targetMode === 'shops' && (
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] text-amber-300 font-semibold">
-                            Selected: {maintenanceConfig.targetShopIds.length} shop(s)
-                          </span>
-                          {maintenanceConfig.targetShopIds.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => void updateMaintenanceConfig({ targetShopIds: [] })}
-                              className="text-[9px] text-rose-300 hover:text-rose-200 underline cursor-pointer"
-                            >
-                              Clear
-                            </button>
-                          )}
-                        </div>
-                        <input
-                          type="text"
-                          value={maintShopSearch}
-                          onChange={e => setMaintShopSearch(e.target.value)}
-                          placeholder="Search shop name or owner..."
-                          className="w-full text-[10px] px-2 py-1 bg-[#0d1b2a] border border-slate-700 rounded-lg text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-400"
-                        />
-                        <div className="max-h-28 overflow-y-auto space-y-1 pr-0.5">
-                          {isLoadingMaintShops && maintShops.length === 0 ? (
-                            <p className="text-[10px] text-slate-400 py-1">Loading shops...</p>
-                          ) : (
-                            maintShops
-                              .filter(s => {
-                                const q = maintShopSearch.trim().toLowerCase();
-                                if (!q) return true;
-                                return (
-                                  s.shop_name.toLowerCase().includes(q) ||
-                                  s.owner_name.toLowerCase().includes(q) ||
-                                  (s.city || '').toLowerCase().includes(q)
-                                );
-                              })
-                              .map(s => {
-                                const checked = maintenanceConfig.targetShopIds.includes(s.id);
-                                const effPkg =
-                                  superAdminService.getShopPackageSubscriptionStatus(s.id)
-                                    .effectivePackageType ||
-                                  s.package_type ||
-                                  'free';
-                                return (
-                                  <button
-                                    key={s.id}
-                                    type="button"
-                                    onClick={() => {
-                                      const nextIds = checked
-                                        ? maintenanceConfig.targetShopIds.filter(id => id !== s.id)
-                                        : [...maintenanceConfig.targetShopIds, s.id];
-                                      void updateMaintenanceConfig({ targetShopIds: nextIds });
-                                    }}
-                                    className={`w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg border text-left text-[10px] cursor-pointer ${
-                                      checked
-                                        ? 'bg-orange-600/25 border-orange-500/60 text-white'
-                                        : 'bg-[#0d1b2a] border-slate-700/80 text-slate-300 hover:border-slate-500'
-                                    }`}
-                                  >
-                                    <span className="truncate flex-1 font-medium">
-                                      {checked ? '☑ ' : '☐ '}
-                                      {s.shop_name}
-                                    </span>
-                                    <span className="text-[8px] uppercase px-1 py-0.5 rounded bg-slate-800 text-amber-300 shrink-0">
-                                      {effPkg}
-                                    </span>
-                                  </button>
-                                );
-                              })
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Role Target & Duration */}
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <div>
-                        <span className="text-[9px] text-slate-400 block mb-0.5">Users Scope:</span>
-                        <select
-                          value={maintenanceConfig.targetRoles}
-                          onChange={e =>
-                            void updateMaintenanceConfig({
-                              targetRoles: e.target.value as 'all' | 'staff_only' | 'admin_only'
-                            })
-                          }
-                          className="w-full text-[10px] px-1.5 py-1 bg-[#0d1b2a] border border-slate-700 rounded-lg text-slate-200 focus:outline-none"
-                        >
-                          <option value="all">Admin + Staff</option>
-                          <option value="staff_only">Staff Only</option>
-                          <option value="admin_only">Admins Only</option>
-                        </select>
-                      </div>
-                      <div>
-                        <span className="text-[9px] text-slate-400 block mb-0.5">Duration:</span>
-                        <select
-                          value={maintenanceConfig.durationMinutes}
-                          onChange={e =>
-                            void updateMaintenanceConfig({
-                              durationMinutes: Number(e.target.value)
-                            })
-                          }
-                          className="w-full text-[10px] px-1.5 py-1 bg-[#0d1b2a] border border-slate-700 rounded-lg text-slate-200 focus:outline-none"
-                        >
-                          {MAINTENANCE_DURATION_PRESETS.map(d => (
-                            <option key={d.minutes} value={d.minutes}>
-                              {d.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    {/* Notice Presets + Custom Message */}
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-[10px] text-amber-300 font-medium">
-                          Notice Message:
-                        </label>
-                        <select
-                          value=""
-                          onChange={e => {
-                            const preset = MAINTENANCE_NOTICE_PRESETS.find(p => p.id === e.target.value);
-                            if (preset) {
-                              setMaintNoticeDraft(preset.notice);
-                              void updateMaintenanceConfig({ notice: preset.notice });
-                            }
-                          }}
-                          className="text-[9px] px-1.5 py-0.5 bg-[#0d1b2a] border border-slate-700 rounded text-amber-300 focus:outline-none"
-                        >
-                          <option value="">+ Quick Template</option>
-                          {MAINTENANCE_NOTICE_PRESETS.map(p => (
-                            <option key={p.id} value={p.id}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <textarea
-                        rows={2}
-                        value={maintNoticeDraft}
-                        onChange={e => setMaintNoticeDraft(e.target.value)}
-                        placeholder="Enter maintenance message for targeted users..."
-                        className="w-full text-[11px] p-2 bg-[#0d1b2a] border border-amber-500/40 rounded-lg text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-400 resize-none"
-                      />
-                      <div className="flex items-center gap-1.5 mt-1.5">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const ok = await updateMaintenanceConfig({ notice: maintNoticeDraft });
-                            setMaintSaveFeedback(
-                              ok
-                                ? '✓ Notice & Targets Cloud par update ho gaye!'
-                                : 'Saved locally — Verify Master Google in Portal for Cloud sync'
-                            );
-                            setTimeout(() => setMaintSaveFeedback(null), 3500);
-                          }}
-                          className="flex-1 py-1 px-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-[10px] cursor-pointer"
-                        >
-                          Save &amp; Broadcast
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            try {
-                              sessionStorage.setItem('nh_superadmin_initial_tab', 'security');
-                            } catch {}
-                            window.dispatchEvent(
-                              new CustomEvent('nh_superadmin_open_tab', { detail: 'security' })
-                            );
-                            setActiveView('super_admin');
-                            onClose();
-                          }}
-                          className="py-1 px-2 rounded-lg bg-indigo-600/80 hover:bg-indigo-600 text-white font-bold text-[10px] cursor-pointer"
-                        >
-                          Full Studio →
-                        </button>
-                      </div>
-                      {maintSaveFeedback && (
-                        <p className="text-[9px] text-emerald-300 mt-1">{maintSaveFeedback}</p>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Demo Store Baseline Manager (Super Admin can enrich demo data) */}
-              <div className="px-3.5 py-2.5 bg-slate-800/40 rounded-xl border border-slate-700/50 space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-                  <div>
-                    <span className="text-xs font-semibold text-slate-200 block leading-tight">
-                      Demo Store Baseline
-                    </span>
-                    <span className="text-[10px] text-slate-400 block">
-                      Add records & save as new demo template
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    saveCurrentAsDemoTemplate();
-                    setDemoTemplateSavedMessage(true);
-                    setTimeout(() => setDemoTemplateSavedMessage(false), 3000);
-                  }}
-                  className="w-full mt-1 py-1.5 px-2 bg-amber-600/30 hover:bg-amber-600/50 text-amber-300 border border-amber-500/30 rounded-lg text-[10px] font-bold transition-all text-center cursor-pointer active:scale-95"
-                >
-                  {demoTemplateSavedMessage ? '✓ Demo Baseline Saved!' : '💾 Save Current Data as Demo Template'}
-                </button>
-              </div>
-            </>
-          )}
         </nav>
 
         {/* Footer Area: PC Auto-Open Toggle (Desktop Only), Install & Logout */}
@@ -1622,22 +1772,32 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
             </button>
           )}
 
-          {/* Super Admin Master Portal Entry Button (Visible ONLY to the 2 verified Super Admin emails, 100% hidden for all other users/staff) */}
+          {/* Switch to Super Admin Button (Visible ONLY to verified Super Admin emails) */}
           {isVerifiedSuperAdmin && (
             <button
               type="button"
               onClick={() => {
-                onClose();
-                setActiveView('super_admin');
+                if (isSuperAdminSupportMode) {
+                  onClose();
+                  void exitStoreAsSuperAdmin();
+                } else {
+                  openSuperAdminSection('overview');
+                }
               }}
-              className="w-full flex items-center justify-between p-2.5 bg-gradient-to-r from-indigo-950/90 via-slate-900 to-indigo-950/90 hover:from-indigo-900 hover:to-indigo-850 text-indigo-200 border border-indigo-700/50 rounded-xl text-xs font-bold shadow-md shadow-indigo-950/40 transition-all active:scale-95 cursor-pointer group"
-              title="Super Admin Master Portal"
+              className="w-full flex items-center justify-between p-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-md shadow-indigo-950/40 transition-all active:scale-95 cursor-pointer group"
+              title={
+                isSuperAdminSupportMode
+                  ? 'Exit customer store and return to Super Admin Command Center'
+                  : 'Switch to Super Admin Command Center'
+              }
             >
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-indigo-400 group-hover:scale-110 transition-transform" />
-                <span>Super Admin Portal</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <ArrowLeftRight className="w-4 h-4 text-indigo-100 shrink-0" />
+                <span className="truncate">
+                  {isSuperAdminSupportMode ? 'Exit Store → Super Admin' : 'Switch to Super Admin'}
+                </span>
               </div>
-              <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+              <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-black/25 text-indigo-100 shrink-0">
                 MASTER
               </span>
             </button>
@@ -1653,6 +1813,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
             <span>Logout System</span>
           </button>
         </div>
+          </>
+        )}
       </aside>
 
       {/* PWA Install Guide Modal for Sidebar */}

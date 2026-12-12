@@ -265,6 +265,27 @@ interface POSContextType {
   demoTimeLeft: number;
   saveCurrentAsDemoTemplate: (options?: { resetIntervalMinutes?: number }) => Promise<PublishDemoTemplateResult>;
 
+  // Super Admin Direct Store Inspection / Support Mode (Read-Only by default until Changes toggle is turned ON)
+  isSuperAdminSupportMode: boolean;
+  superAdminSupportEditMode: boolean;
+  isLoadingSupportStore: boolean;
+  setSuperAdminSupportEditMode: (enabled: boolean) => void;
+  enterStoreAsSuperAdmin: (shop: {
+    id: string;
+    shop_name: string;
+    owner_name?: string;
+    owner_email?: string;
+    phone?: string;
+    province?: string;
+    district?: string;
+    city?: string;
+    address?: string;
+    created_at?: string;
+    package_type?: 'free' | 'basic' | 'pro';
+  }) => Promise<void>;
+  exitStoreAsSuperAdmin: (options?: { syncPendingBeforeExit?: boolean }) => Promise<void>;
+  refreshSupportStoreFromCloud: () => Promise<void>;
+
   // View Navigation & Back Button Management
   activeView: ActiveView;
   setActiveView: (view: ActiveView) => void;
@@ -702,6 +723,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       linked_summary?: string;
       linked_amount?: number;
     }): Promise<ShopReminder | null> => {
+      if (!assertSupportWriteAllowed()) return null;
       if (!currentShopId || !currentUser) return null;
       const myKey = getCurrentReminderUserKey(currentUser);
       const myName = currentUser.name || currentUser.username || 'User';
@@ -747,6 +769,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const respondToReminder = useCallback(
     async (reminderId: string, status: 'completed' | 'incomplete', remarks?: string) => {
+      if (!assertSupportWriteAllowed()) return;
       if (!currentShopId || !currentUser) return;
       const existing = remindersRef.current.find(r => r.id === reminderId);
       if (!existing) return;
@@ -783,6 +806,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const acknowledgeReminderResponse = useCallback(
     async (reminderId: string) => {
+      if (!assertSupportWriteAllowed()) return;
       if (!currentShopId || !currentUser) return;
       const existing = remindersRef.current.find(r => r.id === reminderId);
       if (!existing) return;
@@ -817,6 +841,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const deleteReminder = useCallback(
     async (reminderId: string) => {
+      if (!assertSupportWriteAllowed()) return;
       if (!currentShopId) return;
       const targetReminder = remindersRef.current.find(r => r.id === reminderId);
       setReminders(prev => {
@@ -960,6 +985,52 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return false;
     }
   });
+
+  // Super Admin Direct Store Inspection / Support Mode (Strictly Read-Only by Default!)
+  const [isSuperAdminSupportMode, setIsSuperAdminSupportMode] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('taj_pos_support_mode') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [superAdminSupportEditMode, setSuperAdminSupportEditModeState] = useState<boolean>(false);
+  const [isLoadingSupportStore, setIsLoadingSupportStore] = useState<boolean>(false);
+  const isSuperAdminSupportModeRef = useRef<boolean>(isSuperAdminSupportMode);
+  const superAdminSupportEditModeRef = useRef<boolean>(superAdminSupportEditMode);
+
+  useEffect(() => {
+    isSuperAdminSupportModeRef.current = isSuperAdminSupportMode;
+  }, [isSuperAdminSupportMode]);
+
+  useEffect(() => {
+    superAdminSupportEditModeRef.current = superAdminSupportEditMode;
+  }, [superAdminSupportEditMode]);
+
+  const setSuperAdminSupportEditMode = useCallback((enabled: boolean) => {
+    if (!isSuperAdminSupportModeRef.current) {
+      superAdminSupportEditModeRef.current = false;
+      setSuperAdminSupportEditModeState(false);
+      return;
+    }
+    superAdminSupportEditModeRef.current = Boolean(enabled);
+    setSuperAdminSupportEditModeState(Boolean(enabled));
+  }, []);
+
+  const isSupportReadOnlyBlocked = (): boolean =>
+    Boolean(isSuperAdminSupportModeRef.current && !superAdminSupportEditModeRef.current);
+
+  const assertSupportWriteAllowed = (silent: boolean = false): boolean => {
+    if (isSupportReadOnlyBlocked()) {
+      if (!silent) {
+        showAppAlert(
+          '🔒 View-Only Mode Active — Is store mein koi tabdeeli nahi ho sakti. Changes karne ke liye upar banner se "Changes: ON" karein.'
+        );
+      }
+      return false;
+    }
+    return true;
+  };
   const [demoResetIntervalMinutes, setDemoResetIntervalMinutes] = useState<number>(() => {
     const cached = getLocalCachedDemoTemplate();
     return cached.meta.resetIntervalMinutes || DEFAULT_DEMO_RESET_MINUTES;
@@ -1549,6 +1620,13 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       labelEn: string,
       mutateFn: () => void
     ) => {
+      if (isSuperAdminSupportModeRef.current && !superAdminSupportEditModeRef.current) {
+        showAppAlert(
+          '🔒 View-Only Mode Active — Is store mein koi tabdeeli nahi ho sakti. Changes karne ke liye upar banner se "Changes: ON" karein.'
+        );
+        return;
+      }
+
       // If called inside another scheduled mutation (e.g. payWholesaler -> addDailyTransaction), execute immediately
       if (isExecutingScheduledMutationRef.current) {
         mutateFn();
@@ -1620,6 +1698,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Helper to persist to local queue scoped by shop (batched for 30m auto-sync, manual Sync Now, or online/background reconnect)
   const saveDocToShop = async (collectionName: string, docId: string, data: any) => {
     if (!currentShopId || isDemoMode) return;
+    if (isSuperAdminSupportModeRef.current && !superAdminSupportEditModeRef.current) return;
 
     const opId = `${collectionName}_${docId}`;
     const pendingItem: PendingSyncItem = {
@@ -1661,6 +1740,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const deleteDocFromShop = async (collectionName: string, docId: string) => {
     if (!currentShopId || isDemoMode) return;
+    if (isSuperAdminSupportModeRef.current && !superAdminSupportEditModeRef.current) return;
 
     const opId = `del_${collectionName}_${docId}`;
     const pendingItem: PendingSyncItem = {
@@ -2418,6 +2498,35 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!currentShopId || isDemoMode) {
       resetSyncTimer30m();
       return { success: true, count: 0, noPendingData: true, message: 'No Pending Data' };
+    }
+
+    // In Super Admin Support Read-Only Mode, NEVER push writes or deduct store bypass quota — pull cloud data only!
+    if (isSuperAdminSupportModeRef.current && !superAdminSupportEditModeRef.current) {
+      if (!manual) {
+        return { success: true, count: 0, noPendingData: true, message: 'Read-Only Support View (No Writes)' };
+      }
+      if (!navigator.onLine) {
+        return { success: false, error: 'انٹرنیٹ کنکشن موجود نہیں ہے۔' };
+      }
+      setIsSyncing(true);
+      setFirebaseSyncStatus('syncing');
+      try {
+        await withTimeout(pullCollectionsFromCloud(currentShopId), 12000, 'supportReadOnlyPull');
+        setLastSyncTime(new Date());
+        setFirebaseSyncStatus('connected');
+        setIsFirebaseConnected(true);
+        return {
+          success: true,
+          count: 0,
+          noPendingData: true,
+          message: '✓ Store ka taza data Cloud se load ho gaya (Read-Only View)'
+        };
+      } catch {
+        setFirebaseSyncStatus('connected');
+        return { success: false, error: 'Store data refresh nahi ho saka.' };
+      } finally {
+        setIsSyncing(false);
+      }
     }
 
     // Self-healing guard: if a previous sync somehow exceeded 45s without progress, release the lock
@@ -5426,6 +5535,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateShopProfile = async (profile: Partial<ShopProfile>): Promise<void> => {
+    if (!assertSupportWriteAllowed()) return;
     if (!currentShopId || !currentShop) return;
     const isCurrentlyOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
@@ -5613,6 +5723,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const changeOwnerPassword = async (newPassword: string): Promise<{ success: boolean; error?: string }> => {
+    if (!assertSupportWriteAllowed()) {
+      return { success: false, error: '🔒 View-Only Mode Active — Password change karne ke liye upar se "Changes: ON" karein.' };
+    }
     const cleanPass = newPassword.trim();
     if (cleanPass.length < 6) {
       return { success: false, error: 'پاس ورڈ کم از کم 6 ہندسوں یا حروف کا ہونا لازمی ہے۔' };
@@ -6122,6 +6235,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setCart([]);
     setIsDemoMode(false);
     setIsSuperAdminDemoEditor(false);
+    setIsSuperAdminSupportMode(false);
+    setSuperAdminSupportEditModeState(false);
+    isSuperAdminSupportModeRef.current = false;
+    superAdminSupportEditModeRef.current = false;
     setMustChangePassword(false);
     persistSealedUserSession(null);
     superAdminService.logoutSession();
@@ -6134,6 +6251,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       sessionStorage.removeItem('taj_pos_demo_editor_mode');
       sessionStorage.removeItem('taj_pos_saved_superadmin_user');
       sessionStorage.removeItem('taj_pos_saved_superadmin_shop');
+      sessionStorage.removeItem('taj_pos_support_mode');
+      sessionStorage.removeItem('taj_pos_support_saved_user');
+      sessionStorage.removeItem('taj_pos_support_saved_shop');
       sessionStorage.removeItem('taj_pos_google_redirecting');
       sessionStorage.removeItem('taj_pos_google_password_reset');
       sessionStorage.removeItem('taj_pos_google_reset_email');
@@ -6240,6 +6360,13 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return {
         success: false,
         error: 'You are currently offline. Please connect to the internet first to verify username uniqueness and create staff accounts.'
+      };
+    }
+
+    if (!assertSupportWriteAllowed()) {
+      return {
+        success: false,
+        error: '🔒 View-Only Mode Active — Staff add karne ke liye upar se "Changes: ON" karein.'
       };
     }
 
@@ -6449,6 +6576,12 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const updateStaffAccount = async (
     updated: StaffAccount
   ): Promise<{ success: boolean; error?: string }> => {
+    if (!assertSupportWriteAllowed()) {
+      return {
+        success: false,
+        error: '🔒 View-Only Mode Active — Staff edit karne ke liye upar se "Changes: ON" karein.'
+      };
+    }
     // 0. Strict Online Check
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       return {
@@ -6737,6 +6870,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [staffAccounts, currentShopId, currentUser, isDemoMode]);
 
   const deleteStaffAccount = (id: string) => {
+    if (!assertSupportWriteAllowed()) return;
     const isStoreAdmin = Boolean(currentUser?.isGoogleUser || currentUser?.role === 'admin' || currentUser?.role === 'super_admin');
     if (!isStoreAdmin) return;
 
@@ -6792,6 +6926,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Clean Zero Store vs Demo Store
   const resetToCleanZeroData = () => {
+    if (!assertSupportWriteAllowed()) return;
     setDailyTransactions([]);
     setBackCashTransactions([]);
     setWholesalers([]);
@@ -6829,6 +6964,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const loadDemoSampleData = () => {
+    if (!assertSupportWriteAllowed()) return;
     setDailyTransactions(initialDailyTransactions);
     setBackCashTransactions(initialBackCashTransactions);
     setWholesalers(initialWholesalers);
@@ -7034,6 +7170,157 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setActiveView('super_admin');
     } else {
       logout();
+    }
+  };
+
+  // Super Admin Direct Store Entry (Read-Only by default; Changes strictly blocked until explicitly toggled ON)
+  const enterStoreAsSuperAdmin = async (targetShop: {
+    id: string;
+    shop_name: string;
+    owner_name?: string;
+    owner_email?: string;
+    phone?: string;
+    province?: string;
+    district?: string;
+    city?: string;
+    address?: string;
+    created_at?: string;
+    package_type?: 'free' | 'basic' | 'pro';
+  }) => {
+    const isMaster = Boolean(
+      (currentUser?.role === 'super_admin' && superAdminService.isMasterAdminEmail(currentUser?.email)) ||
+      superAdminService.isMasterAdminEmail(auth.currentUser?.email)
+    );
+    if (!isMaster || !targetShop?.id) {
+      showAppAlert('🔒 Sirf verified Super Admin hi kisi store mein direct enter ho sakta hai.');
+      return;
+    }
+
+    // Preserve Super Admin's real session ONLY if not already in support mode
+    try {
+      if (!isSuperAdminSupportModeRef.current) {
+        if (currentUser && !currentUser.isDemo) {
+          sessionStorage.setItem('taj_pos_support_saved_user', JSON.stringify(currentUser));
+        }
+        if (currentShop && currentShop.id !== 'demo_shop_shared') {
+          sessionStorage.setItem('taj_pos_support_saved_shop', JSON.stringify(currentShop));
+        }
+      }
+      sessionStorage.setItem('taj_pos_support_mode', 'true');
+    } catch {}
+
+    // Always start strictly in READ-ONLY mode (Edit Mode OFF)
+    isSuperAdminSupportModeRef.current = true;
+    superAdminSupportEditModeRef.current = false;
+    setIsSuperAdminSupportMode(true);
+    setSuperAdminSupportEditModeState(false);
+    setIsDemoMode(false);
+    setIsSuperAdminDemoEditor(false);
+    setIsCleanStore(false);
+    setIsNewShopSetupRequired(false);
+    setMustChangePassword(false);
+    setIsLoadingSupportStore(true);
+
+    const masterEmail =
+      currentUser?.email || auth.currentUser?.email || 'helpgoodforyouofficial@gmail.com';
+    const supportUser: User = {
+      username: currentUser?.username || 'super_admin',
+      name: currentUser?.name || 'Super Admin',
+      email: masterEmail,
+      role: 'super_admin',
+      isGoogleUser: true,
+      shopId: targetShop.id,
+      shopName: targetShop.shop_name
+    };
+
+    const supportShop: ShopProfile = {
+      id: targetShop.id,
+      shop_name: targetShop.shop_name,
+      owner_name: targetShop.owner_name || 'Store Owner',
+      owner_email: targetShop.owner_email || '',
+      owner_uid: targetShop.id,
+      phone: targetShop.phone,
+      province: targetShop.province,
+      district: targetShop.district,
+      city: targetShop.city,
+      address: targetShop.address,
+      created_at: targetShop.created_at || new Date().toISOString(),
+      package_type: targetShop.package_type
+    };
+
+    hydratedShopIdRef.current = undefined;
+    setCurrentUser(supportUser);
+    setCurrentShop(supportShop);
+    persistSealedUserSession(supportUser);
+    localStorage.setItem('taj_pos_shop', JSON.stringify(supportShop));
+    localStorage.removeItem('taj_pos_is_demo');
+    setFilterDate(getTodayDateString());
+    setActiveView('dashboard');
+
+    // Immediately pull the target store's latest live data from Firestore (Read-Only!)
+    try {
+      await withTimeout(pullCollectionsFromCloud(targetShop.id), 14000, 'enterStorePullCloud');
+      setLastSyncTime(new Date());
+      setIsFirebaseConnected(true);
+      setFirebaseSyncStatus('connected');
+    } catch {
+      // Fall back to whatever cached data exists if offline or slow
+    } finally {
+      setIsLoadingSupportStore(false);
+    }
+  };
+
+  const refreshSupportStoreFromCloud = async () => {
+    if (!isSuperAdminSupportModeRef.current || !currentShopId) return;
+    setIsLoadingSupportStore(true);
+    try {
+      await withTimeout(pullCollectionsFromCloud(currentShopId), 14000, 'refreshSupportStorePull');
+      setLastSyncTime(new Date());
+      setIsFirebaseConnected(true);
+      setFirebaseSyncStatus('connected');
+    } finally {
+      setIsLoadingSupportStore(false);
+    }
+  };
+
+  const exitStoreAsSuperAdmin = async (options?: { syncPendingBeforeExit?: boolean }) => {
+    if (
+      options?.syncPendingBeforeExit &&
+      superAdminSupportEditModeRef.current &&
+      pendingSyncQueueRef.current.length > 0
+    ) {
+      try {
+        await syncNow(true);
+      } catch {}
+    }
+
+    let restoredUser: User | null = null;
+    let restoredShop: ShopProfile | null = null;
+    try {
+      const rawU = sessionStorage.getItem('taj_pos_support_saved_user');
+      const rawS = sessionStorage.getItem('taj_pos_support_saved_shop');
+      if (rawU) restoredUser = JSON.parse(rawU);
+      if (rawS) restoredShop = JSON.parse(rawS);
+      sessionStorage.removeItem('taj_pos_support_mode');
+      sessionStorage.removeItem('taj_pos_support_saved_user');
+      sessionStorage.removeItem('taj_pos_support_saved_shop');
+    } catch {}
+
+    isSuperAdminSupportModeRef.current = false;
+    superAdminSupportEditModeRef.current = false;
+    setIsSuperAdminSupportMode(false);
+    setSuperAdminSupportEditModeState(false);
+    setIsLoadingSupportStore(false);
+
+    if (restoredUser && restoredShop) {
+      hydratedShopIdRef.current = undefined;
+      setCurrentUser(restoredUser);
+      setCurrentShop(restoredShop);
+      persistSealedUserSession(restoredUser);
+      localStorage.setItem('taj_pos_shop', JSON.stringify(restoredShop));
+      setActiveView('super_admin');
+    } else {
+      setActiveView('super_admin');
     }
   };
 
@@ -9814,7 +10101,20 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       showAppAlert('🔒 JSON Data Backup / Export سپر ایڈمن کی جانب سے لاک (Locked) ہے۔');
       return;
     }
+    const safeStoreSlug = (currentShop?.shop_name || 'Shop')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 36) || 'Shop';
     const data = {
+      shopMeta: currentShop
+        ? {
+            id: currentShop.id,
+            shop_name: currentShop.shop_name,
+            owner_name: currentShop.owner_name,
+            owner_email: currentShop.owner_email,
+            phone: currentShop.phone || ''
+          }
+        : undefined,
       dailyTransactions,
       backCashTransactions,
       wholesalers,
@@ -9832,13 +10132,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const jsonStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(data, null, 2));
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', jsonStr);
-    downloadAnchor.setAttribute('download', `NH_POS_Shop_Backup_${filterDate}.json`);
+    downloadAnchor.setAttribute('download', `NH_POS_${safeStoreSlug}_Backup_${filterDate}.json`);
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
   };
 
   const importDataJSON = (jsonString: string): boolean => {
+    if (!assertSupportWriteAllowed()) return false;
     try {
       const data = JSON.parse(jsonString);
       if (data.dailyTransactions) setDailyTransactions(data.dailyTransactions);
@@ -9861,6 +10162,13 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     records: any[];
     mode: 'append' | 'replace';
   }): { success: boolean; count: number; error?: string } => {
+    if (!assertSupportWriteAllowed()) {
+      return {
+        success: false,
+        count: 0,
+        error: '🔒 View-Only Mode Active — Import karne ke liye upar se "Changes: ON" karein.'
+      };
+    }
     const isMasterSuper = Boolean(
       currentUser?.role === 'super_admin' &&
       superAdminService.isMasterAdminEmail(currentUser?.email)
@@ -10021,6 +10329,13 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         resetDemoData,
         demoTimeLeft,
         saveCurrentAsDemoTemplate,
+        isSuperAdminSupportMode,
+        superAdminSupportEditMode,
+        isLoadingSupportStore,
+        setSuperAdminSupportEditMode,
+        enterStoreAsSuperAdmin,
+        exitStoreAsSuperAdmin,
+        refreshSupportStoreFromCloud,
         activeView,
         setActiveView,
         goBack,

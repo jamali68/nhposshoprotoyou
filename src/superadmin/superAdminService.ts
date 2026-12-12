@@ -2290,46 +2290,138 @@ export const superAdminService = {
   },
 
   /**
-   * Reset a shop owner's password remotely (Super Admin emergency recovery)
+   * Read-only lookup of a store owner's password security metadata (never returns plaintext or raw hash)
    */
-  async resetShopOwnerPassword(shopId: string, ownerEmail: string, newPassword: string): Promise<{ success: boolean; error?: string }> {
+  async getShopPasswordSecurityStatus(
+    shopId: string,
+    ownerEmail?: string
+  ): Promise<{
+    hasPassword: boolean;
+    encryptionMethod: 'PBKDF2-SHA256' | 'Not Configured';
+    lastUpdatedAt: string | null;
+    googleVerified: boolean;
+  }> {
+    let hasPassword = false;
+    let lastUpdatedAt: string | null = null;
+    let googleVerified = false;
+
+    try {
+      const localRaw = localStorage.getItem(`taj_pos_shop_${shopId}`);
+      if (localRaw) {
+        const parsed = JSON.parse(localRaw);
+        if (parsed?.passwordHash || parsed?.password_hash || parsed?.password_configured) {
+          hasPassword = true;
+        }
+        if (parsed?.last_password_updated_at) {
+          lastUpdatedAt = String(parsed.last_password_updated_at);
+        }
+        if (parsed?.google_verified) {
+          googleVerified = true;
+        }
+      }
+    } catch {}
+
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      try {
+        const shopSnap = await withTimeout(getDoc(doc(db, 'shops', shopId)), 3500, 'getShopPwdStatus');
+        if (shopSnap.exists()) {
+          const d = shopSnap.data() as Record<string, any>;
+          if (d?.passwordHash || d?.password_hash || d?.password_configured) {
+            hasPassword = true;
+          }
+          if (d?.last_password_updated_at) {
+            lastUpdatedAt = String(d.last_password_updated_at);
+          }
+          if (d?.google_verified) {
+            googleVerified = true;
+          }
+        }
+      } catch {}
+
+      const cleanEmailKey = (ownerEmail || '').trim().toLowerCase().replace(/[^a-zA-Z0-9]/g, '_');
+      if (cleanEmailKey) {
+        try {
+          const regSnap = await withTimeout(
+            getDoc(doc(db, 'account_registry', cleanEmailKey)),
+            3500,
+            'getRegPwdStatus'
+          );
+          if (regSnap.exists()) {
+            const r = regSnap.data() as Record<string, any>;
+            if (r?.password_hash || r?.password_configured) {
+              hasPassword = true;
+            }
+            if (r?.last_password_updated_at && !lastUpdatedAt) {
+              lastUpdatedAt = String(r.last_password_updated_at);
+            }
+            if (r?.google_verified) {
+              googleVerified = true;
+            }
+          }
+        } catch {}
+      }
+    }
+
+    return {
+      hasPassword,
+      encryptionMethod: hasPassword ? 'PBKDF2-SHA256' : 'Not Configured',
+      lastUpdatedAt,
+      googleVerified
+    };
+  },
+
+  /**
+   * Reset a shop owner's password remotely (Super Admin emergency recovery, PBKDF2-SHA256 only)
+   */
+  async resetShopOwnerPassword(
+    shopId: string,
+    ownerEmail: string,
+    newPassword: string
+  ): Promise<{ success: boolean; error?: string }> {
     if (!newPassword || newPassword.trim().length < 6) {
       return { success: false, error: 'Password must be at least 6 characters' };
     }
     const cleanPass = newPassword.trim();
     const hashRes = await authApi.hashPassword(cleanPass);
+    if (!hashRes.success || !hashRes.hash || !hashRes.salt) {
+      return { success: false, error: 'Secure password hashing failed. Please try again.' };
+    }
+
+    const nowIso = new Date().toISOString();
 
     try {
       const localKey = `taj_pos_shop_${shopId}`;
       const localRaw = localStorage.getItem(localKey);
       if (localRaw) {
         const parsed = JSON.parse(localRaw);
-        parsed.password = cleanPass;
-        if (hashRes.success && hashRes.hash && hashRes.salt) {
-          parsed.passwordHash = hashRes.hash;
-          parsed.passwordSalt = hashRes.salt;
-        }
+        delete parsed.password;
+        parsed.passwordHash = hashRes.hash;
+        parsed.passwordSalt = hashRes.salt;
+        parsed.password_configured = true;
         parsed.isLegacyPassword = false;
+        parsed.last_password_updated_at = nowIso;
         localStorage.setItem(localKey, JSON.stringify(parsed));
       }
 
       if (navigator.onLine) {
         const cleanEmailKey = (ownerEmail || '').trim().toLowerCase().replace(/[^a-zA-Z0-9]/g, '_');
-        await setDoc(doc(db, 'shops', shopId), {
-          password: cleanPass,
-          passwordHash: hashRes.hash || null,
-          passwordSalt: hashRes.salt || null,
+        await writeAdminDocResilient('shops', shopId, {
+          password: null,
+          passwordHash: hashRes.hash,
+          passwordSalt: hashRes.salt,
           password_configured: true,
-          isLegacyPassword: false
-        }, { merge: true }).catch(() => {});
+          isLegacyPassword: false,
+          last_password_updated_at: nowIso
+        });
 
         if (cleanEmailKey) {
-          await setDoc(doc(db, 'account_registry', cleanEmailKey), {
-            password: cleanPass,
-            password_hash: hashRes.hash || cleanPass,
-            password_salt: hashRes.salt || null,
-            password_configured: true
-          }, { merge: true }).catch(() => {});
+          await writeAdminDocResilient('account_registry', cleanEmailKey, {
+            password: null,
+            password_hash: hashRes.hash,
+            password_salt: hashRes.salt,
+            password_configured: true,
+            last_password_updated_at: nowIso
+          });
         }
       }
       return { success: true };

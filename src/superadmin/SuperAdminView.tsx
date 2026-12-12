@@ -37,10 +37,17 @@ import {
   Trash2,
   Edit2,
   Plus,
-  Zap
+  Zap,
+  LayoutDashboard,
+  ArrowLeftRight,
+  LogIn
 } from 'lucide-react';
 import { SuperAdminPushPanel } from './SuperAdminPushPanel';
 import { SuperAdminDeletedEntriesPanel } from './SuperAdminDeletedEntriesPanel';
+import {
+  SuperAdminOverviewDashboard,
+  SuperAdminSectionTab
+} from './SuperAdminOverviewDashboard';
 import {
   SA_DELETED_ENTRIES_UPDATED_EVENT,
   getCachedDeletedEntriesCount
@@ -342,22 +349,39 @@ export const SuperAdminView: React.FC = () => {
     updateMaintenanceConfig,
     firebaseSyncStatus,
     triggerMutationLoader,
-    enterSuperAdminDemoEditor
+    enterSuperAdminDemoEditor,
+    enterStoreAsSuperAdmin
   } = usePOS();
 
-  // 8-Tab Master Command Center (including Quota & Usage 99% Tracker, Geo Push / Popup Ads & 90-Day Delete Entries Archive)
-  const [activeTab, setActiveTab] = useState<'shops' | 'quota' | 'modules' | 'push' | 'deleted_entries' | 'diagnostics' | 'analytics' | 'security'>(() => {
+  const VALID_SA_TABS: SuperAdminSectionTab[] = [
+    'overview',
+    'shops',
+    'quota',
+    'modules',
+    'push',
+    'deleted_entries',
+    'diagnostics',
+    'analytics',
+    'security'
+  ];
+
+  // 9-Section Executive Command Center (synced live with Dedicated Super Admin Sidebar)
+  const [activeTab, setActiveTab] = useState<SuperAdminSectionTab>(() => {
     try {
       const requested = sessionStorage.getItem('nh_superadmin_initial_tab');
       if (requested) {
         sessionStorage.removeItem('nh_superadmin_initial_tab');
-        if (['shops', 'quota', 'modules', 'push', 'deleted_entries', 'diagnostics', 'analytics', 'security'].includes(requested)) {
-          return requested as 'shops' | 'quota' | 'modules' | 'push' | 'deleted_entries' | 'diagnostics' | 'analytics' | 'security';
+        if (VALID_SA_TABS.includes(requested as SuperAdminSectionTab)) {
+          return requested as SuperAdminSectionTab;
         }
       }
     } catch {}
-    return 'shops';
+    return 'overview';
   });
+
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('nh_superadmin_active_tab_changed', { detail: activeTab }));
+  }, [activeTab]);
 
   const [deletedEntriesCount, setDeletedEntriesCount] = useState<number>(() =>
     getCachedDeletedEntriesCount()
@@ -372,8 +396,8 @@ export const SuperAdminView: React.FC = () => {
   useEffect(() => {
     const handleOpenTab = (e: Event) => {
       const tab = (e as CustomEvent<string>).detail;
-      if (tab && ['shops', 'quota', 'modules', 'push', 'deleted_entries', 'diagnostics', 'analytics', 'security'].includes(tab)) {
-        setActiveTab(tab as 'shops' | 'quota' | 'modules' | 'push' | 'deleted_entries' | 'diagnostics' | 'analytics' | 'security');
+      if (tab && VALID_SA_TABS.includes(tab as SuperAdminSectionTab)) {
+        setActiveTab(tab as SuperAdminSectionTab);
         try {
           sessionStorage.removeItem('nh_superadmin_initial_tab');
         } catch {}
@@ -978,6 +1002,47 @@ export const SuperAdminView: React.FC = () => {
   const [copiedResetCreds, setCopiedResetCreds] = useState<boolean>(false);
   const [resetPassFeedback, setResetPassFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isResettingPass, setIsResettingPass] = useState<boolean>(false);
+  const [resetWaLang, setResetWaLang] = useState<'roman' | 'urdu'>('roman');
+  const [resetPassStatus, setResetPassStatus] = useState<{
+    loading: boolean;
+    hasPassword: boolean;
+    encryptionMethod: 'PBKDF2-SHA256' | 'Not Configured';
+    lastUpdatedAt: string | null;
+    googleVerified: boolean;
+  }>({
+    loading: false,
+    hasPassword: false,
+    encryptionMethod: 'Not Configured',
+    lastUpdatedAt: null,
+    googleVerified: false
+  });
+
+  useEffect(() => {
+    if (!resetPassShop) return;
+    let active = true;
+    setResetPassStatus({
+      loading: true,
+      hasPassword: false,
+      encryptionMethod: 'Not Configured',
+      lastUpdatedAt: null,
+      googleVerified: false
+    });
+    superAdminService
+      .getShopPasswordSecurityStatus(resetPassShop.id, resetPassShop.owner_email)
+      .then(status => {
+        if (active) {
+          setResetPassStatus({ loading: false, ...status });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setResetPassStatus(prev => ({ ...prev, loading: false }));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [resetPassShop?.id, resetPassShop?.owner_email]);
 
   // Super Admin Customer WhatsApp Templates Modal State
   const [waTemplateShop, setWaTemplateShop] = useState<TenantShopInfo | null>(null);
@@ -1636,6 +1701,21 @@ export const SuperAdminView: React.FC = () => {
     showCloudSaveResult(saved, '🔒 All controllable modules LOCKED (Visible with Lock icon)!');
   };
 
+  const generateTempStorePassword = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#';
+    const bytes = new Uint8Array(10);
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    let out = '';
+    for (let i = 0; i < bytes.length; i++) {
+      out += chars[bytes[i] % chars.length];
+    }
+    setNewOwnerPassword(out);
+  };
+
   // Reset Store Owner Password
   const handleResetOwnerPassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1652,9 +1732,16 @@ export const SuperAdminView: React.FC = () => {
     setIsResettingPass(false);
     if (res.success) {
       setLastSavedPassword(targetPassword);
+      setResetPassStatus(prev => ({
+        ...prev,
+        loading: false,
+        hasPassword: true,
+        encryptionMethod: 'PBKDF2-SHA256',
+        lastUpdatedAt: new Date().toISOString()
+      }));
       setResetPassFeedback({
         type: 'success',
-        text: `✓ Password for ${resetPassShop.shop_name} (${resetPassShop.owner_email}) has been reset with PBKDF2-SHA256 encryption! You can now copy or send the new password to the user.`
+        text: `✓ New temporary password saved securely (PBKDF2-SHA256) for ${resetPassShop.shop_name}. Ab neeche WhatsApp button se store user ko bhej dein.`
       });
     } else {
       setResetPassFeedback({
@@ -1684,171 +1771,142 @@ export const SuperAdminView: React.FC = () => {
     setActiveView('dashboard');
   };
 
+  const activeSectionTitleMap: Record<SuperAdminSectionTab, string> = {
+    overview: 'Executive Overview',
+    shops: 'All Stores & Users',
+    quota: 'Quota & Usage (99%)',
+    modules: 'Packages & Permissions',
+    push: 'Geo Push & Popup Ads',
+    deleted_entries: '90-Day Deleted Archive',
+    diagnostics: 'System & Diagnostics',
+    analytics: 'Global Audit Logs',
+    security: 'Master Security & Maintenance'
+  };
+
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-4 pb-16 animate-in fade-in duration-150">
-      {/* Top Super Admin Header */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 text-white shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => setActiveView('dashboard')}
-            className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl transition-colors cursor-pointer shrink-0"
-            title="Return to Shop POS"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-              <h1 className="text-lg sm:text-xl font-black tracking-tight text-white flex items-center gap-1.5">
-                <span>Super Admin Command Center</span>
-              </h1>
-              <span className="text-[10px] px-2 py-0.5 rounded-md bg-indigo-500/30 text-indigo-300 border border-indigo-400/30 font-bold uppercase">
-                Lock / Unlock Master Control
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 mt-0.5 break-all">
-              Authorized Master: <span className="font-mono text-indigo-300 font-semibold">{currentUser?.email || MASTER_EMAIL}</span>
-            </p>
+    <div className="w-full max-w-full overflow-x-hidden space-y-5 pb-16 animate-in fade-in duration-150">
+      {/* Executive SaaS Top Bar (Breadcrumb + Primary Actions) */}
+      <div className="bg-white border border-slate-200 rounded-xl px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            <button
+              type="button"
+              onClick={() => setActiveTab('overview')}
+              className="hover:text-slate-900 font-medium cursor-pointer whitespace-nowrap"
+            >
+              Super Admin
+            </button>
+            <span aria-hidden="true">/</span>
+            <span className="font-semibold text-slate-900 truncate">
+              {activeSectionTitleMap[activeTab]}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500 truncate">
+            <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 truncate">
+              {activeSectionTitleMap[activeTab]}
+            </h1>
+            <span aria-hidden="true" className="hidden sm:inline">·</span>
+            <span className="hidden sm:inline font-mono text-[11px] text-slate-500 truncate">
+              {currentUser?.email || MASTER_EMAIL}
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-end sm:self-auto">
+        <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
           <button
             type="button"
             onClick={loadData}
             disabled={isLoading}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-slate-200 rounded-xl text-xs font-bold transition-all border border-slate-700 cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
             title="Refresh All Store Data"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">Refresh Data</span>
+            <span className="hidden sm:inline">Refresh</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveView('dashboard')}
+            className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            title="Switch to Normal Shop Admin View"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5" />
+            <span>Normal Admin</span>
           </button>
 
           <button
             type="button"
             onClick={handleLogoutMaster}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40 rounded-xl text-xs font-bold transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
             title="Lock & Exit Master Portal"
           >
             <Power className="w-3.5 h-3.5" />
-            <span>Lock Master</span>
+            <span className="hidden sm:inline">Lock Master</span>
           </button>
         </div>
       </div>
 
-      {/* 8-Tab Master Navigation Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 bg-slate-900/95 p-1.5 rounded-2xl border border-slate-800 shadow-sm text-xs font-bold">
-        <button
-          type="button"
-          onClick={() => setActiveTab('shops')}
-          className={`py-2.5 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            activeTab === 'shops'
-              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-          }`}
-        >
-          <Building2 className="w-4 h-4 shrink-0" />
-          <span className="truncate">Stores &amp; Dashboard</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-black/30 font-mono">
-            {shops.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('quota')}
-          className={`py-2.5 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            activeTab === 'quota'
-              ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
-              : 'text-emerald-300 hover:text-white hover:bg-slate-800/60 border border-emerald-500/20'
-          }`}
-        >
-          <Activity className="w-4 h-4 shrink-0" />
-          <span className="truncate">Quota &amp; Usage (99%)</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('modules')}
-          className={`py-2.5 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            activeTab === 'modules'
-              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-          }`}
-        >
-          <Lock className="w-4 h-4 shrink-0" />
-          <span className="truncate">Permissions (Lock/Unlock)</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('push')}
-          className={`py-2.5 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            activeTab === 'push'
-              ? 'bg-amber-600 text-white shadow-md shadow-amber-600/30'
-              : 'text-amber-300 hover:text-white hover:bg-slate-800/60 border border-amber-500/20'
-          }`}
-        >
-          <Bell className="w-4 h-4 shrink-0" />
-          <span className="truncate">Geo Push &amp; Ads</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('deleted_entries')}
-          className={`py-2.5 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            activeTab === 'deleted_entries'
-              ? 'bg-rose-600 text-white shadow-md shadow-rose-600/30'
-              : 'text-rose-300 hover:text-white hover:bg-slate-800/60 border border-rose-500/25'
-          }`}
-        >
-          <Trash2 className="w-4 h-4 shrink-0" />
-          <span className="truncate">Delete Entries</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-black/35 font-mono">
-            {deletedEntriesCount}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('diagnostics')}
-          className={`py-2.5 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            activeTab === 'diagnostics'
-              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-          }`}
-        >
-          <Cpu className="w-4 h-4 shrink-0" />
-          <span className="truncate">System &amp; Test</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('analytics')}
-          className={`py-2.5 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            activeTab === 'analytics'
-              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-          }`}
-        >
-          <Radio className="w-4 h-4 shrink-0" />
-          <span className="truncate">Audit Logs</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('security')}
-          className={`py-2.5 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-            activeTab === 'security'
-              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-          }`}
-        >
-          <KeyRound className="w-4 h-4 shrink-0" />
-          <span className="truncate">Master Security</span>
-        </button>
+      {/* Mobile Compact Horizontal Section Switcher (Desktop uses Dedicated Left Super Admin Sidebar) */}
+      <div className="md:hidden flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
+        {(
+          [
+            { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+            { id: 'shops', label: `Stores (${shops.length})`, icon: Building2 },
+            { id: 'modules', label: 'Packages', icon: Lock },
+            { id: 'quota', label: 'Quota', icon: Activity },
+            { id: 'push', label: 'Push & Ads', icon: Bell },
+            { id: 'deleted_entries', label: `Deleted (${deletedEntriesCount})`, icon: Trash2 },
+            { id: 'analytics', label: 'Audit Logs', icon: Radio },
+            { id: 'diagnostics', label: 'Diagnostics', icon: Cpu },
+            { id: 'security', label: 'Security', icon: KeyRound }
+          ] as Array<{
+            id: SuperAdminSectionTab;
+            label: string;
+            icon: React.ComponentType<{ className?: string }>;
+          }>
+        ).map(tab => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                isActive
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
+
+      {/* ========================================================================= */}
+      {/* TAB 0: EXECUTIVE OVERVIEW DASHBOARD (MRR, PACKAGES, NEW/OLD, ACTIVE/IDLE) */}
+      {/* ========================================================================= */}
+      {activeTab === 'overview' && (
+        <SuperAdminOverviewDashboard
+          shops={shops}
+          shopUsageRows={shopUsageRows}
+          combinedUsage={combinedUsageReport}
+          moduleConfig={moduleConfig}
+          auditLogs={auditLogs}
+          deletedEntriesCount={deletedEntriesCount}
+          isMaintenanceMode={isMaintenanceMode}
+          onNavigateTab={tab => setActiveTab(tab)}
+          onOpenStoreWithFilter={range => {
+            setShopDateRange(range);
+            setShopSortOrder('new_to_old');
+            setActiveTab('shops');
+          }}
+          onOpenWhatsAppForShop={shop => openWhatsAppTemplatesForShop(shop)}
+          onInspectShop={shop => setInspectShop(shop)}
+        />
+      )}
 
       {/* ========================================================================= */}
       {/* TAB 1: SHOP & MULTI-USER CONTROLS + DASHBOARD QUICK LOCK/UNLOCK           */}
@@ -2510,6 +2568,16 @@ export const SuperAdminView: React.FC = () => {
                               >
                                 <Lock className="w-3.5 h-3.5" />
                                 <span className="hidden md:inline">Permissions</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => void enterStoreAsSuperAdmin(shop)}
+                                className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition-colors flex items-center gap-1 shadow-xs cursor-pointer"
+                                title="Enter Store directly in safe Read-Only mode (Changes OFF by default)"
+                              >
+                                <LogIn className="w-3.5 h-3.5" />
+                                <span>Enter Store</span>
                               </button>
 
                               <button
@@ -6665,13 +6733,25 @@ export const SuperAdminView: React.FC = () => {
                 </div>
               </form>
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setInspectShop(null)}
                   className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl cursor-pointer"
                 >
                   Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = inspectShop;
+                    setInspectShop(null);
+                    void enterStoreAsSuperAdmin(target);
+                  }}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>Enter Store (View Only)</span>
                 </button>
                 <button
                   type="button"
@@ -6688,102 +6768,40 @@ export const SuperAdminView: React.FC = () => {
       })()}
 
       {/* Store Owner Password Reset Modal */}
-      {resetPassShop && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl w-full max-w-md p-5 shadow-2xl border border-slate-100 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-amber-600" />
-                <div>
-                  <h3 className="font-black text-sm text-slate-900">Reset Store Owner Password</h3>
-                  <p className="text-[11px] text-slate-500">{resetPassShop.shop_name}</p>
+      {resetPassShop && (() => {
+        const waDigits = formatWhatsAppNumber(resetPassShop.phone);
+        const ownerDisplay = resetPassShop.owner_name || 'Admin';
+        const activePassForMsg = lastSavedPassword || newOwnerPassword.trim() || '[New Password]';
+        const resetMessageText =
+          resetWaLang === 'urdu'
+            ? `السلام علیکم ${ownerDisplay}!\n\nآپ کے NH POS Shop اکاؤنٹ کا نیا عارضی پاس ورڈ لگا دیا گیا ہے:\n\nدکان: ${resetPassShop.shop_name}\nای میل: ${
+                resetPassShop.owner_email || resetPassShop.id
+              }\nنیا پاس ورڈ: ${activePassForMsg}\n\nضروری ہدایت: برائے مہربانی اس نئے پاس ورڈ سے لاگ ان کرنے کے بعد سیکیورٹی کے لیے Admin Profile میں جا کر اپنا پاس ورڈ دوبارہ لازمی تبدیل کر لیں۔\n\nشکریہ!\nNH POS Support`
+            : `Assalam o Alaikum ${ownerDisplay}!\n\nAap ke NH POS Shop account ka naya temporary password laga diya gaya hai:\n\nStore: ${resetPassShop.shop_name}\nEmail: ${
+                resetPassShop.owner_email || resetPassShop.id
+              }\nNew Password: ${activePassForMsg}\n\nZaroori Hidayat: Jab aap is naye password ko laga kar login karein to please security ke liye Admin Profile mein ja kar apna password dobara lazmi change kar lein.\n\nShukriya!\nNH POS Support`;
+
+        const whatsappResetHref = `https://wa.me/${waDigits}?text=${encodeURIComponent(
+          resetMessageText
+        )}`;
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
+            <div className="bg-white rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-5 shadow-2xl border border-slate-100 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-black text-sm text-slate-900 truncate">
+                      Reset Store Owner Password
+                    </h3>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {resetPassShop.shop_name} • {ownerDisplay}
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setResetPassShop(null)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleResetOwnerPassword} className="space-y-3 text-xs">
-              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/70">
-                <span className="text-[10px] text-slate-400 font-bold uppercase block">Target Owner Email</span>
-                <span className="font-mono font-bold text-slate-800">
-                  {resetPassShop.owner_email || resetPassShop.id}
-                </span>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  New Shop Password (Min 6 characters, PBKDF2 Encrypted)
-                </label>
-                <input
-                  type="text"
-                  value={newOwnerPassword}
-                  onChange={e => setNewOwnerPassword(e.target.value)}
-                  placeholder="Enter new password for store owner..."
-                  required
-                  minLength={6}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs font-bold focus:outline-none focus:border-indigo-600 focus:bg-white"
-                />
-              </div>
-
-              {resetPassFeedback && (
-                <div
-                  className={`p-3 rounded-xl font-bold text-[11px] border space-y-2.5 ${
-                    resetPassFeedback.type === 'success'
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                      : 'bg-rose-50 border-rose-300 text-rose-800'
-                  }`}
-                >
-                  <div>{resetPassFeedback.text}</div>
-
-                  {resetPassFeedback.type === 'success' && lastSavedPassword && (
-                    <div className="pt-2 border-t border-emerald-200 flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const msg = `NH POS Shop Password Reset:\nShop: ${resetPassShop.shop_name}\nEmail: ${
-                            resetPassShop.owner_email || resetPassShop.id
-                          }\nNew Password: ${lastSavedPassword}`;
-                          navigator.clipboard?.writeText(msg);
-                          setCopiedResetCreds(true);
-                          setTimeout(() => setCopiedResetCreds(false), 2500);
-                        }}
-                        className="px-3 py-1.5 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        {copiedResetCreds ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedResetCreds ? 'Copied Details!' : 'Copy New Password'}</span>
-                      </button>
-
-                      <a
-                        href={`https://wa.me/${
-                          resetPassShop.phone
-                            ? resetPassShop.phone.replace(/[^0-9]/g, '').replace(/^0/, '92')
-                            : ''
-                        }?text=${encodeURIComponent(
-                          `السلام علیکم! آپ کے NH POS Shop اکاؤنٹ کا پاس ورڈ ری سیٹ کر دیا گیا ہے۔\n\nدکان: ${
-                            resetPassShop.shop_name
-                          }\nای میل: ${
-                            resetPassShop.owner_email || resetPassShop.id
-                          }\nنیا پاس ورڈ: ${lastSavedPassword}\n\nاب آپ اس نئے پاس ورڈ سے لاگ ان کر سکتے ہیں۔`
-                        )}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1.5"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        <span>Send via WhatsApp</span>
-                      </a>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -6791,22 +6809,206 @@ export const SuperAdminView: React.FC = () => {
                     setResetPassFeedback(null);
                     setLastSavedPassword('');
                   }}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl cursor-pointer"
+                  className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer shrink-0"
                 >
-                  Close
-                </button>
-                <button
-                  type="submit"
-                  disabled={isResettingPass}
-                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-bold text-xs rounded-xl shadow-sm cursor-pointer"
-                >
-                  {isResettingPass ? 'Encrypting & Saving...' : 'Confirm Password Reset'}
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-            </form>
+
+              <form onSubmit={handleResetOwnerPassword} className="space-y-3.5 text-xs">
+                {/* Top Summary: Target Owner Email + Current Saved Password Status in DB */}
+                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-slate-500 font-bold uppercase block">
+                        Target Owner Email
+                      </span>
+                      <span className="font-mono font-bold text-slate-900 break-all">
+                        {resetPassShop.owner_email || resetPassShop.id}
+                      </span>
+                    </div>
+                    {resetPassShop.phone && (
+                      <span className="text-[10px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md shrink-0">
+                        {resetPassShop.phone}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="pt-2.5 border-t border-slate-200/80 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] text-slate-500 font-bold uppercase">
+                        Current Saved Password (Database)
+                      </span>
+                      {resetPassStatus.loading ? (
+                        <span className="text-[10px] text-slate-400 font-semibold">Checking...</span>
+                      ) : resetPassStatus.hasPassword ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          🔒 PBKDF2-SHA256 Encrypted
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                          Not Set / Google Login Only
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-2">
+                      <span className="font-mono text-xs font-bold tracking-widest text-slate-700">
+                        {resetPassStatus.loading
+                          ? 'Checking...'
+                          : resetPassStatus.hasPassword
+                          ? '••••••••••••'
+                          : 'No password set'}
+                      </span>
+                      {resetPassStatus.lastUpdatedAt && (
+                        <span className="text-[10px] text-slate-500 font-medium">
+                          Updated: {new Date(resetPassStatus.lastUpdatedAt).toLocaleDateString()}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-[10px] leading-relaxed text-slate-500">
+                      Security ke liye user ka purana password database mein one-way encrypted (hash) hota hai, is liye original password show nahi kiya ja sakta. Neeche naya temporary password set kar ke WhatsApp par bhej dein.
+                    </p>
+                  </div>
+                </div>
+
+                {/* New Store Password Input + Generator */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-[11px] font-bold text-slate-800">
+                      New Store Password (Min 6 characters)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={generateTempStorePassword}
+                      className="text-[10px] font-bold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded-md cursor-pointer transition-colors"
+                    >
+                      Generate Strong Temp
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={newOwnerPassword}
+                    onChange={e => setNewOwnerPassword(e.target.value)}
+                    placeholder="Enter new temporary password for store owner..."
+                    required
+                    minLength={6}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs font-bold focus:outline-none focus:border-indigo-600 focus:bg-white"
+                  />
+                </div>
+
+                {/* WhatsApp Notification Template Preview (Roman Urdu / Urdu) */}
+                <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-emerald-900 flex items-center gap-1.5">
+                      <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>WhatsApp Password Reset Template</span>
+                    </span>
+                    <div className="inline-flex rounded-lg border border-emerald-300 bg-white overflow-hidden text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setResetWaLang('roman')}
+                        className={`px-2 py-0.5 cursor-pointer transition-colors ${
+                          resetWaLang === 'roman'
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-emerald-800 hover:bg-emerald-50'
+                        }`}
+                      >
+                        Roman Urdu
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setResetWaLang('urdu')}
+                        className={`px-2 py-0.5 cursor-pointer transition-colors ${
+                          resetWaLang === 'urdu'
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-emerald-800 hover:bg-emerald-50'
+                        }`}
+                      >
+                        اردو
+                      </button>
+                    </div>
+                  </div>
+
+                  <pre className="whitespace-pre-wrap font-sans text-[11px] leading-relaxed text-slate-700 bg-white/90 border border-emerald-200/80 rounded-lg p-2.5 max-h-36 overflow-y-auto">
+                    {resetMessageText}
+                  </pre>
+
+                  {lastSavedPassword ? (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <a
+                        href={whatsappResetHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 min-w-[160px] py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                      >
+                        <MessageCircle className="w-4 h-4 shrink-0" />
+                        <span>
+                          {waDigits ? 'Send New Password on WhatsApp' : 'Open WhatsApp & Send'}
+                        </span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(resetMessageText);
+                          setCopiedResetCreds(true);
+                          setTimeout(() => setCopiedResetCreds(false), 2500);
+                        }}
+                        className="py-2 px-3 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-xl text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        {copiedResetCreds ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{copiedResetCreds ? 'Copied!' : 'Copy Message'}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-[10px] text-emerald-800 font-medium">
+                      Pehle neeche <strong>Save New Password</strong> dabayein, phir 1-click WhatsApp send button active ho jayega.
+                    </p>
+                  )}
+                </div>
+
+                {resetPassFeedback && (
+                  <div
+                    className={`p-3 rounded-xl font-bold text-[11px] border ${
+                      resetPassFeedback.type === 'success'
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                        : 'bg-rose-50 border-rose-300 text-rose-800'
+                    }`}
+                  >
+                    {resetPassFeedback.text}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetPassShop(null);
+                      setResetPassFeedback(null);
+                      setLastSavedPassword('');
+                    }}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isResettingPass}
+                    className="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-bold text-xs rounded-xl shadow-sm cursor-pointer"
+                  >
+                    {isResettingPass ? 'Encrypting & Saving...' : 'Save New Password'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Customer WhatsApp Templates & Direct Send Modal */}
       {waTemplateShop && (() => {
