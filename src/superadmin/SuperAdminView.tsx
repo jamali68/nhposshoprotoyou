@@ -36,7 +36,8 @@ import {
   Send,
   Trash2,
   Edit2,
-  Plus
+  Plus,
+  Zap
 } from 'lucide-react';
 import { SuperAdminPushPanel } from './SuperAdminPushPanel';
 import { SuperAdminDeletedEntriesPanel } from './SuperAdminDeletedEntriesPanel';
@@ -165,6 +166,169 @@ function loadSavedWhatsAppTemplates(): SuperAdminWhatsAppTemplate[] {
     return DEFAULT_SA_WHATSAPP_TEMPLATES.map(t => ({ ...t }));
   }
 }
+
+type UsagePowerCategory = 'not_use' | 'normal' | 'high' | 'heavy';
+type UsagePowerMetricKind = 'netlify' | 'reads' | 'writes';
+
+interface UsagePowerMeta {
+  category: UsagePowerCategory;
+  rank: number; // 0 = not_use, 1 = normal, 2 = high, 3 = heavy
+  label: string;
+  shortLabel: string;
+  bars: number; // 0..5 segmented power cells
+  badgeClass: string;
+  barActiveClass: string;
+  barEmptyClass: string;
+  shellClass: string;
+  capClass: string;
+  valueTextClass: string;
+  rowClass: string;
+  dotClass: string;
+}
+
+const USAGE_POWER_SHOP_DAILY_LIMITS: Record<
+  UsagePowerMetricKind,
+  { normalMax: number; highMax: number }
+> = {
+  netlify: { normalMax: 600, highMax: 2000 },
+  reads: { normalMax: 800, highMax: 2500 },
+  writes: { normalMax: 150, highMax: 500 }
+};
+
+const USAGE_POWER_COMBINED_DAILY_LIMITS: Record<
+  UsagePowerMetricKind,
+  { normalMax: number; highMax: number }
+> = {
+  netlify: { normalMax: 3000, highMax: 7000 },
+  reads: { normalMax: 15000, highMax: 35000 },
+  writes: { normalMax: 6000, highMax: 14000 }
+};
+
+function getUsagePowerMeta(
+  value: number,
+  metric: UsagePowerMetricKind,
+  options?: { multiplier?: number; combined?: boolean }
+): UsagePowerMeta {
+  const safeVal = Math.max(0, Number(value) || 0);
+  const mult = Math.max(1, options?.multiplier || 1);
+  const limits = options?.combined
+    ? USAGE_POWER_COMBINED_DAILY_LIMITS[metric]
+    : USAGE_POWER_SHOP_DAILY_LIMITS[metric];
+  const normalMax = limits.normalMax * mult;
+  const highMax = limits.highMax * mult;
+
+  if (safeVal <= 0) {
+    return {
+      category: 'not_use',
+      rank: 0,
+      label: 'Not Use',
+      shortLabel: 'Not Use',
+      bars: 0,
+      badgeClass: 'bg-slate-100 text-slate-500 border-slate-200',
+      barActiveClass: 'bg-slate-300',
+      barEmptyClass: 'bg-slate-200/80',
+      shellClass: 'bg-slate-100/90 border-slate-300/80',
+      capClass: 'bg-slate-300',
+      valueTextClass: 'text-slate-500',
+      rowClass: 'bg-slate-50/80 border-slate-200/80',
+      dotClass: 'bg-slate-400'
+    };
+  }
+
+  if (safeVal <= normalMax) {
+    const ratio = safeVal / normalMax;
+    const bars = ratio <= 0.45 ? 1 : 2;
+    return {
+      category: 'normal',
+      rank: 1,
+      label: 'Normal Using',
+      shortLabel: 'Normal',
+      bars,
+      badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      barActiveClass: 'bg-gradient-to-t from-emerald-600 to-emerald-400 shadow-[0_0_5px_rgba(16,185,129,0.45)]',
+      barEmptyClass: 'bg-emerald-100/80',
+      shellClass: 'bg-emerald-50/90 border-emerald-300',
+      capClass: 'bg-emerald-400',
+      valueTextClass: 'text-emerald-700',
+      rowClass: 'bg-emerald-50/45 border-emerald-200/80',
+      dotClass: 'bg-emerald-500'
+    };
+  }
+
+  if (safeVal <= highMax) {
+    const ratio = (safeVal - normalMax) / Math.max(1, highMax - normalMax);
+    const bars = ratio <= 0.5 ? 3 : 4;
+    return {
+      category: 'high',
+      rank: 2,
+      label: 'High Power',
+      shortLabel: 'High',
+      bars,
+      badgeClass: 'bg-orange-50 text-orange-700 border-orange-300',
+      barActiveClass: 'bg-gradient-to-t from-orange-600 to-amber-400 shadow-[0_0_6px_rgba(249,115,22,0.5)]',
+      barEmptyClass: 'bg-orange-100/80',
+      shellClass: 'bg-orange-50/90 border-orange-300',
+      capClass: 'bg-orange-500',
+      valueTextClass: 'text-orange-700',
+      rowClass: 'bg-orange-50/50 border-orange-200/90',
+      dotClass: 'bg-orange-500'
+    };
+  }
+
+  return {
+    category: 'heavy',
+    rank: 3,
+    label: 'Heavy Max',
+    shortLabel: 'Heavy',
+    bars: 5,
+    badgeClass: 'bg-red-50 text-red-700 border-red-300',
+    barActiveClass: 'bg-gradient-to-t from-red-600 to-rose-500 shadow-[0_0_7px_rgba(239,68,68,0.55)]',
+    barEmptyClass: 'bg-red-100/80',
+    shellClass: 'bg-red-50/95 border-red-300',
+    capClass: 'bg-red-600',
+    valueTextClass: 'text-red-700',
+    rowClass: 'bg-red-50/55 border-red-200/90',
+    dotClass: 'bg-red-600'
+  };
+}
+
+const UsagePowerBattery: React.FC<{
+  meta: UsagePowerMeta;
+  segments?: number;
+  size?: 'sm' | 'md';
+}> = ({ meta, segments = 5, size = 'sm' }) => {
+  const filledCount =
+    segments === 5
+      ? meta.bars
+      : meta.bars === 0
+      ? 0
+      : Math.min(segments, Math.max(1, Math.round((meta.bars / 5) * segments)));
+  const segSizeClass = size === 'md' ? 'h-3 flex-1 min-w-[8px]' : 'h-2.5 w-2';
+  const capSizeClass = size === 'md' ? 'w-1 h-2.5' : 'w-[3px] h-2';
+
+  return (
+    <span className={`inline-flex items-center ${size === 'md' ? 'w-full' : ''}`} title={`${meta.label} (${meta.bars}/5 Power)`}>
+      <span
+        className={`inline-flex items-center gap-[2px] p-[2px] rounded-[5px] border ${meta.shellClass} ${
+          size === 'md' ? 'w-full' : ''
+        }`}
+      >
+        {Array.from({ length: segments }).map((_, idx) => {
+          const isLit = idx < filledCount;
+          return (
+            <span
+              key={idx}
+              className={`${segSizeClass} rounded-[2px] transition-all duration-300 ${
+                isLit ? meta.barActiveClass : meta.barEmptyClass
+              }`}
+            />
+          );
+        })}
+      </span>
+      <span className={`${capSizeClass} rounded-r-[2px] ml-[1px] shrink-0 ${meta.capClass}`} />
+    </span>
+  );
+};
 
 export const SuperAdminView: React.FC = () => {
   const {
@@ -2112,9 +2276,29 @@ export const SuperAdminView: React.FC = () => {
                     <th className="py-3 px-4">Store Profile</th>
                     <th className="py-3 px-4">Owner &amp; Email</th>
                     <th className="py-3 px-4">
-                      {hostingMode === 'firebase_only'
-                        ? 'Live Usage (Firebase Only Mode)'
-                        : 'Live Usage (Netlify 24h + Firebase)'}
+                      <div>
+                        {hostingMode === 'firebase_only'
+                          ? 'Live Usage Power (Firebase Only)'
+                          : 'Live Usage Power (Netlify 24h + Firebase)'}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[9px] font-bold normal-case tracking-normal">
+                        <span className="inline-flex items-center gap-1 text-slate-500">
+                          <span className="w-2 h-2 rounded-full bg-slate-400" />
+                          Not Use
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-emerald-700">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                          Normal
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-orange-700">
+                          <span className="w-2 h-2 rounded-full bg-orange-500" />
+                          High
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-red-700">
+                          <span className="w-2 h-2 rounded-full bg-red-600" />
+                          Heavy
+                        </span>
+                      </div>
                     </th>
                     <th className="py-3 px-4 text-center">Store Access (Lock/Unlock)</th>
                     <th className="py-3 px-4 text-right">Master Actions</th>
@@ -2193,21 +2377,86 @@ export const SuperAdminView: React.FC = () => {
                             </div>
                           </td>
 
-                          <td className="py-3.5 px-4">
-                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono font-bold">
-                              <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
-                                {hostingMode === 'firebase_only' ? 'FB Host 24h' : 'Netlify 24h'}:{' '}
-                                {(dUsage?.netlifyTotalRequests || 0).toLocaleString()} req ({dUsage?.netlifyBandwidthMB || 0} MB)
-                              </span>
-                              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                FB 24h R: {(uRow?.daily.firebaseReads || 0).toLocaleString()} | W:{' '}
-                                {((uRow?.daily.firebaseWrites || 0) + (uRow?.daily.firebaseDeletes || 0)).toLocaleString()}
-                              </span>
-                              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                                7d FB: {((wUsage?.firebaseReads || 0) >= 1000 ? `${((wUsage?.firebaseReads || 0) / 1000).toFixed(1)}K` : (wUsage?.firebaseReads || 0))} R /{' '}
-                                {((wUsage?.firebaseWrites || 0) + (wUsage?.firebaseDeletes || 0))} W
-                              </span>
-                            </div>
+                          <td className="py-3 px-4 min-w-[265px]">
+                            {(() => {
+                              const netlifyReq = dUsage?.netlifyTotalRequests || 0;
+                              const dailyReads = uRow?.daily.firebaseReads || 0;
+                              const dailyWrites =
+                                (uRow?.daily.firebaseWrites || 0) + (uRow?.daily.firebaseDeletes || 0);
+                              const netlifyPower = getUsagePowerMeta(netlifyReq, 'netlify');
+                              const readsPower = getUsagePowerMeta(dailyReads, 'reads');
+                              const writesPower = getUsagePowerMeta(dailyWrites, 'writes');
+                              const topPower = [netlifyPower, readsPower, writesPower].reduce((max, cur) =>
+                                cur.rank > max.rank ? cur : max
+                              );
+
+                              const rows = [
+                                {
+                                  key: 'netlify',
+                                  label: hostingMode === 'firebase_only' ? 'FB Host' : 'Netlify',
+                                  value: `${netlifyReq.toLocaleString()} req`,
+                                  meta: netlifyPower
+                                },
+                                {
+                                  key: 'reads',
+                                  label: 'Daily R',
+                                  value: dailyReads.toLocaleString(),
+                                  meta: readsPower
+                                },
+                                {
+                                  key: 'writes',
+                                  label: 'Daily W',
+                                  value: dailyWrites.toLocaleString(),
+                                  meta: writesPower
+                                }
+                              ];
+
+                              return (
+                                <div className="space-y-1.5">
+                                  {/* Top Overall Power Level Header */}
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[9px] font-black uppercase tracking-wide ${topPower.badgeClass}`}
+                                    >
+                                      <Zap className="w-2.5 h-2.5 shrink-0" />
+                                      <span>{topPower.label}</span>
+                                    </span>
+                                    <span className="text-[9px] font-mono font-bold text-slate-500">
+                                      {dUsage?.netlifyBandwidthMB || 0} MB · 7d:{' '}
+                                      {(wUsage?.firebaseReads || 0) >= 1000
+                                        ? `${((wUsage?.firebaseReads || 0) / 1000).toFixed(1)}K`
+                                        : wUsage?.firebaseReads || 0}
+                                      R / {(wUsage?.firebaseWrites || 0) + (wUsage?.firebaseDeletes || 0)}W
+                                    </span>
+                                  </div>
+
+                                  {/* 3 Power-Type Meter Bars (Netlify, Daily Reads, Daily Writes) */}
+                                  <div className="space-y-1">
+                                    {rows.map(item => (
+                                      <div
+                                        key={item.key}
+                                        className={`flex items-center justify-between gap-2 px-2 py-1 rounded-lg border ${item.meta.rowClass}`}
+                                      >
+                                        <span className="text-[10px] font-bold text-slate-600 w-12 shrink-0">
+                                          {item.label}
+                                        </span>
+                                        <UsagePowerBattery meta={item.meta} segments={5} size="sm" />
+                                        <span
+                                          className={`text-[10px] font-mono font-black tabular-nums text-right min-w-[56px] ${item.meta.valueTextClass}`}
+                                        >
+                                          {item.value}
+                                        </span>
+                                        <span
+                                          className={`px-1.5 py-0.5 rounded border text-[8px] font-black uppercase tracking-tight shrink-0 min-w-[44px] text-center ${item.meta.badgeClass}`}
+                                        >
+                                          {item.meta.shortLabel}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </td>
 
                           <td className="py-3.5 px-4 text-center">
@@ -2597,52 +2846,58 @@ export const SuperAdminView: React.FC = () => {
             {/* ========================================================================= */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {/* Card 1: Netlify / Web Requests (Monthly Reset + 24h Console Window) */}
-              <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs space-y-2.5">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-sky-100 text-sky-800">
-                    {isFirebaseOnly ? 'FB Hosting & Fn Req' : 'Netlify Requests'}
-                  </span>
-                  <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
-                    Resets Monthly ({resetCountdown.netlifyResetInDays}d)
-                  </span>
-                </div>
-                <div>
-                  <div className="flex items-baseline justify-between">
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">
-                        Last 24h Console Window
+              {(() => {
+                const isAllShops = selectedUsageShopId === 'ALL_SHOPS';
+                const netlifyCardPower = getUsagePowerMeta(last24hData.netlifyTotalRequests, 'netlify', {
+                  combined: isAllShops
+                });
+                return (
+                  <div className={`bg-white rounded-2xl p-4 border shadow-xs space-y-2.5 ${netlifyCardPower.rowClass}`}>
+                    <div className="flex items-center justify-between gap-1 flex-wrap">
+                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-sky-100 text-sky-800">
+                        {isFirebaseOnly ? 'FB Hosting & Fn Req' : 'Netlify Requests'}
                       </span>
-                      <div className="text-2xl font-black font-mono text-slate-900">
-                        {last24hData.netlifyTotalRequests.toLocaleString()}
-                        <span className="text-xs font-bold text-sky-700 ml-1">req</span>
-                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[9px] font-black uppercase px-2 py-0.5 rounded border ${netlifyCardPower.badgeClass}`}
+                      >
+                        <Zap className="w-2.5 h-2.5" />
+                        {netlifyCardPower.label}
+                      </span>
                     </div>
-                    <div className="text-right">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">
-                        This Month Total
-                      </span>
-                      <div className="text-sm font-black font-mono text-sky-800">
-                        {monthlyData.netlifyTotalRequests.toLocaleString()}
+                    <div>
+                      <div className="flex items-baseline justify-between">
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                            Last 24h Console Window
+                          </span>
+                          <div className={`text-2xl font-black font-mono ${netlifyCardPower.valueTextClass}`}>
+                            {last24hData.netlifyTotalRequests.toLocaleString()}
+                            <span className="text-xs font-bold ml-1 opacity-80">req</span>
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                            This Month Total
+                          </span>
+                          <div className="text-sm font-black font-mono text-sky-800">
+                            {monthlyData.netlifyTotalRequests.toLocaleString()}
+                          </div>
+                        </div>
                       </div>
+                      <p className="text-[11px] text-slate-500 font-semibold mt-1">
+                        24h Web/CDN: <b className="font-mono text-slate-800">{last24hData.netlifyWebRequests.toLocaleString()}</b> · Fn Calls:{' '}
+                        <b className="font-mono text-sky-700">{last24hData.netlifyFunctionCalls.toLocaleString()}</b> · p50:{' '}
+                        <b className="font-mono text-emerald-700">{last24hData.netlifyDurationP50Sec}s</b>
+                      </p>
+                    </div>
+                    <UsagePowerBattery meta={netlifyCardPower} segments={10} size="md" />
+                    <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                      <span>Month Used: {monthlyWebReqPct}%</span>
+                      <span>Resets ({resetCountdown.netlifyResetInDays}d) · {monthlyWebReqLimit.toLocaleString()}</span>
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-500 font-semibold mt-1">
-                    24h Web/CDN: <b className="font-mono text-slate-800">{last24hData.netlifyWebRequests.toLocaleString()}</b> · Fn Calls:{' '}
-                    <b className="font-mono text-sky-700">{last24hData.netlifyFunctionCalls.toLocaleString()}</b> · p50:{' '}
-                    <b className="font-mono text-emerald-700">{last24hData.netlifyDurationP50Sec}s</b>
-                  </p>
-                </div>
-                <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-sky-500 rounded-full transition-all"
-                    style={{ width: `${Math.max(2, monthlyWebReqPct)}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-[10px] text-slate-500 font-mono">
-                  <span>Month Used: {monthlyWebReqPct}%</span>
-                  <span>Month Limit: {monthlyWebReqLimit.toLocaleString()}</span>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Card 2: Netlify / Hosting Bandwidth (Monthly Reset + 24h Console Window) */}
               <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs space-y-2.5">
@@ -2693,114 +2948,126 @@ export const SuperAdminView: React.FC = () => {
               </div>
 
               {/* Card 3: Firebase Firestore Reads (DAILY 24H RESET + 7-Day Console Trend) */}
-              <div className="bg-white rounded-2xl p-4 border border-emerald-200 shadow-xs space-y-2.5">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                    Firebase Reads
-                  </span>
-                  <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    Daily Reset ({resetCountdown.firebaseResetInLabel})
-                  </span>
-                </div>
-                <div>
-                  <div className="flex items-baseline justify-between">
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">
-                        {usagePeriod === 'daily' ? 'Today Daily Reads (24h)' : `7d Console / ${usagePeriod.toUpperCase()}`}
+              {(() => {
+                const isAllShops = selectedUsageShopId === 'ALL_SHOPS';
+                const readsCardPower = getUsagePowerMeta(dailyData.firebaseReads, 'reads', {
+                  combined: isAllShops
+                });
+                return (
+                  <div className={`bg-white rounded-2xl p-4 border shadow-xs space-y-2.5 ${readsCardPower.rowClass}`}>
+                    <div className="flex items-center justify-between gap-1 flex-wrap">
+                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                        Firebase Reads
                       </span>
-                      <div className="text-2xl font-black font-mono text-emerald-700">
-                        {usagePeriod === 'daily'
-                          ? dailyData.firebaseReads.toLocaleString()
-                          : usagePeriod === 'weekly'
-                            ? `${formatted7dReads} (${thisWeekTotalReads.toLocaleString()})`
-                            : periodData.firebaseReads.toLocaleString()}
-                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[9px] font-black uppercase px-2 py-0.5 rounded border ${readsCardPower.badgeClass}`}
+                      >
+                        <Zap className="w-2.5 h-2.5" />
+                        {readsCardPower.label}
+                      </span>
                     </div>
-                    <div className="text-right">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">
-                        7-Day Console
-                      </span>
-                      <div className="text-xs font-black font-mono text-emerald-800">
-                        {formatted7dReads}{' '}
-                        <span className="text-[10px] text-emerald-600">
-                          ({readsWoWPct >= 0 ? `+${readsWoWPct}%` : `${readsWoWPct}%`})
-                        </span>
+                    <div>
+                      <div className="flex items-baseline justify-between">
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                            {usagePeriod === 'daily' ? 'Today Daily Reads (24h)' : `7d Console / ${usagePeriod.toUpperCase()}`}
+                          </span>
+                          <div className={`text-2xl font-black font-mono ${readsCardPower.valueTextClass}`}>
+                            {usagePeriod === 'daily'
+                              ? dailyData.firebaseReads.toLocaleString()
+                              : usagePeriod === 'weekly'
+                                ? `${formatted7dReads} (${thisWeekTotalReads.toLocaleString()})`
+                                : periodData.firebaseReads.toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                            7-Day Console
+                          </span>
+                          <div className="text-xs font-black font-mono text-emerald-800">
+                            {formatted7dReads}{' '}
+                            <span className="text-[10px] text-emerald-600">
+                              ({readsWoWPct >= 0 ? `+${readsWoWPct}%` : `${readsWoWPct}%`})
+                            </span>
+                          </div>
+                        </div>
                       </div>
+                      <p className="text-[11px] text-slate-500 font-semibold mt-1">
+                        Today Left:{' '}
+                        <b className="font-mono text-slate-800">
+                          {Math.max(0, fbDailyReadLimit - dailyData.firebaseReads).toLocaleString()}
+                        </b>{' '}
+                        / {fbDailyReadLimit.toLocaleString()} daily limit
+                      </p>
+                    </div>
+                    <UsagePowerBattery meta={readsCardPower} segments={10} size="md" />
+                    <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                      <span>Today Used: {fbDailyReadPct}%</span>
+                      <span>Reset ({resetCountdown.firebaseResetInLabel}) · 50K/day</span>
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-500 font-semibold mt-1">
-                    Today Left:{' '}
-                    <b className="font-mono text-slate-800">
-                      {Math.max(0, fbDailyReadLimit - dailyData.firebaseReads).toLocaleString()}
-                    </b>{' '}
-                    / {fbDailyReadLimit.toLocaleString()} daily limit
-                  </p>
-                </div>
-                <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-emerald-500 rounded-full transition-all"
-                    style={{ width: `${Math.max(2, fbDailyReadPct)}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-[10px] text-slate-500 font-mono">
-                  <span>Today Used: {fbDailyReadPct}%</span>
-                  <span>Daily Quota: 50,000 / day</span>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Card 4: Firebase Firestore Writes & Deletes (DAILY 24H RESET + 7-Day Console Trend) */}
-              <div className="bg-white rounded-2xl p-4 border border-amber-200 shadow-xs space-y-2.5">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-800">
-                    Firebase Writes
-                  </span>
-                  <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                    Daily Reset ({resetCountdown.firebaseResetInLabel})
-                  </span>
-                </div>
-                <div>
-                  <div className="flex items-baseline justify-between">
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">
-                        {usagePeriod === 'daily' ? 'Today Daily Writes (24h)' : `7d Console / ${usagePeriod.toUpperCase()}`}
+              {(() => {
+                const isAllShops = selectedUsageShopId === 'ALL_SHOPS';
+                const writesCardPower = getUsagePowerMeta(dailyWritesAndDeletes, 'writes', {
+                  combined: isAllShops
+                });
+                return (
+                  <div className={`bg-white rounded-2xl p-4 border shadow-xs space-y-2.5 ${writesCardPower.rowClass}`}>
+                    <div className="flex items-center justify-between gap-1 flex-wrap">
+                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                        Firebase Writes
                       </span>
-                      <div className="text-2xl font-black font-mono text-amber-700">
-                        {usagePeriod === 'daily'
-                          ? dailyWritesAndDeletes.toLocaleString()
-                          : totalWritesAndDeletes.toLocaleString()}
-                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[9px] font-black uppercase px-2 py-0.5 rounded border ${writesCardPower.badgeClass}`}
+                      >
+                        <Zap className="w-2.5 h-2.5" />
+                        {writesCardPower.label}
+                      </span>
                     </div>
-                    <div className="text-right">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">
-                        7-Day Console
-                      </span>
-                      <div className="text-xs font-black font-mono text-amber-800">
-                        {thisWeekTotalWrites.toLocaleString()}{' '}
-                        <span className="text-[10px] text-amber-700">
-                          ({writesWoWPct >= 0 ? `+${writesWoWPct}%` : `${writesWoWPct}%`})
-                        </span>
+                    <div>
+                      <div className="flex items-baseline justify-between">
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                            {usagePeriod === 'daily' ? 'Today Daily Writes (24h)' : `7d Console / ${usagePeriod.toUpperCase()}`}
+                          </span>
+                          <div className={`text-2xl font-black font-mono ${writesCardPower.valueTextClass}`}>
+                            {usagePeriod === 'daily'
+                              ? dailyWritesAndDeletes.toLocaleString()
+                              : totalWritesAndDeletes.toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                            7-Day Console
+                          </span>
+                          <div className="text-xs font-black font-mono text-amber-800">
+                            {thisWeekTotalWrites.toLocaleString()}{' '}
+                            <span className="text-[10px] text-amber-700">
+                              ({writesWoWPct >= 0 ? `+${writesWoWPct}%` : `${writesWoWPct}%`})
+                            </span>
+                          </div>
+                        </div>
                       </div>
+                      <p className="text-[11px] text-slate-500 font-semibold mt-1">
+                        Today Writes: <b className="font-mono text-slate-800">{dailyData.firebaseWrites}</b> · Deletes:{' '}
+                        <b className="font-mono text-rose-600">{dailyData.firebaseDeletes}</b> · Left:{' '}
+                        <b className="font-mono text-slate-800">
+                          {Math.max(0, fbDailyWriteLimit - dailyWritesAndDeletes).toLocaleString()}
+                        </b>
+                      </p>
+                    </div>
+                    <UsagePowerBattery meta={writesCardPower} segments={10} size="md" />
+                    <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                      <span>Today Used: {fbDailyWritePct}%</span>
+                      <span>Reset ({resetCountdown.firebaseResetInLabel}) · 20K/day</span>
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-500 font-semibold mt-1">
-                    Today Writes: <b className="font-mono text-slate-800">{dailyData.firebaseWrites}</b> · Deletes:{' '}
-                    <b className="font-mono text-rose-600">{dailyData.firebaseDeletes}</b> · Left:{' '}
-                    <b className="font-mono text-slate-800">
-                      {Math.max(0, fbDailyWriteLimit - dailyWritesAndDeletes).toLocaleString()}
-                    </b>
-                  </p>
-                </div>
-                <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-amber-500 rounded-full transition-all"
-                    style={{ width: `${Math.max(2, fbDailyWritePct)}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-[10px] text-slate-500 font-mono">
-                  <span>Today Used: {fbDailyWritePct}%</span>
-                  <span>Daily Quota: 20,000 / day</span>
-                </div>
-              </div>
+                );
+              })()}
             </div>
 
             {/* ========================================================================= */}
@@ -3165,97 +3432,175 @@ export const SuperAdminView: React.FC = () => {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {/* Pinned Master Row: All Shops Combined */}
-                    <tr className="bg-indigo-50/70 font-bold">
-                      <td className="py-3 px-4">
-                        <div className="font-black text-indigo-950 text-xs flex items-center gap-1.5">
-                          <span>🌍 ALL SHOPS COMBINED ({shops.length} Stores)</span>
-                        </div>
-                        <span className="text-[10px] text-indigo-700 font-semibold">
-                          تمام دکانوں کا مجموعی ریکارڈ ({usagePeriod.toUpperCase()})
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 font-mono">
-                        <span className="text-sm font-black text-sky-800">
-                          {(usagePeriod === 'daily'
-                            ? combinedUsageReport.last24h.netlifyTotalRequests
-                            : combinedUsageReport[usagePeriod].netlifyTotalRequests
-                          ).toLocaleString()}
-                        </span>
-                        <span className="block text-[10px] text-slate-500">
-                          Web:{' '}
-                          {(usagePeriod === 'daily'
-                            ? combinedUsageReport.last24h.netlifyWebRequests
-                            : combinedUsageReport[usagePeriod].netlifyWebRequests
-                          ).toLocaleString()}{' '}
-                          | Fn:{' '}
-                          {(usagePeriod === 'daily'
-                            ? combinedUsageReport.last24h.netlifyFunctionCalls
-                            : combinedUsageReport[usagePeriod].netlifyFunctionCalls
-                          ).toLocaleString()}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 font-mono">
-                        <span className="font-black text-indigo-800">
-                          {usagePeriod === 'daily'
-                            ? combinedUsageReport.last24h.netlifyBandwidthMB
-                            : combinedUsageReport[usagePeriod].netlifyBandwidthMB}{' '}
-                          MB
-                        </span>
-                        <span className="block text-[10px] text-slate-500">
-                          p50: {combinedUsageReport.last24h.netlifyDurationP50Sec}s · Err: {combinedUsageReport.last24h.netlifyErrorRatePct}%
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 font-mono">
-                        <span className="font-black text-emerald-700">
-                          {combinedUsageReport[usagePeriod].firebaseReads.toLocaleString()}
-                        </span>
-                        <span className="block text-[10px] text-slate-500">
-                          7d Console: {(combinedUsageReport.weekly.firebaseReads / 1000).toFixed(1)}K / 50K day
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 font-mono">
-                        <span className="font-black text-amber-700">
-                          {(
-                            combinedUsageReport[usagePeriod].firebaseWrites +
-                            combinedUsageReport[usagePeriod].firebaseDeletes
-                          ).toLocaleString()}
-                        </span>
-                        <span className="block text-[10px] text-slate-500">
-                          7d Console: {combinedUsageReport.weekly.firebaseWrites + combinedUsageReport.weekly.firebaseDeletes} / 20K day
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedUsageShopId('ALL_SHOPS')}
-                          className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black cursor-pointer"
-                        >
-                          View All History
-                        </button>
-                      </td>
-                    </tr>
+                    {(() => {
+                      const combReq =
+                        usagePeriod === 'daily'
+                          ? combinedUsageReport.last24h.netlifyTotalRequests
+                          : combinedUsageReport[usagePeriod].netlifyTotalRequests;
+                      const combReads = combinedUsageReport[usagePeriod].firebaseReads;
+                      const combWrites =
+                        combinedUsageReport[usagePeriod].firebaseWrites +
+                        combinedUsageReport[usagePeriod].firebaseDeletes;
+                      const combReqPower = getUsagePowerMeta(combReq, 'netlify', {
+                        multiplier: periodMultiplier,
+                        combined: true
+                      });
+                      const combReadsPower = getUsagePowerMeta(combReads, 'reads', {
+                        multiplier: periodMultiplier,
+                        combined: true
+                      });
+                      const combWritesPower = getUsagePowerMeta(combWrites, 'writes', {
+                        multiplier: periodMultiplier,
+                        combined: true
+                      });
+                      return (
+                        <tr className="bg-indigo-50/70 font-bold">
+                          <td className="py-3 px-4">
+                            <div className="font-black text-indigo-950 text-xs flex items-center gap-1.5">
+                              <span>🌍 ALL SHOPS COMBINED ({shops.length} Stores)</span>
+                            </div>
+                            <span className="text-[10px] text-indigo-700 font-semibold">
+                              تمام دکانوں کا مجموعی ریکارڈ ({usagePeriod.toUpperCase()})
+                            </span>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[9px] font-bold">
+                              <span className="inline-flex items-center gap-1 text-slate-500"><span className="w-1.5 h-1.5 rounded-full bg-slate-400" />Not Use</span>
+                              <span className="inline-flex items-center gap-1 text-emerald-700"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Normal</span>
+                              <span className="inline-flex items-center gap-1 text-orange-700"><span className="w-1.5 h-1.5 rounded-full bg-orange-500" />High</span>
+                              <span className="inline-flex items-center gap-1 text-red-700"><span className="w-1.5 h-1.5 rounded-full bg-red-600" />Heavy</span>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 font-mono">
+                            <div className="flex items-center gap-2">
+                              <span className={`text-sm font-black ${combReqPower.valueTextClass}`}>
+                                {combReq.toLocaleString()}
+                              </span>
+                              <span className={`px-1.5 py-0.5 rounded border text-[8px] font-black uppercase ${combReqPower.badgeClass}`}>
+                                {combReqPower.shortLabel}
+                              </span>
+                            </div>
+                            <div className="mt-1">
+                              <UsagePowerBattery meta={combReqPower} segments={5} size="sm" />
+                            </div>
+                            <span className="block text-[10px] text-slate-500 mt-1">
+                              Web:{' '}
+                              {(usagePeriod === 'daily'
+                                ? combinedUsageReport.last24h.netlifyWebRequests
+                                : combinedUsageReport[usagePeriod].netlifyWebRequests
+                              ).toLocaleString()}{' '}
+                              | Fn:{' '}
+                              {(usagePeriod === 'daily'
+                                ? combinedUsageReport.last24h.netlifyFunctionCalls
+                                : combinedUsageReport[usagePeriod].netlifyFunctionCalls
+                              ).toLocaleString()}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 font-mono">
+                            <span className="font-black text-indigo-800">
+                              {usagePeriod === 'daily'
+                                ? combinedUsageReport.last24h.netlifyBandwidthMB
+                                : combinedUsageReport[usagePeriod].netlifyBandwidthMB}{' '}
+                              MB
+                            </span>
+                            <span className="block text-[10px] text-slate-500">
+                              p50: {combinedUsageReport.last24h.netlifyDurationP50Sec}s · Err: {combinedUsageReport.last24h.netlifyErrorRatePct}%
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 font-mono">
+                            <div className="flex items-center gap-2">
+                              <span className={`text-sm font-black ${combReadsPower.valueTextClass}`}>
+                                {combReads.toLocaleString()}
+                              </span>
+                              <span className={`px-1.5 py-0.5 rounded border text-[8px] font-black uppercase ${combReadsPower.badgeClass}`}>
+                                {combReadsPower.shortLabel}
+                              </span>
+                            </div>
+                            <div className="mt-1">
+                              <UsagePowerBattery meta={combReadsPower} segments={5} size="sm" />
+                            </div>
+                            <span className="block text-[10px] text-slate-500 mt-1">
+                              7d Console: {(combinedUsageReport.weekly.firebaseReads / 1000).toFixed(1)}K / 50K day
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 font-mono">
+                            <div className="flex items-center gap-2">
+                              <span className={`text-sm font-black ${combWritesPower.valueTextClass}`}>
+                                {combWrites.toLocaleString()}
+                              </span>
+                              <span className={`px-1.5 py-0.5 rounded border text-[8px] font-black uppercase ${combWritesPower.badgeClass}`}>
+                                {combWritesPower.shortLabel}
+                              </span>
+                            </div>
+                            <div className="mt-1">
+                              <UsagePowerBattery meta={combWritesPower} segments={5} size="sm" />
+                            </div>
+                            <span className="block text-[10px] text-slate-500 mt-1">
+                              7d Console: {combinedUsageReport.weekly.firebaseWrites + combinedUsageReport.weekly.firebaseDeletes} / 20K day
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedUsageShopId('ALL_SHOPS')}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black cursor-pointer"
+                            >
+                              View All History
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })()}
 
                     {/* Individual Shop Rows */}
                     {shopUsageRows.map(row => {
                       const p = row[usagePeriod];
                       const pReq = usagePeriod === 'daily' ? row.last24h : p;
                       const isSelected = selectedUsageShopId === row.shopId;
+                      const rowReqPower = getUsagePowerMeta(pReq.netlifyTotalRequests, 'netlify', {
+                        multiplier: periodMultiplier
+                      });
+                      const rowReadsPower = getUsagePowerMeta(p.firebaseReads, 'reads', {
+                        multiplier: periodMultiplier
+                      });
+                      const rowWritesVal = p.firebaseWrites + p.firebaseDeletes;
+                      const rowWritesPower = getUsagePowerMeta(rowWritesVal, 'writes', {
+                        multiplier: periodMultiplier
+                      });
+                      const rowTopPower = [rowReqPower, rowReadsPower, rowWritesPower].reduce((max, cur) =>
+                        cur.rank > max.rank ? cur : max
+                      );
+
                       return (
                         <tr
                           key={row.shopId}
                           className={`hover:bg-slate-50 transition-colors ${isSelected ? 'bg-emerald-50/50' : ''}`}
                         >
                           <td className="py-3 px-4">
-                            <div className="font-bold text-slate-900">{row.shopName}</div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-slate-900">{row.shopName}</span>
+                              <span
+                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[8px] font-black uppercase ${rowTopPower.badgeClass}`}
+                              >
+                                <Zap className="w-2.5 h-2.5" />
+                                {rowTopPower.shortLabel}
+                              </span>
+                            </div>
                             <div className="text-[10px] text-slate-500">
                               {row.ownerName} ({row.ownerEmail || 'No email'})
                             </div>
                           </td>
                           <td className="py-3 px-4 font-mono">
-                            <span className="font-black text-slate-900">
-                              {pReq.netlifyTotalRequests.toLocaleString()}
-                            </span>
-                            <span className="block text-[10px] text-slate-500">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`font-black ${rowReqPower.valueTextClass}`}>
+                                {pReq.netlifyTotalRequests.toLocaleString()}
+                              </span>
+                              <span className={`px-1.5 py-0.5 rounded border text-[8px] font-black uppercase ${rowReqPower.badgeClass}`}>
+                                {rowReqPower.shortLabel}
+                              </span>
+                            </div>
+                            <div className="mt-1">
+                              <UsagePowerBattery meta={rowReqPower} segments={5} size="sm" />
+                            </div>
+                            <span className="block text-[10px] text-slate-500 mt-1">
                               Web: {pReq.netlifyWebRequests.toLocaleString()} | Fn: {pReq.netlifyFunctionCalls.toLocaleString()}
                             </span>
                           </td>
@@ -3266,16 +3611,34 @@ export const SuperAdminView: React.FC = () => {
                             </span>
                           </td>
                           <td className="py-3 px-4 font-mono">
-                            <span className="font-bold text-emerald-700">{p.firebaseReads.toLocaleString()}</span>
-                            <span className="block text-[10px] text-slate-400">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`font-black ${rowReadsPower.valueTextClass}`}>
+                                {p.firebaseReads.toLocaleString()}
+                              </span>
+                              <span className={`px-1.5 py-0.5 rounded border text-[8px] font-black uppercase ${rowReadsPower.badgeClass}`}>
+                                {rowReadsPower.shortLabel}
+                              </span>
+                            </div>
+                            <div className="mt-1">
+                              <UsagePowerBattery meta={rowReadsPower} segments={5} size="sm" />
+                            </div>
+                            <span className="block text-[10px] text-slate-400 mt-1">
                               7d: {row.weekly.firebaseReads >= 1000 ? `${(row.weekly.firebaseReads / 1000).toFixed(1)}K` : row.weekly.firebaseReads}
                             </span>
                           </td>
                           <td className="py-3 px-4 font-mono">
-                            <span className="font-bold text-amber-700">
-                              {(p.firebaseWrites + p.firebaseDeletes).toLocaleString()}
-                            </span>
-                            <span className="block text-[10px] text-slate-400">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`font-black ${rowWritesPower.valueTextClass}`}>
+                                {rowWritesVal.toLocaleString()}
+                              </span>
+                              <span className={`px-1.5 py-0.5 rounded border text-[8px] font-black uppercase ${rowWritesPower.badgeClass}`}>
+                                {rowWritesPower.shortLabel}
+                              </span>
+                            </div>
+                            <div className="mt-1">
+                              <UsagePowerBattery meta={rowWritesPower} segments={5} size="sm" />
+                            </div>
+                            <span className="block text-[10px] text-slate-400 mt-1">
                               7d: {row.weekly.firebaseWrites + row.weekly.firebaseDeletes}
                             </span>
                           </td>
