@@ -418,19 +418,35 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   };
 
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const inputEl = e.target;
+    const file = inputEl.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (event) => {
-      const text = event.target?.result as string;
-      const success = importDataJSON(text);
-      if (success) {
-        setImportNotification('ڈیٹا بیک اپ کامیابی سے ری اسٹور ہو گیا ہے!');
-        setTimeout(() => setImportNotification(null), 4000);
-      } else {
-        setImportNotification('غلط فائل فارمیٹ۔ برائے مہربانی درست JSON فائل منتخب کریں۔');
-        setTimeout(() => setImportNotification(null), 4000);
+      try {
+        const text = String(event.target?.result || '');
+        const success = importDataJSON(text);
+        if (success) {
+          const msg = '✅ ڈیٹا بیک اپ کامیابی سے ری اسٹور ہو گیا ہے!';
+          setImportNotification(msg);
+          showAppAlert(msg);
+          setTimeout(() => setImportNotification(null), 5000);
+        } else {
+          const errMsg = '❌ غلط فائل فارمیٹ۔ برائے مہربانی درست NH POS JSON بیک اپ فائل منتخب کریں۔';
+          setImportNotification(errMsg);
+          showAppAlert(errMsg);
+          setTimeout(() => setImportNotification(null), 5000);
+        }
+      } finally {
+        inputEl.value = '';
       }
+    };
+    reader.onerror = () => {
+      inputEl.value = '';
+      const errMsg = '❌ فائل پڑھنے میں خرابی پیش آئی۔ دوبارہ کوشش کریں۔';
+      setImportNotification(errMsg);
+      showAppAlert(errMsg);
+      setTimeout(() => setImportNotification(null), 5000);
     };
     reader.readAsText(file);
   };
@@ -1408,17 +1424,17 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                     );
                   })()}
 
-                  {/* Restore Backup Sub-menu Item */}
-                  <label className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800/70 transition-colors cursor-pointer text-left group">
+                  {/* Restore Backup Sub-menu Item (No restrictive accept attr so Android Chrome never greys out .json files) */}
+                  <label className="relative w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800/70 transition-colors cursor-pointer text-left group">
                     <Upload className="w-3.5 h-3.5 text-blue-400 shrink-0 group-hover:scale-110 transition-transform" />
                     <div>
                       <span className="block font-semibold text-slate-200">Data Restore</span>
                       <span className="block text-[10px] text-slate-400">Import backup JSON</span>
                     </div>
-                    <input type="file" accept=".json" onChange={handleImportFile} className="hidden" />
+                    <input type="file" onChange={handleImportFile} className="sr-only" />
                   </label>
 
-                  {/* Smart SQL Import (.sql) Sub-menu Item */}
+                  {/* Smart SQL / JSON Import Sub-menu Item */}
                   {(() => {
                     const canSqlImport = userRole === 'super_admin' || moduleConfig.featurePermissions.allowSqlImport !== false;
                     return (
@@ -1442,12 +1458,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                           <FileCode className={`w-3.5 h-3.5 shrink-0 ${canSqlImport ? 'text-cyan-400 group-hover:scale-110 transition-transform' : 'text-rose-400'}`} />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className={`font-semibold truncate ${canSqlImport ? 'text-slate-200' : 'text-slate-400'}`}>Smart SQL Import</span>
+                              <span className={`font-semibold truncate ${canSqlImport ? 'text-slate-200' : 'text-slate-400'}`}>Smart SQL / JSON Import</span>
                               <span className="text-[9px] px-1.5 py-0.2 bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 rounded font-bold uppercase shrink-0">
-                                .sql
+                                .sql/.json
                               </span>
                             </div>
-                            <span className="block text-[10px] text-slate-400 truncate">Convert & import .sql dump</span>
+                            <span className="block text-[10px] text-slate-400 truncate">Convert & import .sql / .json backup</span>
                           </div>
                         </div>
                         {!canSqlImport && (

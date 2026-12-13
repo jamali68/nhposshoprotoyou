@@ -36,7 +36,7 @@ interface SqlImportModalProps {
 }
 
 export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose }) => {
-  const { importSqlData, setActiveView } = usePOS();
+  const { importSqlData, importDataJSON, setActiveView } = usePOS();
 
   const [fileName, setFileName] = useState<string>('');
   const [fileSize, setFileSize] = useState<string>('');
@@ -51,15 +51,46 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
   const [importStatus, setImportStatus] = useState<{
     success: boolean;
     message: string;
-    targetView?: 'items_price' | 'customer' | 'wholesaler' | 'daily_cash';
+    targetView?: 'dashboard' | 'items_price' | 'customer' | 'wholesaler' | 'daily_cash';
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
 
+  const guessJsonTableEntity = (tableName: string, cols: string[]): TargetEntity => {
+    const t = tableName.toLowerCase();
+    const c = cols.map(k => k.toLowerCase());
+    if (t.includes('customer') || t.includes('khata') || c.includes('customer_name')) return 'customers';
+    if (t.includes('wholesaler') || t.includes('supplier') || t.includes('vendor') || c.includes('supplier_number')) return 'wholesalers';
+    if (t.includes('daily') || t.includes('cash') || t.includes('transaction') || c.includes('transaction_date')) return 'daily_transactions';
+    return 'bottle_items';
+  };
+
+  const buildTableFromJsonArray = (tableName: string, rows: Record<string, any>[]): ParsedSqlTable => {
+    const colSet = new Set<string>();
+    rows.forEach(r => {
+      if (r && typeof r === 'object' && !Array.isArray(r)) {
+        Object.keys(r).forEach(k => colSet.add(k));
+      }
+    });
+    const columns = Array.from(colSet);
+    const suggestedEntity = guessJsonTableEntity(tableName, columns);
+    const { defaultMappings, unmappedColumns } = computeColumnMappings(columns, suggestedEntity);
+    return {
+      tableName,
+      columns,
+      rows,
+      suggestedEntity,
+      defaultMappings,
+      unmappedColumns,
+      totalRows: rows.length
+    };
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const inputEl = e.target;
+    const file = inputEl.files?.[0];
     if (!file) return;
 
     setFileName(file.name);
@@ -71,11 +102,118 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
-        const text = event.target?.result as string;
-        const result = parseSqlDump(text);
+        const rawText = String(event.target?.result || '');
+        const cleanText = rawText.replace(/^\uFEFF/, '').trim();
+        const looksLikeJson =
+          file.name.toLowerCase().endsWith('.json') ||
+          cleanText.startsWith('{') ||
+          cleanText.startsWith('[');
+
+        if (looksLikeJson) {
+          let parsedJson: any;
+          try {
+            parsedJson = JSON.parse(cleanText);
+          } catch {
+            parsedJson = null;
+          }
+
+          if (parsedJson !== null) {
+            const colsObj =
+              parsedJson &&
+              typeof parsedJson === 'object' &&
+              !Array.isArray(parsedJson) &&
+              parsedJson.collections &&
+              typeof parsedJson.collections === 'object'
+                ? parsedJson.collections
+                : null;
+
+            const isNhPosFullBackup =
+              parsedJson &&
+              typeof parsedJson === 'object' &&
+              !Array.isArray(parsedJson) &&
+              (Array.isArray(parsedJson.dailyTransactions) ||
+                Array.isArray(parsedJson.backCashTransactions) ||
+                Array.isArray(parsedJson.wholesalers) ||
+                Array.isArray(parsedJson.customers) ||
+                Array.isArray(parsedJson.bottleItems) ||
+                Array.isArray(parsedJson.stockTransactions) ||
+                Boolean(parsedJson.easyloadRecords) ||
+                Boolean(
+                  colsObj &&
+                    (Array.isArray(colsObj.daily_tx) ||
+                      Array.isArray(colsObj.back_tx) ||
+                      Array.isArray(colsObj.wholesalers) ||
+                      Array.isArray(colsObj.customers) ||
+                      Array.isArray(colsObj.bottles) ||
+                      Array.isArray(colsObj.stock_tx) ||
+                      Boolean(colsObj.easyload))
+                ));
+
+            if (isNhPosFullBackup) {
+              const ok = importDataJSON(cleanText);
+              setParsedTables([]);
+              if (ok) {
+                const countLen = (a: unknown) => (Array.isArray(a) ? a.length : 0);
+                const totalRestored =
+                  countLen(parsedJson.dailyTransactions ?? colsObj?.daily_tx) +
+                  countLen(parsedJson.backCashTransactions ?? colsObj?.back_tx) +
+                  countLen(parsedJson.wholesalers ?? colsObj?.wholesalers) +
+                  countLen(parsedJson.customers ?? colsObj?.customers) +
+                  countLen(parsedJson.bottleItems ?? colsObj?.bottles) +
+                  countLen(parsedJson.stockTransactions ?? colsObj?.stock_tx);
+                setImportStatus({
+                  success: true,
+                  message: `مبارک ہو! NH POS JSON بیک اپ کامیابی سے ری اسٹور ہو گیا ہے (${totalRestored} ریکارڈز لوڈ ہو گئے)۔`,
+                  targetView: 'dashboard'
+                });
+              } else {
+                setParseError('JSON بیک اپ ری اسٹور نہیں ہو سکا۔ اگر View-Only موڈ آن ہے تو پہلے "Changes: ON" کریں۔');
+              }
+              return;
+            }
+
+            // Generic JSON array or object-of-arrays -> convert into interactive tables
+            const jsonTables: ParsedSqlTable[] = [];
+            if (Array.isArray(parsedJson)) {
+              const validRows = parsedJson.filter(r => r && typeof r === 'object' && !Array.isArray(r));
+              if (validRows.length > 0) {
+                jsonTables.push(buildTableFromJsonArray(file.name.replace(/\.json$/i, '') || 'json_data', validRows));
+              }
+            } else if (parsedJson && typeof parsedJson === 'object') {
+              Object.entries(parsedJson).forEach(([key, val]) => {
+                if (Array.isArray(val)) {
+                  const validRows = val.filter(r => r && typeof r === 'object' && !Array.isArray(r));
+                  if (validRows.length > 0) {
+                    jsonTables.push(buildTableFromJsonArray(key, validRows));
+                  }
+                }
+              });
+            }
+
+            if (jsonTables.length > 0) {
+              setParsedTables(jsonTables);
+              setSelectedTableIdx(0);
+              const initialEntities: Record<number, TargetEntity> = {};
+              const initialMappings: Record<number, Record<string, string>> = {};
+              jsonTables.forEach((t, idx) => {
+                initialEntities[idx] = t.suggestedEntity;
+                initialMappings[idx] = { ...t.defaultMappings };
+              });
+              setTableEntities(initialEntities);
+              setColumnMappings(initialMappings);
+              return;
+            }
+
+            setParseError('اس JSON فائل میں کوئی قابلِ امپورٹ ڈیٹا ریکارڈ موجود نہیں ہے۔');
+            setParsedTables([]);
+            return;
+          }
+        }
+
+        const result = parseSqlDump(cleanText);
 
         if (!result.success || result.tables.length === 0) {
-          setParseError(result.error || 'فائل میں کوئی درست INSERT INTO ٹیبل نہیں ملا۔ برائے مہربانی درست SQL ڈمپ فائل منتخب کریں۔');
+          setParseError(result.error || 'فائل میں کوئی درست SQL یا JSON ڈیٹا نہیں ملا۔ برائے مہربانی درست .sql یا .json فائل منتخب کریں۔');
           setParsedTables([]);
         } else {
           setParsedTables(result.tables);
@@ -97,12 +235,14 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
         setParseError(`فائل پڑھنے میں مسئلہ پیش آیا: ${err?.message || 'خرابی'}`);
       } finally {
         setIsParsing(false);
+        inputEl.value = '';
       }
     };
 
     reader.onerror = () => {
       setParseError('فائل پڑھنے میں ناکامی ہوئی۔ دوبارہ کوشش کریں۔');
       setIsParsing(false);
+      inputEl.value = '';
     };
 
     reader.readAsText(file);
@@ -261,14 +401,14 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold text-white tracking-tight">
-                  Smart SQL Database Importer (.sql)
+                  Smart SQL & JSON Importer (.sql / .json)
                 </h2>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
-                  Auto-Convert & Map
+                  Auto-Convert & Restore
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                MySQL، MariaDB یا دیگر سسٹمز کی .sql فائل کو خود بخود پہچان کر POS میں امپورٹ کریں
+                NH POS کی .json بیک اپ فائل یا MySQL/MariaDB کی .sql فائل کو خود بخود پہچان کر POS میں امپورٹ کریں
               </p>
             </div>
           </div>
@@ -329,10 +469,10 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-200 mb-1">
-                  1. .sql فائل منتخب کریں (Select .sql Backup Dump):
+                  1. .json یا .sql فائل منتخب کریں (Select .json / .sql Backup):
                 </label>
                 <p className="text-[11px] text-slate-400 leading-relaxed">
-                  کسی بھی پرانے سافٹ ویئر، پی ایچ پی مائی ایڈمن (phpMyAdmin) یا ڈیٹا بیس کا .sql بیک اپ یہاں اپلوڈ کریں۔
+                  اسٹور کا ڈاؤنلوڈ کیا ہوا .json بیک اپ یا کسی بھی سافٹ ویئر کا .sql بیک اپ یہاں اپلوڈ کریں۔
                 </p>
               </div>
 
@@ -340,9 +480,8 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".sql,.txt"
                   onChange={handleFileUpload}
-                  className="hidden"
+                  className="sr-only"
                 />
                 <button
                   type="button"
@@ -351,7 +490,7 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
                   className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-900/30 transition-all cursor-pointer"
                 >
                   <Upload className="w-4 h-4" />
-                  <span>{isParsing ? 'تجزیہ ہو رہا ہے...' : 'اپلوڈ .sql فائل (Browse SQL)'}</span>
+                  <span>{isParsing ? 'تجزیہ ہو رہا ہے...' : 'اپلوڈ .json / .sql فائل (Browse)'}</span>
                 </button>
               </div>
             </div>

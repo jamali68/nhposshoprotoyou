@@ -10129,28 +10129,154 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       exportedAt: new Date().toISOString(),
       appName: 'NH POS Shop'
     };
-    const jsonStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(data, null, 2));
+    const jsonPayload = JSON.stringify(data, null, 2);
+    const blob = new Blob([jsonPayload], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
     const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', jsonStr);
-    downloadAnchor.setAttribute('download', `NH_POS_${safeStoreSlug}_Backup_${filterDate}.json`);
+    downloadAnchor.href = url;
+    downloadAnchor.download = `NH_POS_${safeStoreSlug}_Backup_${filterDate}.json`;
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   };
 
   const importDataJSON = (jsonString: string): boolean => {
     if (!assertSupportWriteAllowed()) return false;
     try {
-      const data = JSON.parse(jsonString);
-      if (data.dailyTransactions) setDailyTransactions(data.dailyTransactions);
-      if (data.backCashTransactions) setBackCashTransactions(data.backCashTransactions);
-      if (data.wholesalers) setWholesalers(data.wholesalers);
-      if (data.customers) setCustomers(data.customers);
-      if (data.easyloadRecords) setEasyloadRecords(data.easyloadRecords);
-      if (data.easyloadCommissionConfig) {
-        setEasyloadCommissionConfig(normalizeEasyloadCommissionConfig(data.easyloadCommissionConfig));
+      const cleaned = String(jsonString || '').replace(/^\uFEFF/, '').trim();
+      if (!cleaned) return false;
+      const raw = JSON.parse(cleaned);
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+
+      // Support BOTH standard exportDataJSON format AND Super Admin exportShopBackup ({ collections: { ... } }) format
+      const collections =
+        raw.collections && typeof raw.collections === 'object' && !Array.isArray(raw.collections)
+          ? raw.collections
+          : null;
+
+      const dailyTx = Array.isArray(raw.dailyTransactions)
+        ? raw.dailyTransactions
+        : Array.isArray(collections?.daily_tx)
+        ? collections.daily_tx
+        : undefined;
+      const backTx = Array.isArray(raw.backCashTransactions)
+        ? raw.backCashTransactions
+        : Array.isArray(collections?.back_tx)
+        ? collections.back_tx
+        : undefined;
+      const wholesaleList = Array.isArray(raw.wholesalers)
+        ? raw.wholesalers
+        : Array.isArray(collections?.wholesalers)
+        ? collections.wholesalers
+        : undefined;
+      const customerList = Array.isArray(raw.customers)
+        ? raw.customers
+        : Array.isArray(collections?.customers)
+        ? collections.customers
+        : undefined;
+      const easyloadMap =
+        raw.easyloadRecords && typeof raw.easyloadRecords === 'object' && !Array.isArray(raw.easyloadRecords)
+          ? raw.easyloadRecords
+          : collections?.easyload && typeof collections.easyload === 'object' && !Array.isArray(collections.easyload)
+          ? collections.easyload
+          : undefined;
+      const easyloadComm =
+        raw.easyloadCommissionConfig && typeof raw.easyloadCommissionConfig === 'object'
+          ? raw.easyloadCommissionConfig
+          : undefined;
+      const bottlesList = Array.isArray(raw.bottleItems)
+        ? raw.bottleItems
+        : Array.isArray(collections?.bottles)
+        ? collections.bottles
+        : undefined;
+      const stockTx = Array.isArray(raw.stockTransactions)
+        ? raw.stockTransactions
+        : Array.isArray(collections?.stock_tx)
+        ? collections.stock_tx
+        : undefined;
+      const editLogs = Array.isArray(raw.editHistory)
+        ? raw.editHistory
+        : Array.isArray(collections?.edit_history)
+        ? collections.edit_history
+        : undefined;
+      const deletedLogs = Array.isArray(raw.deletedHistory)
+        ? raw.deletedHistory
+        : Array.isArray(collections?.deleted_history)
+        ? collections.deleted_history
+        : undefined;
+      const importedSettings =
+        raw.systemSettings && typeof raw.systemSettings === 'object' && !Array.isArray(raw.systemSettings)
+          ? raw.systemSettings
+          : undefined;
+
+      const hasAnyRecognizedData =
+        dailyTx !== undefined ||
+        backTx !== undefined ||
+        wholesaleList !== undefined ||
+        customerList !== undefined ||
+        easyloadMap !== undefined ||
+        easyloadComm !== undefined ||
+        bottlesList !== undefined ||
+        stockTx !== undefined ||
+        editLogs !== undefined ||
+        deletedLogs !== undefined ||
+        importedSettings !== undefined;
+
+      if (!hasAnyRecognizedData) return false;
+
+      const writeLocal = (suffix: string, value: unknown) => {
+        try {
+          if (currentShopId) {
+            localStorage.setItem(`taj_pos_${currentShopId}_${suffix}`, JSON.stringify(value));
+          }
+        } catch {}
+      };
+
+      if (dailyTx !== undefined) {
+        setDailyTransactions(dailyTx);
+        writeLocal('daily_tx', dailyTx);
       }
-      if (data.bottleItems) setBottleItems(data.bottleItems);
+      if (backTx !== undefined) {
+        setBackCashTransactions(backTx);
+        writeLocal('back_tx', backTx);
+      }
+      if (wholesaleList !== undefined) {
+        setWholesalers(wholesaleList);
+        writeLocal('wholesalers', wholesaleList);
+      }
+      if (customerList !== undefined) {
+        setCustomers(customerList);
+        writeLocal('customers', customerList);
+      }
+      if (easyloadMap !== undefined) {
+        setEasyloadRecords(easyloadMap);
+        writeLocal('easyload', easyloadMap);
+      }
+      if (easyloadComm !== undefined) {
+        const normalizedComm = normalizeEasyloadCommissionConfig(easyloadComm);
+        setEasyloadCommissionConfig(normalizedComm);
+        writeLocal('easyload_commissions', normalizedComm);
+      }
+      if (bottlesList !== undefined) {
+        setBottleItems(bottlesList);
+        writeLocal('bottles', bottlesList);
+      }
+      if (stockTx !== undefined) {
+        setStockTransactions(stockTx);
+        writeLocal('stock_tx', stockTx);
+      }
+      if (editLogs !== undefined) {
+        setEditHistory(editLogs);
+        writeLocal('edit_history', editLogs);
+      }
+      if (deletedLogs !== undefined) {
+        setDeletedHistory(deletedLogs);
+        writeLocal('deleted_history', deletedLogs);
+      }
+      if (importedSettings !== undefined) {
+        setSystemSettings(prev => ({ ...prev, ...importedSettings }));
+      }
       return true;
     } catch {
       return false;
