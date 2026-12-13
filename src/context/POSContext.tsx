@@ -476,12 +476,36 @@ interface POSContextType {
   // Export / Backup
   exportDataJSON: () => void;
   importDataJSON: (jsonString: string) => boolean;
+  importDataJSONDetailed: (jsonString: string, fileName?: string) => JsonImportReport;
   importSqlData: (params: {
     targetEntity: 'bottle_items' | 'customers' | 'wholesalers' | 'daily_transactions';
     records: any[];
     mode: 'append' | 'replace';
-  }) => { success: boolean; count: number; error?: string };
+  }) => { success: boolean; count: number; skippedCount?: number; totalInFile?: number; error?: string };
   resetToInitialData: () => void;
+}
+
+export interface JsonImportCategoryStat {
+  key: string;
+  label: string;
+  kind: 'account' | 'entry';
+  totalInFile: number;
+  existingSkipped: number;
+  newlyAdded: number;
+}
+
+export interface JsonImportReport {
+  success: boolean;
+  error?: string;
+  fileName?: string;
+  totalInFile: number;
+  totalExistingSkipped: number;
+  totalNewlyAdded: number;
+  newAccountsCount: number;
+  existingAccountsCount: number;
+  newEntriesCount: number;
+  existingEntriesCount: number;
+  categories: JsonImportCategoryStat[];
 }
 
 // Username Formatter & Normalizer enforcing NH- prefix
@@ -10141,13 +10165,34 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   };
 
-  const importDataJSON = (jsonString: string): boolean => {
-    if (!assertSupportWriteAllowed()) return false;
+  const importDataJSONDetailed = (jsonString: string, fileName?: string): JsonImportReport => {
+    const emptyReport = (error: string): JsonImportReport => ({
+      success: false,
+      error,
+      fileName,
+      totalInFile: 0,
+      totalExistingSkipped: 0,
+      totalNewlyAdded: 0,
+      newAccountsCount: 0,
+      existingAccountsCount: 0,
+      newEntriesCount: 0,
+      existingEntriesCount: 0,
+      categories: []
+    });
+
+    if (!assertSupportWriteAllowed()) {
+      return emptyReport('View-Only Mode is active. Enable "Changes: ON" at the top before uploading data.');
+    }
+
     try {
       const cleaned = String(jsonString || '').replace(/^\uFEFF/, '').trim();
-      if (!cleaned) return false;
+      if (!cleaned) {
+        return emptyReport('The selected file is empty. Please choose a valid JSON backup file.');
+      }
       const raw = JSON.parse(cleaned);
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return emptyReport('Invalid JSON structure. Please select an NH POS store backup JSON file.');
+      }
 
       // Support BOTH standard exportDataJSON format AND Super Admin exportShopBackup ({ collections: { ... } }) format
       const collections =
@@ -10155,27 +10200,27 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ? raw.collections
           : null;
 
-      const dailyTx = Array.isArray(raw.dailyTransactions)
+      const dailyTx: DailyTransaction[] | undefined = Array.isArray(raw.dailyTransactions)
         ? raw.dailyTransactions
         : Array.isArray(collections?.daily_tx)
         ? collections.daily_tx
         : undefined;
-      const backTx = Array.isArray(raw.backCashTransactions)
+      const backTx: BackCashTransaction[] | undefined = Array.isArray(raw.backCashTransactions)
         ? raw.backCashTransactions
         : Array.isArray(collections?.back_tx)
         ? collections.back_tx
         : undefined;
-      const wholesaleList = Array.isArray(raw.wholesalers)
+      const wholesaleList: WholesalerBill[] | undefined = Array.isArray(raw.wholesalers)
         ? raw.wholesalers
         : Array.isArray(collections?.wholesalers)
         ? collections.wholesalers
         : undefined;
-      const customerList = Array.isArray(raw.customers)
+      const customerList: CustomerBill[] | undefined = Array.isArray(raw.customers)
         ? raw.customers
         : Array.isArray(collections?.customers)
         ? collections.customers
         : undefined;
-      const easyloadMap =
+      const easyloadMap: Record<string, EasyloadRecord> | undefined =
         raw.easyloadRecords && typeof raw.easyloadRecords === 'object' && !Array.isArray(raw.easyloadRecords)
           ? raw.easyloadRecords
           : collections?.easyload && typeof collections.easyload === 'object' && !Array.isArray(collections.easyload)
@@ -10185,22 +10230,22 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         raw.easyloadCommissionConfig && typeof raw.easyloadCommissionConfig === 'object'
           ? raw.easyloadCommissionConfig
           : undefined;
-      const bottlesList = Array.isArray(raw.bottleItems)
+      const bottlesList: BottleItem[] | undefined = Array.isArray(raw.bottleItems)
         ? raw.bottleItems
         : Array.isArray(collections?.bottles)
         ? collections.bottles
         : undefined;
-      const stockTx = Array.isArray(raw.stockTransactions)
+      const stockTx: StockTransaction[] | undefined = Array.isArray(raw.stockTransactions)
         ? raw.stockTransactions
         : Array.isArray(collections?.stock_tx)
         ? collections.stock_tx
         : undefined;
-      const editLogs = Array.isArray(raw.editHistory)
+      const editLogs: EditHistoryRecord[] | undefined = Array.isArray(raw.editHistory)
         ? raw.editHistory
         : Array.isArray(collections?.edit_history)
         ? collections.edit_history
         : undefined;
-      const deletedLogs = Array.isArray(raw.deletedHistory)
+      const deletedLogs: DeletedHistoryRecord[] | undefined = Array.isArray(raw.deletedHistory)
         ? raw.deletedHistory
         : Array.isArray(collections?.deleted_history)
         ? collections.deleted_history
@@ -10223,7 +10268,47 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         deletedLogs !== undefined ||
         importedSettings !== undefined;
 
-      if (!hasAnyRecognizedData) return false;
+      if (!hasAnyRecognizedData) {
+        return emptyReport('No recognized NH POS backup collections were found in this JSON file.');
+      }
+
+      const norm = (val: unknown) => String(val ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+      const mergeUnique = <T,>(
+        existing: T[],
+        incoming: T[],
+        getId: (item: T) => string,
+        getSig: (item: T) => string
+      ) => {
+        const seenIds = new Set<string>();
+        const seenSigs = new Set<string>();
+        existing.forEach(item => {
+          const id = getId(item);
+          const sig = getSig(item);
+          if (id) seenIds.add(id);
+          if (sig) seenSigs.add(sig);
+        });
+        const toAdd: T[] = [];
+        let existingSkipped = 0;
+        incoming.forEach(item => {
+          if (!item || typeof item !== 'object') return;
+          const id = getId(item);
+          const sig = getSig(item);
+          if ((id && seenIds.has(id)) || (sig && seenSigs.has(sig))) {
+            existingSkipped += 1;
+            return;
+          }
+          if (id) seenIds.add(id);
+          if (sig) seenSigs.add(sig);
+          toAdd.push(item);
+        });
+        return {
+          merged: toAdd.length > 0 ? [...existing, ...toAdd] : existing,
+          newlyAdded: toAdd.length,
+          existingSkipped,
+          totalInFile: incoming.length
+        };
+      };
 
       const writeLocal = (suffix: string, value: unknown) => {
         try {
@@ -10233,66 +10318,260 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         } catch {}
       };
 
-      if (dailyTx !== undefined) {
-        setDailyTransactions(dailyTx);
-        writeLocal('daily_tx', dailyTx);
-      }
-      if (backTx !== undefined) {
-        setBackCashTransactions(backTx);
-        writeLocal('back_tx', backTx);
-      }
-      if (wholesaleList !== undefined) {
-        setWholesalers(wholesaleList);
-        writeLocal('wholesalers', wholesaleList);
-      }
+      const categories: JsonImportCategoryStat[] = [];
+
       if (customerList !== undefined) {
-        setCustomers(customerList);
-        writeLocal('customers', customerList);
+        const res = mergeUnique(
+          customers,
+          customerList,
+          c => norm(c.id),
+          c => `${norm(c.customer_name)}|${norm(c.phone_number)}`
+        );
+        if (res.newlyAdded > 0) {
+          setCustomers(res.merged);
+          writeLocal('customers', res.merged);
+        }
+        categories.push({
+          key: 'customers',
+          label: 'Customer Accounts (Khata)',
+          kind: 'account',
+          totalInFile: res.totalInFile,
+          existingSkipped: res.existingSkipped,
+          newlyAdded: res.newlyAdded
+        });
       }
+
+      if (wholesaleList !== undefined) {
+        const res = mergeUnique(
+          wholesalers,
+          wholesaleList,
+          w => norm(w.id),
+          w => `${norm(w.customer_name)}|${norm(w.supplier_number)}`
+        );
+        if (res.newlyAdded > 0) {
+          setWholesalers(res.merged);
+          writeLocal('wholesalers', res.merged);
+        }
+        categories.push({
+          key: 'wholesalers',
+          label: 'Wholesaler / Supplier Accounts',
+          kind: 'account',
+          totalInFile: res.totalInFile,
+          existingSkipped: res.existingSkipped,
+          newlyAdded: res.newlyAdded
+        });
+      }
+
+      if (bottlesList !== undefined) {
+        const res = mergeUnique(
+          bottleItems,
+          bottlesList,
+          b => norm(b.id),
+          b => `${norm(b.item_name)}|${norm(b.category)}`
+        );
+        if (res.newlyAdded > 0) {
+          setBottleItems(res.merged);
+          writeLocal('bottles', res.merged);
+        }
+        categories.push({
+          key: 'bottles',
+          label: 'Inventory Items & Prices',
+          kind: 'account',
+          totalInFile: res.totalInFile,
+          existingSkipped: res.existingSkipped,
+          newlyAdded: res.newlyAdded
+        });
+      }
+
+      if (dailyTx !== undefined) {
+        const res = mergeUnique(
+          dailyTransactions,
+          dailyTx,
+          t => norm(t.id),
+          t => `${norm(t.transaction_date)}|${norm(t.type)}|${Number(t.amount || 0)}|${norm(t.description)}|${norm(t.created_at)}`
+        );
+        if (res.newlyAdded > 0) {
+          setDailyTransactions(res.merged);
+          writeLocal('daily_tx', res.merged);
+        }
+        categories.push({
+          key: 'daily_tx',
+          label: 'Daily Cash Entries',
+          kind: 'entry',
+          totalInFile: res.totalInFile,
+          existingSkipped: res.existingSkipped,
+          newlyAdded: res.newlyAdded
+        });
+      }
+
+      if (backTx !== undefined) {
+        const res = mergeUnique(
+          backCashTransactions,
+          backTx,
+          t => norm(t.id),
+          t => `${norm(t.transaction_date)}|${norm(t.type)}|${Number(t.amount || 0)}|${norm(t.note)}|${norm(t.created_at)}`
+        );
+        if (res.newlyAdded > 0) {
+          setBackCashTransactions(res.merged);
+          writeLocal('back_tx', res.merged);
+        }
+        categories.push({
+          key: 'back_tx',
+          label: 'Back Cash Entries',
+          kind: 'entry',
+          totalInFile: res.totalInFile,
+          existingSkipped: res.existingSkipped,
+          newlyAdded: res.newlyAdded
+        });
+      }
+
+      if (stockTx !== undefined) {
+        const res = mergeUnique(
+          stockTransactions,
+          stockTx,
+          s => norm(s.id),
+          s => `${norm(s.created_at)}|${norm(s.item_id || s.item_name)}|${norm(s.action_type)}|${Number(s.quantity || 0)}|${norm(s.note)}`
+        );
+        if (res.newlyAdded > 0) {
+          setStockTransactions(res.merged);
+          writeLocal('stock_tx', res.merged);
+        }
+        categories.push({
+          key: 'stock_tx',
+          label: 'Stock History Entries',
+          kind: 'entry',
+          totalInFile: res.totalInFile,
+          existingSkipped: res.existingSkipped,
+          newlyAdded: res.newlyAdded
+        });
+      }
+
       if (easyloadMap !== undefined) {
-        setEasyloadRecords(easyloadMap);
-        writeLocal('easyload', easyloadMap);
+        const incomingKeys = Object.keys(easyloadMap);
+        let newlyAdded = 0;
+        let existingSkipped = 0;
+        const mergedEasyload: Record<string, EasyloadRecord> = { ...easyloadRecords };
+        incomingKeys.forEach(dateKey => {
+          if (Object.prototype.hasOwnProperty.call(easyloadRecords, dateKey)) {
+            existingSkipped += 1;
+          } else {
+            mergedEasyload[dateKey] = easyloadMap[dateKey];
+            newlyAdded += 1;
+          }
+        });
+        if (newlyAdded > 0) {
+          setEasyloadRecords(mergedEasyload);
+          writeLocal('easyload', mergedEasyload);
+        }
+        categories.push({
+          key: 'easyload',
+          label: 'EasyLoad Daily Records',
+          kind: 'entry',
+          totalInFile: incomingKeys.length,
+          existingSkipped,
+          newlyAdded
+        });
       }
+
+      if (editLogs !== undefined) {
+        const res = mergeUnique(
+          editHistory,
+          editLogs,
+          e => norm(e.id),
+          e => `${norm(e.edited_at)}|${norm(e.transaction_id)}|${norm(e.source)}`
+        );
+        if (res.newlyAdded > 0) {
+          setEditHistory(res.merged);
+          writeLocal('edit_history', res.merged);
+        }
+        categories.push({
+          key: 'edit_history',
+          label: 'Edit Audit Logs',
+          kind: 'entry',
+          totalInFile: res.totalInFile,
+          existingSkipped: res.existingSkipped,
+          newlyAdded: res.newlyAdded
+        });
+      }
+
+      if (deletedLogs !== undefined) {
+        const res = mergeUnique(
+          deletedHistory,
+          deletedLogs,
+          d => norm(d.id),
+          d => `${norm(d.deleted_at)}|${norm(d.original_id)}|${norm(d.source)}`
+        );
+        if (res.newlyAdded > 0) {
+          setDeletedHistory(res.merged);
+          writeLocal('deleted_history', res.merged);
+        }
+        categories.push({
+          key: 'deleted_history',
+          label: 'Deleted Trash Logs',
+          kind: 'entry',
+          totalInFile: res.totalInFile,
+          existingSkipped: res.existingSkipped,
+          newlyAdded: res.newlyAdded
+        });
+      }
+
       if (easyloadComm !== undefined) {
         const normalizedComm = normalizeEasyloadCommissionConfig(easyloadComm);
         setEasyloadCommissionConfig(normalizedComm);
         writeLocal('easyload_commissions', normalizedComm);
       }
-      if (bottlesList !== undefined) {
-        setBottleItems(bottlesList);
-        writeLocal('bottles', bottlesList);
-      }
-      if (stockTx !== undefined) {
-        setStockTransactions(stockTx);
-        writeLocal('stock_tx', stockTx);
-      }
-      if (editLogs !== undefined) {
-        setEditHistory(editLogs);
-        writeLocal('edit_history', editLogs);
-      }
-      if (deletedLogs !== undefined) {
-        setDeletedHistory(deletedLogs);
-        writeLocal('deleted_history', deletedLogs);
-      }
+
       if (importedSettings !== undefined) {
         setSystemSettings(prev => ({ ...prev, ...importedSettings }));
       }
-      return true;
+
+      const totalInFile = categories.reduce((sum, c) => sum + c.totalInFile, 0);
+      const totalExistingSkipped = categories.reduce((sum, c) => sum + c.existingSkipped, 0);
+      const totalNewlyAdded = categories.reduce((sum, c) => sum + c.newlyAdded, 0);
+      const newAccountsCount = categories
+        .filter(c => c.kind === 'account')
+        .reduce((sum, c) => sum + c.newlyAdded, 0);
+      const existingAccountsCount = categories
+        .filter(c => c.kind === 'account')
+        .reduce((sum, c) => sum + c.existingSkipped, 0);
+      const newEntriesCount = categories
+        .filter(c => c.kind === 'entry')
+        .reduce((sum, c) => sum + c.newlyAdded, 0);
+      const existingEntriesCount = categories
+        .filter(c => c.kind === 'entry')
+        .reduce((sum, c) => sum + c.existingSkipped, 0);
+
+      return {
+        success: true,
+        fileName,
+        totalInFile,
+        totalExistingSkipped,
+        totalNewlyAdded,
+        newAccountsCount,
+        existingAccountsCount,
+        newEntriesCount,
+        existingEntriesCount,
+        categories
+      };
     } catch {
-      return false;
+      return emptyReport('Failed to parse JSON file. Please verify the file is not corrupted.');
     }
+  };
+
+  const importDataJSON = (jsonString: string): boolean => {
+    return importDataJSONDetailed(jsonString).success;
   };
 
   const importSqlData = (params: {
     targetEntity: 'bottle_items' | 'customers' | 'wholesalers' | 'daily_transactions';
     records: any[];
     mode: 'append' | 'replace';
-  }): { success: boolean; count: number; error?: string } => {
+  }): { success: boolean; count: number; skippedCount?: number; totalInFile?: number; error?: string } => {
     if (!assertSupportWriteAllowed()) {
       return {
         success: false,
         count: 0,
-        error: '🔒 View-Only Mode Active — Import karne ke liye upar se "Changes: ON" karein.'
+        error: 'View-Only Mode is active. Enable "Changes: ON" at the top before importing.'
       };
     }
     const isMasterSuper = Boolean(
@@ -10300,82 +10579,141 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       superAdminService.isMasterAdminEmail(currentUser?.email)
     );
     if (!isMasterSuper && superAdminService.getModuleControlConfig().featurePermissions.allowSqlImport === false) {
-      return { success: false, count: 0, error: '🔒 Smart SQL Dump Import سپر ایڈمن کی جانب سے لاک (Locked) ہے۔' };
+      return { success: false, count: 0, error: 'Smart SQL / JSON Import is currently locked by Super Admin.' };
     }
     const isStoreAdminUser = Boolean(currentUser?.isGoogleUser || currentUser?.role === 'admin' || currentUser?.role === 'super_admin');
     if (!isStoreAdminUser) {
-      return { success: false, count: 0, error: 'صرف دکان کا اصل ایڈمن ہی ڈیٹا بیس امپورٹ کر سکتا ہے۔' };
+      return { success: false, count: 0, error: 'Only the Store Admin is authorized to import data.' };
     }
 
     const { targetEntity, records, mode } = params;
     if (!records || records.length === 0) {
-      return { success: false, count: 0, error: 'کوئی ریکارڈ موجود نہیں ہے۔' };
+      return { success: false, count: 0, error: 'No importable records found in this table.' };
     }
+
+    const norm = (val: unknown) => String(val ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+    const dedupeAppend = <T,>(
+      existing: T[],
+      incoming: T[],
+      getId: (x: T) => string,
+      getSig: (x: T) => string
+    ) => {
+      if (mode === 'replace') {
+        return { toAdd: incoming, skippedCount: 0, updated: [...incoming] };
+      }
+      const seenIds = new Set<string>();
+      const seenSigs = new Set<string>();
+      existing.forEach(item => {
+        const id = getId(item);
+        const sig = getSig(item);
+        if (id) seenIds.add(id);
+        if (sig) seenSigs.add(sig);
+      });
+      const toAdd: T[] = [];
+      let skippedCount = 0;
+      incoming.forEach(item => {
+        const id = getId(item);
+        const sig = getSig(item);
+        if ((id && seenIds.has(id)) || (sig && seenSigs.has(sig))) {
+          skippedCount += 1;
+          return;
+        }
+        if (id) seenIds.add(id);
+        if (sig) seenSigs.add(sig);
+        toAdd.push(item);
+      });
+      return {
+        toAdd,
+        skippedCount,
+        updated: toAdd.length > 0 ? [...existing, ...toAdd] : existing
+      };
+    };
 
     try {
       if (targetEntity === 'bottle_items') {
         const newItems: BottleItem[] = records;
-        setBottleItems(prev => {
-          const updated = mode === 'replace' ? [...newItems] : [...prev, ...newItems];
+        const { toAdd, skippedCount, updated } = dedupeAppend(
+          bottleItems,
+          newItems,
+          b => norm(b.id),
+          b => `${norm(b.item_name)}|${norm(b.category)}`
+        );
+        if (toAdd.length > 0 || mode === 'replace') {
+          setBottleItems(updated);
           try {
             if (currentShopId) localStorage.setItem(`taj_pos_${currentShopId}_bottles`, JSON.stringify(updated));
           } catch {}
-          return updated;
-        });
-        newItems.forEach(item => {
-          saveDocToShop('bottle_items', item.id, item);
-        });
-        return { success: true, count: newItems.length };
+          toAdd.forEach(item => {
+            saveDocToShop('bottle_items', item.id, item);
+          });
+        }
+        return { success: true, count: toAdd.length, skippedCount, totalInFile: newItems.length };
       }
 
       if (targetEntity === 'customers') {
         const newCusts: CustomerBill[] = records;
-        setCustomers(prev => {
-          const updated = mode === 'replace' ? [...newCusts] : [...prev, ...newCusts];
+        const { toAdd, skippedCount, updated } = dedupeAppend(
+          customers,
+          newCusts,
+          c => norm(c.id),
+          c => `${norm(c.customer_name)}|${norm(c.phone_number)}`
+        );
+        if (toAdd.length > 0 || mode === 'replace') {
+          setCustomers(updated);
           try {
             if (currentShopId) localStorage.setItem(`taj_pos_${currentShopId}_customers`, JSON.stringify(updated));
           } catch {}
-          return updated;
-        });
-        newCusts.forEach(c => {
-          saveDocToShop('customer_bills', c.id, c);
-        });
-        return { success: true, count: newCusts.length };
+          toAdd.forEach(c => {
+            saveDocToShop('customer_bills', c.id, c);
+          });
+        }
+        return { success: true, count: toAdd.length, skippedCount, totalInFile: newCusts.length };
       }
 
       if (targetEntity === 'wholesalers') {
         const newWholesale: WholesalerBill[] = records;
-        setWholesalers(prev => {
-          const updated = mode === 'replace' ? [...newWholesale] : [...prev, ...newWholesale];
+        const { toAdd, skippedCount, updated } = dedupeAppend(
+          wholesalers,
+          newWholesale,
+          w => norm(w.id),
+          w => `${norm(w.customer_name)}|${norm(w.supplier_number)}`
+        );
+        if (toAdd.length > 0 || mode === 'replace') {
+          setWholesalers(updated);
           try {
             if (currentShopId) localStorage.setItem(`taj_pos_${currentShopId}_wholesalers`, JSON.stringify(updated));
           } catch {}
-          return updated;
-        });
-        newWholesale.forEach(w => {
-          saveDocToShop('wholesaler_bills', w.id, w);
-        });
-        return { success: true, count: newWholesale.length };
+          toAdd.forEach(w => {
+            saveDocToShop('wholesaler_bills', w.id, w);
+          });
+        }
+        return { success: true, count: toAdd.length, skippedCount, totalInFile: newWholesale.length };
       }
 
       if (targetEntity === 'daily_transactions') {
         const newTxs: DailyTransaction[] = records;
-        setDailyTransactions(prev => {
-          const updated = mode === 'replace' ? [...newTxs] : [...prev, ...newTxs];
+        const { toAdd, skippedCount, updated } = dedupeAppend(
+          dailyTransactions,
+          newTxs,
+          t => norm(t.id),
+          t => `${norm(t.transaction_date)}|${norm(t.type)}|${Number(t.amount || 0)}|${norm(t.description)}`
+        );
+        if (toAdd.length > 0 || mode === 'replace') {
+          setDailyTransactions(updated);
           try {
             if (currentShopId) localStorage.setItem(`taj_pos_${currentShopId}_daily_tx`, JSON.stringify(updated));
           } catch {}
-          return updated;
-        });
-        newTxs.forEach(t => {
-          saveDocToShop('daily_transactions', t.id, t);
-        });
-        return { success: true, count: newTxs.length };
+          toAdd.forEach(t => {
+            saveDocToShop('daily_transactions', t.id, t);
+          });
+        }
+        return { success: true, count: toAdd.length, skippedCount, totalInFile: newTxs.length };
       }
 
-      return { success: false, count: 0, error: 'نامعلوم کیٹیگری' };
+      return { success: false, count: 0, error: 'Unknown target category.' };
     } catch (err: any) {
-      return { success: false, count: 0, error: err?.message || 'امپورٹ کے دوران خرابی پیش آئی' };
+      return { success: false, count: 0, error: err?.message || 'An error occurred while importing records.' };
     }
   };
 
@@ -10579,6 +10917,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         getTotalCustomerReceivable,
         exportDataJSON,
         importDataJSON,
+        importDataJSONDetailed,
         importSqlData,
         resetToInitialData
       }}

@@ -53,11 +53,12 @@ import {
   ArrowLeftRight
 } from 'lucide-react';
 import { useAppVersion, refreshAppVersion } from '../utils/version';
-import { usePOS, ActiveView } from '../context/POSContext';
+import { usePOS, ActiveView, JsonImportReport } from '../context/POSContext';
 import { formatTime12h, formatRelativeTime } from '../utils/syncTime';
 import { TajLogo } from './TajLogo';
 import { PWAInstallGuideModal } from './PWAInstallGuideModal';
 import { SqlImportModal } from './SqlImportModal';
+import { ImportProgressModal } from './ImportProgressModal';
 import { showAppAlert } from './AppDialogHost';
 import {
   superAdminService,
@@ -157,7 +158,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     maintenanceCloudStatus,
     updateMaintenanceConfig,
     exportDataJSON,
-    importDataJSON,
+    importDataJSONDetailed,
     isFirebaseConnected,
     saveCurrentAsDemoTemplate,
     lastSyncTime,
@@ -185,6 +186,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   const [showInstallGuideModal, setShowInstallGuideModal] = useState(false);
   const [demoTemplateSavedMessage, setDemoTemplateSavedMessage] = useState(false);
   const [importNotification, setImportNotification] = useState<string | null>(null);
+  const [importProgressState, setImportProgressState] = useState<{
+    isOpen: boolean;
+    fileName: string;
+    report: JsonImportReport | null;
+  }>({ isOpen: false, fileName: '', report: null });
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   const [isManualSyncing, setIsManualSyncing] = useState(false);
   const [relativeTimeStr, setRelativeTimeStr] = useState<string>('');
@@ -421,32 +427,42 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     const inputEl = e.target;
     const file = inputEl.files?.[0];
     if (!file) return;
+    const pickedName = file.name || 'backup.json';
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
         const text = String(event.target?.result || '');
-        const success = importDataJSON(text);
-        if (success) {
-          const msg = '✅ ڈیٹا بیک اپ کامیابی سے ری اسٹور ہو گیا ہے!';
-          setImportNotification(msg);
-          showAppAlert(msg);
-          setTimeout(() => setImportNotification(null), 5000);
-        } else {
-          const errMsg = '❌ غلط فائل فارمیٹ۔ برائے مہربانی درست NH POS JSON بیک اپ فائل منتخب کریں۔';
-          setImportNotification(errMsg);
-          showAppAlert(errMsg);
-          setTimeout(() => setImportNotification(null), 5000);
-        }
+        const report = importDataJSONDetailed(text, pickedName);
+        setImportProgressState({
+          isOpen: true,
+          fileName: pickedName,
+          report
+        });
+        onClose();
       } finally {
         inputEl.value = '';
       }
     };
     reader.onerror = () => {
       inputEl.value = '';
-      const errMsg = '❌ فائل پڑھنے میں خرابی پیش آئی۔ دوبارہ کوشش کریں۔';
-      setImportNotification(errMsg);
-      showAppAlert(errMsg);
-      setTimeout(() => setImportNotification(null), 5000);
+      setImportProgressState({
+        isOpen: true,
+        fileName: pickedName,
+        report: {
+          success: false,
+          error: 'Failed to read the selected file. Please try again.',
+          fileName: pickedName,
+          totalInFile: 0,
+          totalExistingSkipped: 0,
+          totalNewlyAdded: 0,
+          newAccountsCount: 0,
+          existingAccountsCount: 0,
+          newEntriesCount: 0,
+          existingEntriesCount: 0,
+          categories: []
+        }
+      });
+      onClose();
     };
     reader.readAsText(file);
   };
@@ -1458,12 +1474,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                           <FileCode className={`w-3.5 h-3.5 shrink-0 ${canSqlImport ? 'text-cyan-400 group-hover:scale-110 transition-transform' : 'text-rose-400'}`} />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className={`font-semibold truncate ${canSqlImport ? 'text-slate-200' : 'text-slate-400'}`}>Smart SQL / JSON Import</span>
+                              <span className={`font-semibold truncate ${canSqlImport ? 'text-slate-200' : 'text-slate-400'}`}>Smart Data Importer</span>
                               <span className="text-[9px] px-1.5 py-0.2 bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 rounded font-bold uppercase shrink-0">
-                                .sql/.json
+                                AUTO
                               </span>
                             </div>
-                            <span className="block text-[10px] text-slate-400 truncate">Convert & import .sql / .json backup</span>
+                            <span className="block text-[10px] text-slate-400 truncate">.json, .sql, .csv, .xlsx &amp; .xls</span>
                           </div>
                         </div>
                         {!canSqlImport && (
@@ -1872,10 +1888,24 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
         </div>
       )}
 
-      {/* Smart SQL Import Modal (.sql files) */}
+      {/* Smart SQL / JSON Import Modal */}
       <SqlImportModal
         isOpen={showSqlImportModal}
         onClose={() => setShowSqlImportModal(false)}
+      />
+
+      {/* Professional English Data Upload Progress & Duplicate-Skip Summary Modal */}
+      <ImportProgressModal
+        isOpen={importProgressState.isOpen}
+        fileName={importProgressState.fileName}
+        report={importProgressState.report}
+        onClose={() => setImportProgressState({ isOpen: false, fileName: '', report: null })}
+        onGoToDashboard={() => {
+          setActiveView('dashboard');
+          setImportProgressState({ isOpen: false, fileName: '', report: null });
+          onClose();
+        }}
+        primaryActionLabel="Open Dashboard"
       />
     </>
   );

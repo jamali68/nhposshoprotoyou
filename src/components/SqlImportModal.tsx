@@ -28,7 +28,16 @@ import {
   convertToWholesalers,
   convertToDailyTransactions
 } from '../utils/sqlParser';
-import { usePOS } from '../context/POSContext';
+import {
+  DetectedFileFormat,
+  detectExcelMagicBytes,
+  parseExcelWorkbook,
+  parseCsvText,
+  looksLikeCsvText,
+  buildParsedTableFromRows
+} from '../utils/spreadsheetParser';
+import { usePOS, JsonImportReport } from '../context/POSContext';
+import { ImportProgressModal } from './ImportProgressModal';
 
 interface SqlImportModalProps {
   isOpen: boolean;
@@ -36,10 +45,11 @@ interface SqlImportModalProps {
 }
 
 export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose }) => {
-  const { importSqlData, importDataJSON, setActiveView } = usePOS();
+  const { importSqlData, importDataJSONDetailed, setActiveView } = usePOS();
 
   const [fileName, setFileName] = useState<string>('');
   const [fileSize, setFileSize] = useState<string>('');
+  const [detectedFormat, setDetectedFormat] = useState<DetectedFileFormat>('unknown');
   const [isParsing, setIsParsing] = useState(false);
   const [parsedTables, setParsedTables] = useState<ParsedSqlTable[]>([]);
   const [selectedTableIdx, setSelectedTableIdx] = useState<number>(0);
@@ -53,39 +63,35 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
     message: string;
     targetView?: 'dashboard' | 'items_price' | 'customer' | 'wholesaler' | 'daily_cash';
   } | null>(null);
+  const [progressModalState, setProgressModalState] = useState<{
+    isOpen: boolean;
+    fileName: string;
+    report: JsonImportReport | null;
+    targetView: 'dashboard' | 'items_price' | 'customer' | 'wholesaler' | 'daily_cash';
+    actionLabel: string;
+  }>({
+    isOpen: false,
+    fileName: '',
+    report: null,
+    targetView: 'dashboard',
+    actionLabel: 'Open Dashboard'
+  });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
 
-  const guessJsonTableEntity = (tableName: string, cols: string[]): TargetEntity => {
-    const t = tableName.toLowerCase();
-    const c = cols.map(k => k.toLowerCase());
-    if (t.includes('customer') || t.includes('khata') || c.includes('customer_name')) return 'customers';
-    if (t.includes('wholesaler') || t.includes('supplier') || t.includes('vendor') || c.includes('supplier_number')) return 'wholesalers';
-    if (t.includes('daily') || t.includes('cash') || t.includes('transaction') || c.includes('transaction_date')) return 'daily_transactions';
-    return 'bottle_items';
-  };
-
-  const buildTableFromJsonArray = (tableName: string, rows: Record<string, any>[]): ParsedSqlTable => {
-    const colSet = new Set<string>();
-    rows.forEach(r => {
-      if (r && typeof r === 'object' && !Array.isArray(r)) {
-        Object.keys(r).forEach(k => colSet.add(k));
-      }
+  const applyParsedTables = (tables: ParsedSqlTable[]) => {
+    setParsedTables(tables);
+    setSelectedTableIdx(0);
+    const initialEntities: Record<number, TargetEntity> = {};
+    const initialMappings: Record<number, Record<string, string>> = {};
+    tables.forEach((t, idx) => {
+      initialEntities[idx] = t.suggestedEntity;
+      initialMappings[idx] = { ...t.defaultMappings };
     });
-    const columns = Array.from(colSet);
-    const suggestedEntity = guessJsonTableEntity(tableName, columns);
-    const { defaultMappings, unmappedColumns } = computeColumnMappings(columns, suggestedEntity);
-    return {
-      tableName,
-      columns,
-      rows,
-      suggestedEntity,
-      defaultMappings,
-      unmappedColumns,
-      totalRows: rows.length
-    };
+    setTableEntities(initialEntities);
+    setColumnMappings(initialMappings);
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -93,8 +99,10 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
     const file = inputEl.files?.[0];
     if (!file) return;
 
+    const lowerName = file.name.toLowerCase();
     setFileName(file.name);
     setFileSize((file.size / 1024).toFixed(1) + ' KB');
+    setDetectedFormat('unknown');
     setIsParsing(true);
     setParseError(null);
     setImportStatus(null);
@@ -102,10 +110,38 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
-        const rawText = String(event.target?.result || '');
+        const buffer = event.target?.result as ArrayBuffer;
+        if (!buffer || buffer.byteLength === 0) {
+          setParseError('The selected file is empty. Please choose a valid .json, .sql, .csv, .xlsx, or .xls file.');
+          setParsedTables([]);
+          return;
+        }
+
+        // 1. Auto-detect Excel binary formats (.xlsx / .xls) via magic bytes OR file extension
+        const excelMagic = detectExcelMagicBytes(buffer);
+        const isExcelByExt = lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls');
+
+        if (excelMagic || isExcelByExt) {
+          const formatHint: 'xlsx' | 'xls' =
+            excelMagic || (lowerName.endsWith('.xls') ? 'xls' : 'xlsx');
+          setDetectedFormat(formatHint);
+          const excelRes = parseExcelWorkbook(buffer, file.name, formatHint);
+          if (!excelRes.success || excelRes.tables.length === 0) {
+            setParseError(excelRes.error || 'No readable sheets or rows were found in this Excel workbook.');
+            setParsedTables([]);
+          } else {
+            applyParsedTables(excelRes.tables);
+          }
+          return;
+        }
+
+        // 2. Decode UTF-8 text for JSON, CSV, or SQL
+        const rawText = new TextDecoder('utf-8').decode(buffer);
         const cleanText = rawText.replace(/^\uFEFF/, '').trim();
+
+        // 2a. Auto-detect JSON (.json extension or starts with { / [)
         const looksLikeJson =
-          file.name.toLowerCase().endsWith('.json') ||
+          lowerName.endsWith('.json') ||
           cleanText.startsWith('{') ||
           cleanText.startsWith('[');
 
@@ -118,6 +154,7 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
           }
 
           if (parsedJson !== null) {
+            setDetectedFormat('json');
             const colsObj =
               parsedJson &&
               typeof parsedJson === 'object' &&
@@ -150,24 +187,26 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
                 ));
 
             if (isNhPosFullBackup) {
-              const ok = importDataJSON(cleanText);
+              const report = importDataJSONDetailed(cleanText, file.name);
               setParsedTables([]);
-              if (ok) {
-                const countLen = (a: unknown) => (Array.isArray(a) ? a.length : 0);
-                const totalRestored =
-                  countLen(parsedJson.dailyTransactions ?? colsObj?.daily_tx) +
-                  countLen(parsedJson.backCashTransactions ?? colsObj?.back_tx) +
-                  countLen(parsedJson.wholesalers ?? colsObj?.wholesalers) +
-                  countLen(parsedJson.customers ?? colsObj?.customers) +
-                  countLen(parsedJson.bottleItems ?? colsObj?.bottles) +
-                  countLen(parsedJson.stockTransactions ?? colsObj?.stock_tx);
+              setProgressModalState({
+                isOpen: true,
+                fileName: file.name,
+                report,
+                targetView: 'dashboard',
+                actionLabel: 'Open Dashboard'
+              });
+              if (report.success) {
                 setImportStatus({
                   success: true,
-                  message: `مبارک ہو! NH POS JSON بیک اپ کامیابی سے ری اسٹور ہو گیا ہے (${totalRestored} ریکارڈز لوڈ ہو گئے)۔`,
+                  message:
+                    report.totalNewlyAdded === 0 && report.totalExistingSkipped > 0
+                      ? `Process Completed — Duplicates are not allowed. All ${report.totalExistingSkipped} existing record(s) were skipped.`
+                      : `Process Completed — ${report.totalNewlyAdded} new record(s) uploaded, ${report.totalExistingSkipped} duplicate(s) skipped (Total scanned: ${report.totalInFile}).`,
                   targetView: 'dashboard'
                 });
               } else {
-                setParseError('JSON بیک اپ ری اسٹور نہیں ہو سکا۔ اگر View-Only موڈ آن ہے تو پہلے "Changes: ON" کریں۔');
+                setParseError(report.error || 'Failed to restore JSON backup file.');
               }
               return;
             }
@@ -177,62 +216,64 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
             if (Array.isArray(parsedJson)) {
               const validRows = parsedJson.filter(r => r && typeof r === 'object' && !Array.isArray(r));
               if (validRows.length > 0) {
-                jsonTables.push(buildTableFromJsonArray(file.name.replace(/\.json$/i, '') || 'json_data', validRows));
+                jsonTables.push(buildParsedTableFromRows(file.name.replace(/\.json$/i, '') || 'json_data', validRows));
               }
             } else if (parsedJson && typeof parsedJson === 'object') {
               Object.entries(parsedJson).forEach(([key, val]) => {
                 if (Array.isArray(val)) {
                   const validRows = val.filter(r => r && typeof r === 'object' && !Array.isArray(r));
                   if (validRows.length > 0) {
-                    jsonTables.push(buildTableFromJsonArray(key, validRows));
+                    jsonTables.push(buildParsedTableFromRows(key, validRows));
                   }
                 }
               });
             }
 
             if (jsonTables.length > 0) {
-              setParsedTables(jsonTables);
-              setSelectedTableIdx(0);
-              const initialEntities: Record<number, TargetEntity> = {};
-              const initialMappings: Record<number, Record<string, string>> = {};
-              jsonTables.forEach((t, idx) => {
-                initialEntities[idx] = t.suggestedEntity;
-                initialMappings[idx] = { ...t.defaultMappings };
-              });
-              setTableEntities(initialEntities);
-              setColumnMappings(initialMappings);
+              applyParsedTables(jsonTables);
               return;
             }
 
-            setParseError('اس JSON فائل میں کوئی قابلِ امپورٹ ڈیٹا ریکارڈ موجود نہیں ہے۔');
+            setParseError('No importable data rows were found inside this JSON file.');
             setParsedTables([]);
             return;
           }
         }
 
+        // 2b. Auto-detect CSV (.csv / .tsv extension OR delimited text without SQL INSERT INTO)
+        const hasSqlInsert = /\bINSERT\s+INTO\b/i.test(cleanText);
+        const isCsvFile =
+          lowerName.endsWith('.csv') ||
+          lowerName.endsWith('.tsv') ||
+          (!lowerName.endsWith('.sql') && !hasSqlInsert && looksLikeCsvText(cleanText));
+
+        if (isCsvFile) {
+          setDetectedFormat('csv');
+          const csvRes = parseCsvText(cleanText, file.name);
+          if (!csvRes.success || csvRes.tables.length === 0) {
+            setParseError(csvRes.error || 'No valid header and data rows were found in this CSV file.');
+            setParsedTables([]);
+          } else {
+            applyParsedTables(csvRes.tables);
+          }
+          return;
+        }
+
+        // 2c. SQL dump fallback (.sql / .txt with INSERT INTO statements)
         const result = parseSqlDump(cleanText);
 
         if (!result.success || result.tables.length === 0) {
-          setParseError(result.error || 'فائل میں کوئی درست SQL یا JSON ڈیٹا نہیں ملا۔ برائے مہربانی درست .sql یا .json فائل منتخب کریں۔');
+          setParseError(
+            result.error ||
+              'Unsupported or unrecognized file content. Please select a valid .json, .sql, .csv, .xlsx, or .xls file.'
+          );
           setParsedTables([]);
         } else {
-          setParsedTables(result.tables);
-          setSelectedTableIdx(0);
-
-          // Initial mappings & entities
-          const initialEntities: Record<number, TargetEntity> = {};
-          const initialMappings: Record<number, Record<string, string>> = {};
-
-          result.tables.forEach((t, idx) => {
-            initialEntities[idx] = t.suggestedEntity;
-            initialMappings[idx] = { ...t.defaultMappings };
-          });
-
-          setTableEntities(initialEntities);
-          setColumnMappings(initialMappings);
+          setDetectedFormat('sql');
+          applyParsedTables(result.tables);
         }
       } catch (err: any) {
-        setParseError(`فائل پڑھنے میں مسئلہ پیش آیا: ${err?.message || 'خرابی'}`);
+        setParseError(`Error reading file: ${err?.message || 'Unknown error'}`);
       } finally {
         setIsParsing(false);
         inputEl.value = '';
@@ -240,12 +281,12 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
     };
 
     reader.onerror = () => {
-      setParseError('فائل پڑھنے میں ناکامی ہوئی۔ دوبارہ کوشش کریں۔');
+      setParseError('Failed to read the selected file. Please try again.');
       setIsParsing(false);
       inputEl.value = '';
     };
 
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   };
 
   const currentTable: ParsedSqlTable | undefined = parsedTables[selectedTableIdx];
@@ -317,16 +358,77 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
       mode: importMode
     });
 
+    const entityMeta: Record<
+      'bottle_items' | 'customers' | 'wholesalers' | 'daily_transactions',
+      { label: string; kind: 'account' | 'entry'; actionLabel: string }
+    > = {
+      bottle_items: { label: 'Inventory Items & Prices', kind: 'account', actionLabel: 'Open Items List' },
+      customers: { label: 'Customer Accounts (Khata)', kind: 'account', actionLabel: 'Open Customer Ledger' },
+      wholesalers: { label: 'Wholesaler / Supplier Accounts', kind: 'account', actionLabel: 'Open Wholesaler Ledger' },
+      daily_transactions: { label: 'Daily Cash Entries', kind: 'entry', actionLabel: 'Open Daily Cash Book' }
+    };
+    const meta = entityMeta[currentEntity];
+    const totalInFile = result.totalInFile ?? convertedData.length;
+    const skippedCount = result.skippedCount ?? 0;
+    const addedCount = result.count ?? 0;
+
+    const tableReport: JsonImportReport = result.success
+      ? {
+          success: true,
+          fileName: fileName || currentTable.tableName,
+          totalInFile,
+          totalExistingSkipped: skippedCount,
+          totalNewlyAdded: addedCount,
+          newAccountsCount: meta.kind === 'account' ? addedCount : 0,
+          existingAccountsCount: meta.kind === 'account' ? skippedCount : 0,
+          newEntriesCount: meta.kind === 'entry' ? addedCount : 0,
+          existingEntriesCount: meta.kind === 'entry' ? skippedCount : 0,
+          categories: [
+            {
+              key: currentEntity,
+              label: meta.label,
+              kind: meta.kind,
+              totalInFile,
+              existingSkipped: skippedCount,
+              newlyAdded: addedCount
+            }
+          ]
+        }
+      : {
+          success: false,
+          error: result.error || 'Import failed. Please try again.',
+          fileName: fileName || currentTable.tableName,
+          totalInFile,
+          totalExistingSkipped: 0,
+          totalNewlyAdded: 0,
+          newAccountsCount: 0,
+          existingAccountsCount: 0,
+          newEntriesCount: 0,
+          existingEntriesCount: 0,
+          categories: []
+        };
+
+    setProgressModalState({
+      isOpen: true,
+      fileName: fileName || currentTable.tableName,
+      report: tableReport,
+      targetView,
+      actionLabel: meta.actionLabel
+    });
+
     if (result.success) {
       setImportStatus({
         success: true,
-        message: `مبارک ہو! کل ${result.count} ریکارڈز کامیابی سے امپورٹ ہو چکے ہیں اور کلاؤڈ سنک میں شامل کر دیے گئے ہیں!`,
+        message:
+          addedCount === 0 && skippedCount > 0
+            ? `Process Completed — Duplicates are not allowed. All ${skippedCount} record(s) already exist and were skipped.`
+            : `Process Completed — ${addedCount} new record(s) uploaded, ${skippedCount} duplicate(s) skipped (Total scanned: ${totalInFile}).`,
         targetView
       });
     } else {
       setImportStatus({
         success: false,
-        message: result.error || 'امپورٹ ناکام ہو گیا۔ دوبارہ کوشش کریں۔'
+        message: result.error || 'Import failed. Please try again.'
       });
     }
   };
@@ -399,16 +501,16 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
               <Database className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base font-bold text-white tracking-tight">
-                  Smart SQL & JSON Importer (.sql / .json)
+                  Smart Universal Data Importer
                 </h2>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
-                  Auto-Convert & Restore
+                  Auto-Recognize Format
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                NH POS کی .json بیک اپ فائل یا MySQL/MariaDB کی .sql فائل کو خود بخود پہچان کر POS میں امپورٹ کریں
+                Automatically detects &amp; converts .json, .sql, .csv, .xlsx, and .xls files with duplicate protection
               </p>
             </div>
           </div>
@@ -469,11 +571,27 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-200 mb-1">
-                  1. .json یا .sql فائل منتخب کریں (Select .json / .sql Backup):
+                  1. Select Any Supported File (Automatic Format Recognition):
                 </label>
                 <p className="text-[11px] text-slate-400 leading-relaxed">
-                  اسٹور کا ڈاؤنلوڈ کیا ہوا .json بیک اپ یا کسی بھی سافٹ ویئر کا .sql بیک اپ یہاں اپلوڈ کریں۔
+                  Upload any backup, spreadsheet, or database dump — the system automatically identifies the format.
                 </p>
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                  {[
+                    { label: '.JSON', cls: 'bg-blue-500/15 text-blue-300 border-blue-500/35' },
+                    { label: '.SQL', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' },
+                    { label: '.CSV', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' },
+                    { label: '.XLSX', cls: 'bg-teal-500/15 text-teal-300 border-teal-500/35' },
+                    { label: '.XLS', cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35' }
+                  ].map(fmt => (
+                    <span
+                      key={fmt.label}
+                      className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${fmt.cls}`}
+                    >
+                      {fmt.label}
+                    </span>
+                  ))}
+                </div>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
@@ -490,22 +608,29 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
                   className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-900/30 transition-all cursor-pointer"
                 >
                   <Upload className="w-4 h-4" />
-                  <span>{isParsing ? 'تجزیہ ہو رہا ہے...' : 'اپلوڈ .json / .sql فائل (Browse)'}</span>
+                  <span>{isParsing ? 'Analyzing File...' : 'Upload File (Auto-Detect)'}</span>
                 </button>
               </div>
             </div>
 
             {fileName && (
-              <div className="mt-3 pt-3 border-t border-slate-800 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2 text-cyan-300 font-mono">
-                  <FileCode className="w-4 h-4 text-cyan-400" />
+              <div className="mt-3 pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-cyan-300 font-mono min-w-0">
+                  <FileCode className="w-4 h-4 text-cyan-400 shrink-0" />
                   <span className="truncate max-w-xs">{fileName}</span>
-                  <span className="text-slate-400">({fileSize})</span>
+                  <span className="text-slate-400 shrink-0">({fileSize})</span>
+                  {detectedFormat !== 'unknown' && (
+                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shrink-0">
+                      Auto-Detected: {detectedFormat.toUpperCase()}
+                    </span>
+                  )}
                 </div>
-                <div className="text-[11px] text-emerald-400 font-semibold flex items-center gap-1">
-                  <Check className="w-3.5 h-3.5" />
-                  <span>{parsedTables.length} ٹیبلز دریافت ہوئے</span>
-                </div>
+                {parsedTables.length > 0 && (
+                  <div className="text-[11px] text-emerald-400 font-semibold flex items-center gap-1 shrink-0">
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{parsedTables.length} Table / Sheet(s) Ready</span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -840,6 +965,30 @@ export const SqlImportModal: React.FC<SqlImportModalProps> = ({ isOpen, onClose 
           )}
         </div>
       </div>
+
+      {/* Professional English Data Upload Progress & Duplicate-Skip Summary Modal */}
+      <ImportProgressModal
+        isOpen={progressModalState.isOpen}
+        fileName={progressModalState.fileName}
+        report={progressModalState.report}
+        onClose={() =>
+          setProgressModalState(prev => ({
+            ...prev,
+            isOpen: false,
+            report: null
+          }))
+        }
+        onGoToDashboard={() => {
+          setActiveView(progressModalState.targetView);
+          setProgressModalState(prev => ({
+            ...prev,
+            isOpen: false,
+            report: null
+          }));
+          onClose();
+        }}
+        primaryActionLabel={progressModalState.actionLabel}
+      />
     </div>
   );
 };
