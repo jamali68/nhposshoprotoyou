@@ -241,11 +241,19 @@ export const SmartAssistantWidget: React.FC = () => {
     }
   });
 
+  const [customPos, setCustomPos] = useState<{ x: number; y: number } | null>(null);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const replyTimerRef = useRef<number | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const howToContainerRef = useRef<HTMLDivElement | null>(null);
+  const fabButtonRef = useRef<HTMLButtonElement | null>(null);
+  const moveCountRef = useRef<number>(0);
+  const resetPosTimerRef = useRef<number | null>(null);
+  const suppressNextClickRef = useRef<boolean>(false);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const onDismiss = () => setInstallBannerDismissed(true);
@@ -343,11 +351,39 @@ export const SmartAssistantWidget: React.FC = () => {
     }
   }, [messages, isThinking, isOpen]);
 
-  // Clean up any pending timer on unmount
+  // Keep dragged FAB within viewport bounds if screen size / orientation changes
+  useEffect(() => {
+    if (!customPos) return;
+    const handleResize = () => {
+      const btn = fabButtonRef.current;
+      const btnW = btn?.offsetWidth || 56;
+      const btnH = btn?.offsetHeight || 56;
+      const maxX = Math.max(12, window.innerWidth - btnW - 12);
+      const maxY = Math.max(12, window.innerHeight - btnH - 12);
+      setCustomPos(prev =>
+        prev
+          ? {
+              x: Math.min(maxX, Math.max(12, prev.x)),
+              y: Math.min(maxY, Math.max(12, prev.y))
+            }
+          : null
+      );
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [customPos !== null]);
+
+  // Clean up any pending timers / drag listeners on unmount
   useEffect(() => {
     return () => {
       if (replyTimerRef.current !== null) {
         window.clearTimeout(replyTimerRef.current);
+      }
+      if (resetPosTimerRef.current !== null) {
+        window.clearTimeout(resetPosTimerRef.current);
+      }
+      if (activeDragCleanupRef.current) {
+        activeDragCleanupRef.current();
       }
     };
   }, []);
@@ -517,24 +553,135 @@ export const SmartAssistantWidget: React.FC = () => {
     ? 'NH POS Roman Urdu Assistant'
     : 'NH POS Business Assistant';
 
+  const handleFabPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const btn = fabButtonRef.current;
+    if (!btn) return;
+
+    if (activeDragCleanupRef.current) {
+      activeDragCleanupRef.current();
+      activeDragCleanupRef.current = null;
+    }
+
+    const rect = btn.getBoundingClientRect();
+    const pointerId = e.pointerId;
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const startLeft = rect.left;
+    const startTop = rect.top;
+    const btnW = rect.width || 56;
+    const btnH = rect.height || 56;
+    let hasMoved = false;
+
+    const handlePointerMove = (moveEv: PointerEvent) => {
+      if (moveEv.pointerId !== pointerId) return;
+      const dx = moveEv.clientX - startClientX;
+      const dy = moveEv.clientY - startClientY;
+
+      if (!hasMoved) {
+        if (Math.hypot(dx, dy) < 7) return;
+        hasMoved = true;
+        suppressNextClickRef.current = true;
+        setIsDragging(true);
+      }
+
+      if (moveEv.cancelable) {
+        moveEv.preventDefault();
+      }
+
+      const maxX = Math.max(12, window.innerWidth - btnW - 12);
+      const maxY = Math.max(12, window.innerHeight - btnH - 12);
+      const nextX = Math.min(maxX, Math.max(12, startLeft + dx));
+      const nextY = Math.min(maxY, Math.max(12, startTop + dy));
+      setCustomPos({ x: nextX, y: nextY });
+    };
+
+    const finishDrag = (endEv: PointerEvent) => {
+      if (endEv.pointerId !== pointerId) return;
+      cleanup();
+      setIsDragging(false);
+
+      if (hasMoved) {
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 180);
+
+        if (resetPosTimerRef.current !== null) {
+          window.clearTimeout(resetPosTimerRef.current);
+          resetPosTimerRef.current = null;
+        }
+
+        moveCountRef.current += 1;
+        const count = moveCountRef.current;
+
+        if (count === 1) {
+          // 1st move: stay at moved location for 1 minute, then return to default
+          resetPosTimerRef.current = window.setTimeout(() => {
+            setCustomPos(null);
+            resetPosTimerRef.current = null;
+          }, 60_000);
+        } else if (count === 2) {
+          // 2nd move: stay at newly moved location for 5 minutes, then return to default
+          resetPosTimerRef.current = window.setTimeout(() => {
+            setCustomPos(null);
+            resetPosTimerRef.current = null;
+          }, 300_000);
+        }
+        // 3rd+ move: stay at moved location for the entire current session until app is closed & reopened
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', finishDrag);
+      activeDragCleanupRef.current = null;
+    };
+
+    activeDragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', handlePointerMove, { passive: false });
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
+  };
+
   return (
     <>
-      {/* Closed State: Floating Bottom-Right Emerald Green Robot FAB */}
+      {/* Closed State: Floating Moveable Emerald Green Robot FAB */}
       {!isOpen && (
         <button
+          ref={fabButtonRef}
           type="button"
+          onPointerDown={handleFabPointerDown}
           onClick={() => {
+            if (suppressNextClickRef.current) {
+              suppressNextClickRef.current = false;
+              return;
+            }
             setIsOpen(true);
             window.setTimeout(() => inputRef.current?.focus(), 120);
           }}
           aria-label="Open NH POS AI Assistant"
-          title={isUr ? 'NH POS AI اسسٹنٹ کھولیں' : 'Open NH POS AI Assistant'}
-          className="fixed right-4 sm:right-6 z-40 w-14 h-14 rounded-full bg-gradient-to-br from-[#008069] to-[#059669] hover:from-[#075e54] hover:to-[#047857] text-white shadow-xl shadow-emerald-950/30 flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer border-2 border-white/80"
+          title={isUr ? 'NH POS AI اسسٹنٹ کھولیں (ڈریگ کر کے جگہ تبدیل کریں)' : 'Open NH POS AI Assistant (Drag to move)'}
+          className={`fixed z-40 w-14 h-14 rounded-full bg-gradient-to-br from-[#008069] to-[#059669] hover:from-[#075e54] hover:to-[#047857] text-white shadow-xl shadow-emerald-950/30 flex items-center justify-center border-2 border-white/80 select-none ${
+            customPos ? '' : 'right-4 sm:right-6'
+          } ${
+            isDragging
+              ? 'scale-105 cursor-grabbing transition-none shadow-2xl'
+              : 'transition-all hover:scale-105 active:scale-95 cursor-grab'
+          }`}
           style={{
-            bottom:
-              !isAppInstalled && !installBannerDismissed
-                ? 'calc(4.75rem + env(safe-area-inset-bottom, 0px))'
-                : 'calc(1.25rem + env(safe-area-inset-bottom, 0px))'
+            touchAction: 'none',
+            ...(customPos
+              ? {
+                  left: `${customPos.x}px`,
+                  top: `${customPos.y}px`
+                }
+              : {
+                  bottom:
+                    !isAppInstalled && !installBannerDismissed
+                      ? 'calc(4.75rem + env(safe-area-inset-bottom, 0px))'
+                      : 'calc(1.25rem + env(safe-area-inset-bottom, 0px))'
+                })
           }}
         >
           <RobotAvatarSvg className="w-8 h-8 text-white" darkEyes />

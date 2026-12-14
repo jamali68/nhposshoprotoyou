@@ -447,6 +447,121 @@ service cloud.firestore {
         && isOptionalBoundedString(data, 'extra_summary', 4000);
     }
 
+    function isValidVideoGuideAnalyticsData(data) {
+      return isValidPayload(15)
+        && hasNoEscalatedRole(data)
+        && data.keys().hasAll(['id', 'video_id', 'youtube_id', 'viewer_key', 'clicks', 'watches', 'updated_at'])
+        && data.keys().hasOnly([
+          'id',
+          'video_id',
+          'youtube_id',
+          'viewer_key',
+          'viewer_name',
+          'viewer_role',
+          'shop_id',
+          'shop_name',
+          'clicks',
+          'watches',
+          'last_clicked_at',
+          'last_watched_at',
+          'updated_at'
+        ])
+        && (data.id is string && isValidId(data.id))
+        && (data.video_id is string && data.video_id.size() >= 1 && data.video_id.size() <= 128)
+        && (data.youtube_id is string && data.youtube_id.size() >= 1 && data.youtube_id.size() <= 32)
+        && (data.viewer_key is string && data.viewer_key.size() >= 1 && data.viewer_key.size() <= 96)
+        && isOptionalBoundedString(data, 'viewer_name', 120)
+        && (!('viewer_role' in data) || data.viewer_role in ['admin', 'manager', 'cashier', 'salesman', 'staff', 'guest'])
+        && isOptionalBoundedString(data, 'shop_id', 128)
+        && isOptionalBoundedString(data, 'shop_name', 200)
+        && (data.clicks is number && data.clicks >= 0 && data.clicks <= 1000000)
+        && (data.watches is number && data.watches >= 0 && data.watches <= 1000000)
+        && isOptionalBoundedString(data, 'last_clicked_at', 64)
+        && isOptionalBoundedString(data, 'last_watched_at', 64)
+        && (data.updated_at is string && data.updated_at.size() >= 1 && data.updated_at.size() <= 64);
+    }
+
+    function isShopAdminPackageSubmissionAllowed() {
+      return exists(/databases/$(database)/documents/platform_settings/module_control)
+        && ('allowShopAdminsAddSimPackages' in get(/databases/$(database)/documents/platform_settings/module_control).data)
+        && get(/databases/$(database)/documents/platform_settings/module_control).data.allowShopAdminsAddSimPackages == true;
+    }
+
+    function isValidSimPackageData(data) {
+      return isValidPayload(27)
+        && hasNoEscalatedRole(data)
+        && data.keys().hasAll([
+          'id',
+          'network',
+          'category',
+          'package_name',
+          'price_rs',
+          'validity_label',
+          'activation_code',
+          'is_active',
+          'added_by_role',
+          'added_by_name',
+          'added_by_shop_name',
+          'added_by_shop_id',
+          'created_at',
+          'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'network',
+          'network_label',
+          'category',
+          'package_name',
+          'price_rs',
+          'load_required_rs',
+          'validity_label',
+          'activation_code',
+          'status_code',
+          'unsubscribe_code',
+          'data_allowance',
+          'on_net_mins',
+          'off_net_mins',
+          'sms_allowance',
+          'region',
+          'details_note',
+          'is_active',
+          'added_by_role',
+          'added_by_name',
+          'added_by_shop_name',
+          'added_by_shop_id',
+          'added_by_uid',
+          'added_by_city',
+          'created_at',
+          'updated_at'
+        ])
+        && (data.id is string && isValidId(data.id))
+        && (data.network is string && data.network.size() >= 2 && data.network.size() <= 32 && data.network.matches('^[a-z0-9_-]+$'))
+        && isOptionalBoundedString(data, 'network_label', 60)
+        && (data.category in ['hybrid', 'internet', 'call', 'sms', 'social', 'special'])
+        && (data.package_name is string && data.package_name.size() >= 1 && data.package_name.size() <= 140)
+        && (data.price_rs is number && data.price_rs >= 0 && data.price_rs <= 1000000)
+        && (!('load_required_rs' in data) || data.load_required_rs == null || (data.load_required_rs is number && data.load_required_rs >= 0 && data.load_required_rs <= 1000000))
+        && (data.validity_label is string && data.validity_label.size() >= 1 && data.validity_label.size() <= 60)
+        && (data.activation_code is string && data.activation_code.size() >= 1 && data.activation_code.size() <= 80)
+        && isOptionalBoundedString(data, 'status_code', 80)
+        && isOptionalBoundedString(data, 'unsubscribe_code', 80)
+        && isOptionalBoundedString(data, 'data_allowance', 100)
+        && isOptionalBoundedString(data, 'on_net_mins', 80)
+        && isOptionalBoundedString(data, 'off_net_mins', 80)
+        && isOptionalBoundedString(data, 'sms_allowance', 80)
+        && isOptionalBoundedString(data, 'region', 80)
+        && isOptionalBoundedString(data, 'details_note', 600)
+        && (data.is_active is bool)
+        && (data.added_by_role in ['super_admin', 'shop_admin'])
+        && (data.added_by_name is string && data.added_by_name.size() >= 1 && data.added_by_name.size() <= 120)
+        && (data.added_by_shop_name is string && data.added_by_shop_name.size() >= 1 && data.added_by_shop_name.size() <= 160)
+        && (data.added_by_shop_id is string && isValidId(data.added_by_shop_id))
+        && isOptionalBoundedString(data, 'added_by_uid', 128)
+        && isOptionalBoundedString(data, 'added_by_city', 80)
+        && (data.created_at is string && data.created_at.size() >= 1 && data.created_at.size() <= 64)
+        && (data.updated_at is string && data.updated_at.size() >= 1 && data.updated_at.size() <= 64);
+    }
+
     // =========================================================================
     // 1. PLATFORM & SYSTEM SETTINGS (Strictly Super-Admin-Writable Only!)
     // =========================================================================
@@ -699,6 +814,70 @@ service cloud.firestore {
         && isValidId(entryId)
         && isValidPermanentDeleteArchiveData(incoming());
       allow delete: if isSuperAdmin() && isValidId(entryId);
+    }
+
+    // Video Guide Real Click & Watch Analytics — Append/Increment-only by users, readable & deletable strictly by Super Admin
+    match /video_guide_analytics/{recordId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isValidId(recordId)
+        && isValidVideoGuideAnalyticsData(incoming())
+        && incoming().id == recordId
+        && incoming().clicks <= 10
+        && incoming().watches <= 10
+        && (!isSignedIn() || isVerifiedGoogleUser());
+      allow update: if isValidId(recordId)
+        && isValidVideoGuideAnalyticsData(incoming())
+        && (
+          isSuperAdmin()
+          || (
+            incoming().id == existing().id
+            && incoming().video_id == existing().video_id
+            && incoming().viewer_key == existing().viewer_key
+            && incoming().clicks >= existing().clicks
+            && incoming().clicks <= existing().clicks + 5
+            && incoming().watches >= existing().watches
+            && incoming().watches <= existing().watches + 5
+            && (!isSignedIn() || isVerifiedGoogleUser())
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(recordId);
+    }
+
+    // SIM Network Packages — Writable by Super Admin always, and by active Shop Admins ONLY when Super Admin enables allowShopAdminsAddSimPackages
+    match /sim_packages/{packageId} {
+      allow get: if isValidId(packageId);
+      allow list: if isSuperAdmin()
+        || existing().is_active == true
+        || (isVerifiedGoogleUser() && 'added_by_uid' in existing() && existing().added_by_uid == request.auth.uid);
+      allow create: if isValidId(packageId)
+        && isValidSimPackageData(incoming())
+        && incoming().id == packageId
+        && (
+          isSuperAdmin()
+          || (
+            incoming().added_by_role == 'shop_admin'
+            && isShopAdminPackageSubmissionAllowed()
+            && shopExistsAndActive(incoming().added_by_shop_id)
+            && canAccessShopById(incoming().added_by_shop_id)
+          )
+        );
+      allow update: if isValidId(packageId)
+        && isValidSimPackageData(incoming())
+        && (
+          isSuperAdmin()
+          || (
+            isShopAdminPackageSubmissionAllowed()
+            && existing().added_by_role == 'shop_admin'
+            && incoming().added_by_role == 'shop_admin'
+            && incoming().id == existing().id
+            && incoming().added_by_shop_id == existing().added_by_shop_id
+            && incoming().created_at == existing().created_at
+            && shopExistsAndActive(existing().added_by_shop_id)
+            && canAccessShopById(existing().added_by_shop_id)
+          )
+        );
+      // Packages are never deleted — only renamed/edited or shown/hidden via is_active so work is never lost
+      allow delete: if false;
     }
 
     // =========================================================================

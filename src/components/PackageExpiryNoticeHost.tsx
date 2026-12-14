@@ -60,6 +60,11 @@ export const PackageExpiryNoticeHost: React.FC = () => {
     return null;
   }
 
+  // Only show the Package Expired notice for the first 5 days after expiry (-1 to -5)
+  if (sub.isExpired && (sub.remainingDays === null || sub.remainingDays < -5)) {
+    return null;
+  }
+
   const isStoreAdmin = Boolean(
     currentUser.isGoogleUser || normalizedRole === 'admin' || normalizedRole === 'super_admin'
   );
@@ -70,7 +75,8 @@ export const PackageExpiryNoticeHost: React.FC = () => {
   let alreadyAcknowledgedToday = dismissedKey === noticeKey;
   if (!alreadyAcknowledgedToday) {
     try {
-      alreadyAcknowledgedToday = sessionStorage.getItem(noticeKey) === '1';
+      alreadyAcknowledgedToday =
+        localStorage.getItem(noticeKey) === '1' || sessionStorage.getItem(noticeKey) === '1';
     } catch {
       alreadyAcknowledgedToday = false;
     }
@@ -78,6 +84,7 @@ export const PackageExpiryNoticeHost: React.FC = () => {
 
   const handleAcknowledge = () => {
     try {
+      localStorage.setItem(noticeKey, '1');
       sessionStorage.setItem(noticeKey, '1');
     } catch {}
     setDismissedKey(noticeKey);
@@ -114,6 +121,7 @@ export const PackageExpiryNoticeHost: React.FC = () => {
             type="button"
             onClick={() => {
               try {
+                localStorage.removeItem(noticeKey);
                 sessionStorage.removeItem(noticeKey);
               } catch {}
               setDismissedKey('');

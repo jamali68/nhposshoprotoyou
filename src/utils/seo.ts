@@ -27,6 +27,8 @@ const VIEW_TITLE_MAP: Record<string, string> = {
   deleted_history: 'Deleted Logs – NH POS Shop',
   reports: 'Reports Center – NH POS Shop',
   user_guide: 'User Guide & Training – NH POS Shop',
+  video_guide: 'Video Guide – NH POS Shop',
+  packages_info: 'Packages Information – NH POS Shop',
   super_admin: 'Super Admin Portal – NH POS Shop'
 };
 

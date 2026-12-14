@@ -148,6 +148,25 @@ export interface DateWiseIncomeExpenseRow {
   incomeCount: number;
 }
 
+export interface ShopCashButtonSummaryRow {
+  buttonId: string;
+  buttonLabel: string;
+  direction: 'in' | 'out' | 'neutral';
+  entryCount: number;
+  totalAmount: number;
+  todayCount: number;
+  todayAmount: number;
+}
+
+export interface ShopCashButtonGrandTotal {
+  totalEntries: number;
+  totalAmount: number;
+  todayEntries: number;
+  todayAmount: number;
+  totalInAmount: number;
+  totalOutAmount: number;
+}
+
 export interface ExpenseIncomeReportResult {
   expenses: NormalizedExpenseEntry[];
   incomes: NormalizedIncomeEntry[];
@@ -157,6 +176,8 @@ export interface ExpenseIncomeReportResult {
   userRows: UserExpenseIncomeRow[];
   typeRows: ExpenseTypeSummaryRow[];
   dateWiseRows: DateWiseIncomeExpenseRow[];
+  shopCashButtonRows: ShopCashButtonSummaryRow[];
+  shopCashButtonGrandTotal: ShopCashButtonGrandTotal;
   availableUsers: Array<{ userKey: string; userName: string; userRole: string }>;
   availableTypes: string[];
 }
@@ -215,6 +236,74 @@ function isDateWithinRange(dateStr: string, fromDate?: string, toDate?: string):
   if (fromDate && dateStr < fromDate) return false;
   if (toDate && dateStr > toDate) return false;
   return true;
+}
+
+function getLocalTodayIso(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function classifyShopCashButton(tx: DailyTransaction): {
+  buttonId: string;
+  buttonLabel: string;
+  direction: 'in' | 'out' | 'neutral';
+} {
+  const t = String(tx.type || '').toLowerCase();
+  const descLower = String(tx.description || '').toLowerCase();
+
+  if (
+    tx.transfer_direction === 'from_back_cash' ||
+    descLower.includes('[back cash se liya]') ||
+    descLower.includes('[from back cash]')
+  ) {
+    return { buttonId: 'from_back_cash', buttonLabel: 'Back se Aya (+)', direction: 'in' };
+  }
+  if (
+    tx.transfer_direction === 'to_back_cash' ||
+    descLower.includes('[back cash ko diya]') ||
+    descLower.includes('[to back cash]')
+  ) {
+    return { buttonId: 'to_back_cash', buttonLabel: 'Back ko Diya (-)', direction: 'out' };
+  }
+  if (t === 'opening') {
+    return { buttonId: 'today_opening', buttonLabel: 'Today Opening Cash (★)', direction: 'neutral' };
+  }
+  if (t === 'shift_closing') {
+    return { buttonId: 'shift_closing', buttonLabel: 'Shift Closing (💼)', direction: 'neutral' };
+  }
+  if (t === 'in') {
+    return { buttonId: 'cash_add', buttonLabel: 'Cash Add (+)', direction: 'in' };
+  }
+  if (t === 'out') {
+    if (
+      tx.extra_fields?.shop_out_category === 'purchase_items' ||
+      tx.extra_fields?.expense_type === 'Purchase Items'
+    ) {
+      return { buttonId: 'purchase_items', buttonLabel: 'Purchase Items (-)', direction: 'out' };
+    }
+    if (tx.extra_fields?.is_expense === true) {
+      return { buttonId: 'expenses_module', buttonLabel: 'Expenses Module (-)', direction: 'out' };
+    }
+    if (tx.extra_fields?.is_easyload_purchase || descLower.includes('easyload purchase')) {
+      return { buttonId: 'easyload_purchase', buttonLabel: 'Easyload Purchase (-)', direction: 'out' };
+    }
+    return {
+      buttonId: 'minis_cash',
+      buttonLabel: 'Minis Cash / عام خرچ (-)',
+      direction: 'out'
+    };
+  }
+  if (t === 'payment' || t === 'bill_add') {
+    return {
+      buttonId: 'khata_payment',
+      buttonLabel: 'Khata / Bill Entries',
+      direction: tx.party_type === 'wholesaler' ? 'out' : 'in'
+    };
+  }
+  return { buttonId: `other_${t || 'tx'}`, buttonLabel: String(tx.type || 'Other').toUpperCase(), direction: 'neutral' };
 }
 
 function isShopCashExpenseTx(tx: DailyTransaction, includeLegacyCashOut: boolean): boolean {
@@ -593,6 +682,101 @@ export function buildExpenseIncomeReport(
     }))
     .sort((a, b) => b.date.localeCompare(a.date));
 
+  // Build Shop Cash Button-Wise Records (har button ka alag record + entries + amount + today + Grand Total)
+  const todayStr = getLocalTodayIso();
+  const baseButtonOrder: Array<{
+    buttonId: string;
+    buttonLabel: string;
+    direction: 'in' | 'out' | 'neutral';
+  }> = [
+    { buttonId: 'purchase_items', buttonLabel: 'Purchase Items (-)', direction: 'out' },
+    { buttonId: 'minis_cash', buttonLabel: 'Minis Cash / عام خرچ (-)', direction: 'out' },
+    { buttonId: 'cash_add', buttonLabel: 'Cash Add (+)', direction: 'in' },
+    { buttonId: 'today_opening', buttonLabel: 'Today Opening Cash (★)', direction: 'neutral' },
+    { buttonId: 'shift_closing', buttonLabel: 'Shift Closing (💼)', direction: 'neutral' },
+    { buttonId: 'from_back_cash', buttonLabel: 'Back se Aya (+)', direction: 'in' },
+    { buttonId: 'to_back_cash', buttonLabel: 'Back ko Diya (-)', direction: 'out' }
+  ];
+
+  const buttonMap = new Map<string, ShopCashButtonSummaryRow>();
+  for (const def of baseButtonOrder) {
+    buttonMap.set(def.buttonId, {
+      ...def,
+      entryCount: 0,
+      totalAmount: 0,
+      todayCount: 0,
+      todayAmount: 0
+    });
+  }
+
+  for (const tx of input.dailyTransactions || []) {
+    const amount = Number(tx.amount || 0);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const date = tx.transaction_date || '';
+    const identity = normalizeUserIdentity(tx.extra_fields, tx.created_by, tx.created_by_name);
+    if (userFilter && identity.userKey !== userFilter) continue;
+
+    const btn = classifyShopCashButton(tx);
+    if (search) {
+      const hay = [
+        tx.description || '',
+        btn.buttonLabel,
+        tx.type || '',
+        identity.userName,
+        identity.userRole,
+        date,
+        String(amount)
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(search)) continue;
+    }
+
+    let row = buttonMap.get(btn.buttonId);
+    if (!row) {
+      row = {
+        buttonId: btn.buttonId,
+        buttonLabel: btn.buttonLabel,
+        direction: btn.direction,
+        entryCount: 0,
+        totalAmount: 0,
+        todayCount: 0,
+        todayAmount: 0
+      };
+      buttonMap.set(btn.buttonId, row);
+    }
+
+    if (isDateWithinRange(date, fromDate, toDate)) {
+      row.entryCount += 1;
+      row.totalAmount += amount;
+    }
+    if (date === todayStr) {
+      row.todayCount += 1;
+      row.todayAmount += amount;
+    }
+  }
+
+  const shopCashButtonRows = Array.from(buttonMap.values());
+  const shopCashButtonGrandTotal: ShopCashButtonGrandTotal = shopCashButtonRows.reduce(
+    (acc, r) => {
+      acc.totalEntries += r.entryCount;
+      acc.totalAmount += r.totalAmount;
+      acc.todayEntries += r.todayCount;
+      acc.todayAmount += r.todayAmount;
+      if (r.direction === 'in') acc.totalInAmount += r.totalAmount;
+      if (r.direction === 'out') acc.totalOutAmount += r.totalAmount;
+      return acc;
+    },
+    {
+      totalEntries: 0,
+      totalAmount: 0,
+      todayEntries: 0,
+      todayAmount: 0,
+      totalInAmount: 0,
+      totalOutAmount: 0
+    }
+  );
+
   return {
     expenses: filteredExpenses,
     incomes: filteredIncomes,
@@ -602,6 +786,8 @@ export function buildExpenseIncomeReport(
     userRows,
     typeRows,
     dateWiseRows,
+    shopCashButtonRows,
+    shopCashButtonGrandTotal,
     availableUsers: Array.from(usersMap.values()).sort((a, b) => a.userName.localeCompare(b.userName)),
     availableTypes: Array.from(typesSet).sort((a, b) => a.localeCompare(b))
   };
@@ -635,6 +821,14 @@ export function buildExpenseIncomeCsv(report: ExpenseIncomeReportResult): string
   for (const t of report.typeRows) {
     lines.push([t.expenseType, t.shopExpenseTotal, t.shopExpenseCount, t.backExpenseTotal, t.backExpenseCount, t.mergedExpenseTotal, t.mergedExpenseCount, `${t.sharePercent}%`].map(escapeCsvCell).join(','));
   }
+  lines.push('');
+
+  // Section 3B: Shop Cash Button-Wise Breakdown
+  lines.push(['SHOP CASH BUTTON RECORDS', 'Total Entries', 'Total Amount (Rs.)', 'Today Entries', 'Today Amount (Rs.)'].map(escapeCsvCell).join(','));
+  for (const b of report.shopCashButtonRows) {
+    lines.push([b.buttonLabel, b.entryCount, b.totalAmount, b.todayCount, b.todayAmount].map(escapeCsvCell).join(','));
+  }
+  lines.push(['GRAND TOTAL', report.shopCashButtonGrandTotal.totalEntries, report.shopCashButtonGrandTotal.totalAmount, report.shopCashButtonGrandTotal.todayEntries, report.shopCashButtonGrandTotal.todayAmount].map(escapeCsvCell).join(','));
   lines.push('');
 
   // Section 4: Detailed Expense Entries

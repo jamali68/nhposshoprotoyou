@@ -152,6 +152,76 @@
         "extra_summary": { "type": "string", "maxLength": 4000 }
       },
       "required": ["id", "shop_id", "source", "type", "amount", "permanently_deleted_at_ms", "expires_at_ms"]
+    },
+    "VideoGuideAnalytics": {
+      "title": "VideoGuideAnalytics",
+      "description": "Per-viewer real click and watch counters for Video Guide tutorials (readable strictly by Super Admin)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
+        "video_id": { "type": "string", "maxLength": 128 },
+        "youtube_id": { "type": "string", "maxLength": 32 },
+        "viewer_key": { "type": "string", "maxLength": 96 },
+        "viewer_name": { "type": "string", "maxLength": 120 },
+        "viewer_role": { "type": "string", "maxLength": 40 },
+        "shop_id": { "type": "string", "maxLength": 128 },
+        "shop_name": { "type": "string", "maxLength": 200 },
+        "clicks": { "type": "number", "minimum": 0 },
+        "watches": { "type": "number", "minimum": 0 },
+        "last_clicked_at": { "type": "string", "maxLength": 64 },
+        "last_watched_at": { "type": "string", "maxLength": 64 },
+        "updated_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "video_id", "youtube_id", "viewer_key", "clicks", "watches", "updated_at"]
+    },
+    "SimPackage": {
+      "title": "SimPackage",
+      "description": "Mobile network SIM package record with automatic Super Admin or Shop Admin creator attribution",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
+        "network": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[a-z0-9_-]+$" },
+        "network_label": { "type": "string", "maxLength": 60 },
+        "category": { "type": "string", "enum": ["hybrid", "internet", "call", "sms", "social", "special"] },
+        "package_name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "price_rs": { "type": "number", "minimum": 0 },
+        "load_required_rs": { "type": "number", "minimum": 0 },
+        "validity_label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "activation_code": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status_code": { "type": "string", "maxLength": 80 },
+        "unsubscribe_code": { "type": "string", "maxLength": 80 },
+        "data_allowance": { "type": "string", "maxLength": 100 },
+        "on_net_mins": { "type": "string", "maxLength": 80 },
+        "off_net_mins": { "type": "string", "maxLength": 80 },
+        "sms_allowance": { "type": "string", "maxLength": 80 },
+        "region": { "type": "string", "maxLength": 80 },
+        "details_note": { "type": "string", "maxLength": 600 },
+        "is_active": { "type": "boolean" },
+        "added_by_role": { "type": "string", "enum": ["super_admin", "shop_admin"] },
+        "added_by_name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "added_by_shop_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "added_by_shop_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
+        "added_by_uid": { "type": "string", "maxLength": 128 },
+        "added_by_city": { "type": "string", "maxLength": 80 },
+        "created_at": { "type": "string", "maxLength": 64 },
+        "updated_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "network",
+        "category",
+        "package_name",
+        "price_rs",
+        "validity_label",
+        "activation_code",
+        "is_active",
+        "added_by_role",
+        "added_by_name",
+        "added_by_shop_name",
+        "added_by_shop_id",
+        "created_at",
+        "updated_at"
+      ]
     }
   },
   "firestore": {
@@ -198,6 +268,14 @@
     "/super_admin_deleted_entries/{entryId}": {
       "schema": "PermanentDeleteArchiveEntry",
       "description": "90-day append-only archive of permanently deleted entries across active shops; readable and manageable strictly by Super Admin"
+    },
+    "/video_guide_analytics/{recordId}": {
+      "schema": "VideoGuideAnalytics",
+      "description": "Real click and watch counts per user per video guide; strictly Super-Admin-readable only"
+    },
+    "/sim_packages/{packageId}": {
+      "schema": "SimPackage",
+      "description": "SIM network package entries writable by Super Admin and (when permitted via module_control.allowShopAdminsAddSimPackages) active Shop Admins for their own shop"
     }
   }
 }

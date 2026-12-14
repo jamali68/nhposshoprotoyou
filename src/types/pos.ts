@@ -83,6 +83,10 @@ export interface DailyTransaction {
   created_by: string;
   created_by_name?: string;
   created_at?: string;
+  edited_by?: string;
+  edited_by_role?: string;
+  edited_by_name?: string;
+  edited_at?: string;
   deleted_by?: string;
   deleted_by_name?: string;
   deleted_at?: string;

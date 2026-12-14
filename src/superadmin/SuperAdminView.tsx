@@ -40,10 +40,13 @@ import {
   Zap,
   LayoutDashboard,
   ArrowLeftRight,
-  LogIn
+  LogIn,
+  Video
 } from 'lucide-react';
 import { SuperAdminPushPanel } from './SuperAdminPushPanel';
 import { SuperAdminDeletedEntriesPanel } from './SuperAdminDeletedEntriesPanel';
+import { SuperAdminUserActivityView } from './SuperAdminUserActivityView';
+import { SuperAdminVideoGuideView } from './SuperAdminVideoGuideView';
 import {
   SuperAdminOverviewDashboard,
   SuperAdminSectionTab
@@ -356,9 +359,11 @@ export const SuperAdminView: React.FC = () => {
   const VALID_SA_TABS: SuperAdminSectionTab[] = [
     'overview',
     'shops',
+    'user_activity',
     'quota',
     'modules',
     'push',
+    'video_guide',
     'deleted_entries',
     'diagnostics',
     'analytics',
@@ -1774,9 +1779,11 @@ export const SuperAdminView: React.FC = () => {
   const activeSectionTitleMap: Record<SuperAdminSectionTab, string> = {
     overview: 'Executive Overview',
     shops: 'All Stores & Users',
+    user_activity: 'User Activity & Sessions',
     quota: 'Quota & Usage (99%)',
     modules: 'Packages & Permissions',
     push: 'Geo Push & Popup Ads',
+    video_guide: 'Video Guide Manager',
     deleted_entries: '90-Day Deleted Archive',
     diagnostics: 'System & Diagnostics',
     analytics: 'Global Audit Logs',
@@ -1852,9 +1859,11 @@ export const SuperAdminView: React.FC = () => {
           [
             { id: 'overview', label: 'Overview', icon: LayoutDashboard },
             { id: 'shops', label: `Stores (${shops.length})`, icon: Building2 },
+            { id: 'user_activity', label: 'User Activity', icon: Clock },
             { id: 'modules', label: 'Packages', icon: Lock },
             { id: 'quota', label: 'Quota', icon: Activity },
             { id: 'push', label: 'Push & Ads', icon: Bell },
+            { id: 'video_guide', label: 'Video Guide', icon: Video },
             { id: 'deleted_entries', label: `Deleted (${deletedEntriesCount})`, icon: Trash2 },
             { id: 'analytics', label: 'Audit Logs', icon: Radio },
             { id: 'diagnostics', label: 'Diagnostics', icon: Cpu },
@@ -6378,6 +6387,29 @@ export const SuperAdminView: React.FC = () => {
           isVerifyingCloudAuth={isVerifyingCloudAuth}
           onVerifyMasterGoogleCloudAuth={handleVerifyMasterGoogleCloudAuth}
           onCountChange={setDeletedEntriesCount}
+        />
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB 9: ON-DEMAND USER ACTIVITY & SESSION INTELLIGENCE (0% SERVERLESS)     */}
+      {/* ========================================================================= */}
+      {activeTab === 'user_activity' && (
+        <SuperAdminUserActivityView
+          shops={shops}
+          isRefreshing={isLoading}
+          onRefreshShops={loadData}
+          onInspectShop={setInspectShop}
+        />
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB 10: VIDEO GUIDE MANAGER (YOUTUBE TUTORIALS FOR ALL STORES)            */}
+      {/* ========================================================================= */}
+      {activeTab === 'video_guide' && (
+        <SuperAdminVideoGuideView
+          isFirebaseMasterVerified={isFirebaseMasterVerified}
+          isVerifyingCloudAuth={isVerifyingCloudAuth}
+          onVerifyMasterGoogleCloudAuth={handleVerifyMasterGoogleCloudAuth}
         />
       )}
 

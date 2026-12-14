@@ -37,9 +37,11 @@ import { superAdminService, DEFAULT_PACKAGE_POLICIES } from './superAdminService
 export type SuperAdminSectionTab =
   | 'overview'
   | 'shops'
+  | 'user_activity'
   | 'quota'
   | 'modules'
   | 'push'
+  | 'video_guide'
   | 'deleted_entries'
   | 'diagnostics'
   | 'analytics'

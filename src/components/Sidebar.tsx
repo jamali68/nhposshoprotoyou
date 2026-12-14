@@ -50,7 +50,9 @@ import {
   Cpu,
   Radio,
   KeyRound,
-  ArrowLeftRight
+  ArrowLeftRight,
+  Video,
+  Package
 } from 'lucide-react';
 import { useAppVersion, refreshAppVersion } from '../utils/version';
 import { usePOS, ActiveView, JsonImportReport } from '../context/POSContext';
@@ -485,7 +487,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     { id: 'staff_management', label: 'Staff & Users', icon: UserCheck },
     { id: 'permissions', label: 'Permissions (Lock/Unlock)', icon: Lock },
     { id: 'deleted_history', label: 'Deleted Logs (Trash)', icon: Trash2 },
-    { id: 'user_guide', label: 'User Guide (ٹریننگ)', icon: BookOpen }
+    { id: 'user_guide', label: 'User Guide (ٹریننگ)', icon: BookOpen },
+    { id: 'video_guide', label: 'Video Guide', icon: Video },
+    { id: 'packages_info', label: 'Packages Information', icon: Package }
   ];
 
   const isVerifiedSuperAdmin = Boolean(
@@ -539,7 +543,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
           label: 'All Stores & Users',
           icon: Building2,
           badge: maintShops.length > 0 ? maintShops.length : undefined
-        }
+        },
+        { id: 'user_activity', label: 'User Activity', icon: Clock }
       ]
     },
     {
@@ -547,7 +552,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
       items: [
         { id: 'modules', label: 'Packages & Permissions', icon: Sliders },
         { id: 'quota', label: 'Quota & Usage (99%)', icon: Activity },
-        { id: 'push', label: 'Geo Push & Popup Ads', icon: Megaphone }
+        { id: 'push', label: 'Geo Push & Popup Ads', icon: Megaphone },
+        { id: 'video_guide', label: 'Video Guide', icon: Video }
       ]
     },
     {
@@ -1224,11 +1230,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                     : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : isOptionLocked ? 'text-rose-400' : item.id === 'google_drive_vault' ? 'text-emerald-400' : 'text-slate-400'}`} />
+                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : isOptionLocked ? 'text-rose-400' : item.id === 'google_drive_vault' ? 'text-emerald-400' : item.id === 'video_guide' ? 'text-rose-400' : item.id === 'packages_info' ? 'text-amber-400' : 'text-slate-400'}`} />
                 <span className="truncate flex-1 text-left">{item.label}</span>
                 {!isOptionLocked && item.id === 'google_drive_vault' && (
                   <span className="text-[9px] px-1.5 py-0.5 bg-emerald-500/20 text-emerald-300 rounded-full border border-emerald-500/40 font-bold shrink-0">
                     15GB
+                  </span>
+                )}
+                {item.id === 'packages_info' && (
+                  <span className="text-[9px] px-1.5 py-0.5 bg-amber-500/20 text-amber-300 rounded-full border border-amber-500/40 font-bold shrink-0">
+                    Soon
                   </span>
                 )}
                 {isOptionLocked && (

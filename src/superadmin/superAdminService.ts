@@ -9,6 +9,15 @@ import { withTimeout, patchFirestoreDocDirect, getFirestoreDocDirect } from '../
 import { authApi } from '../services/authApi';
 import { generateSecurityRequestHeaders } from '../utils/securityShield';
 import { handleFirestoreError, OperationType } from '../firestoreErrorHandler';
+import {
+  VideoGuideItem,
+  VIDEO_GUIDES_UPDATED_EVENT,
+  sanitizeVideoGuides
+} from '../services/videoGuideService';
+import {
+  CustomSimNetwork,
+  sanitizeCustomSimNetworks
+} from '../services/simPackagesService';
 
 /**
  * Resilient Firestore document write for Super Admin settings/policies:
@@ -532,6 +541,10 @@ export const DEFAULT_MODULE_CONTROL_CONFIG: PlatformModuleControlConfig = {
     requireStrongPasswords: true,
     dataUpdateDelayMs: 1000
   },
+  videoGuides: [],
+  showVideoGuidePublicStats: false,
+  allowShopAdminsAddSimPackages: false,
+  customSimNetworks: [],
   updatedAt: new Date().toISOString(),
   updatedBy: MASTER_EMAIL
 };
@@ -725,7 +738,13 @@ export const superAdminService = {
             ...DEFAULT_MODULE_CONTROL_CONFIG.featurePermissions,
             ...(parsed.featurePermissions || {})
           },
-          shopOverrides: parsed.shopOverrides || {}
+          shopOverrides: parsed.shopOverrides || {},
+          videoGuides: Array.isArray(parsed.videoGuides)
+            ? sanitizeVideoGuides(parsed.videoGuides)
+            : [],
+          showVideoGuidePublicStats: Boolean(parsed.showVideoGuidePublicStats),
+          allowShopAdminsAddSimPackages: Boolean(parsed.allowShopAdminsAddSimPackages),
+          customSimNetworks: sanitizeCustomSimNetworks(parsed.customSimNetworks)
         };
       }
     } catch {}
@@ -736,6 +755,11 @@ export const superAdminService = {
    * Merge and apply cloud PlatformModuleControlConfig locally + notify all listeners
    */
   applyCloudModuleControlConfig(cloudData: Partial<PlatformModuleControlConfig>): PlatformModuleControlConfig {
+    const localCurrent = this.getModuleControlConfig();
+    const resolvedVideoGuides = Array.isArray(cloudData.videoGuides)
+      ? sanitizeVideoGuides(cloudData.videoGuides)
+      : localCurrent.videoGuides || [];
+
     const merged: PlatformModuleControlConfig = {
       ...DEFAULT_MODULE_CONTROL_CONFIG,
       ...cloudData,
@@ -774,7 +798,19 @@ export const superAdminService = {
         ...DEFAULT_MODULE_CONTROL_CONFIG.featurePermissions,
         ...(cloudData.featurePermissions || {})
       },
-      shopOverrides: cloudData.shopOverrides || {}
+      shopOverrides: cloudData.shopOverrides || {},
+      videoGuides: resolvedVideoGuides,
+      showVideoGuidePublicStats:
+        typeof cloudData.showVideoGuidePublicStats === 'boolean'
+          ? cloudData.showVideoGuidePublicStats
+          : Boolean(localCurrent.showVideoGuidePublicStats),
+      allowShopAdminsAddSimPackages:
+        typeof cloudData.allowShopAdminsAddSimPackages === 'boolean'
+          ? cloudData.allowShopAdminsAddSimPackages
+          : Boolean(localCurrent.allowShopAdminsAddSimPackages),
+      customSimNetworks: Array.isArray(cloudData.customSimNetworks)
+        ? sanitizeCustomSimNetworks(cloudData.customSimNetworks)
+        : sanitizeCustomSimNetworks(localCurrent.customSimNetworks)
     };
     try {
       const prevRaw = localStorage.getItem(MODULE_CONTROL_STORAGE_KEY);
@@ -782,6 +818,7 @@ export const superAdminService = {
       if (prevRaw !== nextRaw) {
         localStorage.setItem(MODULE_CONTROL_STORAGE_KEY, nextRaw);
         window.dispatchEvent(new CustomEvent('taj_module_control_updated', { detail: merged }));
+        window.dispatchEvent(new CustomEvent(VIDEO_GUIDES_UPDATED_EVENT, { detail: resolvedVideoGuides }));
       }
     } catch {}
     return merged;
@@ -807,6 +844,115 @@ export const superAdminService = {
       return false;
     } catch (err) {
       console.error('Error saving module control config to Firestore:', err);
+      return false;
+    }
+  },
+
+  /**
+   * Save Super Admin managed YouTube Video Guides & public stats toggle to local cache & Firestore (platform_settings/module_control)
+   */
+  async saveVideoGuides(
+    videos: VideoGuideItem[],
+    options?: { showVideoGuidePublicStats?: boolean }
+  ): Promise<boolean> {
+    const sanitized = sanitizeVideoGuides(videos);
+    const current = this.getModuleControlConfig();
+    const resolvedPublicStats =
+      typeof options?.showVideoGuidePublicStats === 'boolean'
+        ? options.showVideoGuidePublicStats
+        : Boolean(current.showVideoGuidePublicStats);
+    const nextConfig: PlatformModuleControlConfig = {
+      ...current,
+      videoGuides: sanitized,
+      showVideoGuidePublicStats: resolvedPublicStats,
+      updatedAt: new Date().toISOString()
+    };
+    try {
+      localStorage.setItem(MODULE_CONTROL_STORAGE_KEY, JSON.stringify(nextConfig));
+      window.dispatchEvent(new CustomEvent('taj_module_control_updated', { detail: nextConfig }));
+      window.dispatchEvent(new CustomEvent(VIDEO_GUIDES_UPDATED_EVENT, { detail: sanitized }));
+    } catch {}
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return false;
+    }
+    try {
+      return await writeAdminDocResilient('platform_settings', 'module_control', {
+        videoGuides: sanitized,
+        showVideoGuidePublicStats: resolvedPublicStats,
+        updatedAt: nextConfig.updatedAt
+      });
+    } catch (err) {
+      console.error('Error saving video guides to Firestore:', err);
+      return false;
+    }
+  },
+
+  /**
+   * Save only the Super Admin "Show Video Views Publicly" toggle
+   */
+  async saveVideoGuidePublicStats(showPublic: boolean): Promise<boolean> {
+    const current = this.getModuleControlConfig();
+    return this.saveVideoGuides(current.videoGuides || [], {
+      showVideoGuidePublicStats: Boolean(showPublic)
+    });
+  },
+
+  /**
+   * Save Super Admin permission toggle: allow or restrict Shop Admins from adding SIM Packages
+   */
+  async saveAllowShopAdminsAddSimPackages(allowed: boolean): Promise<boolean> {
+    const current = this.getModuleControlConfig();
+    const nextConfig: PlatformModuleControlConfig = {
+      ...current,
+      allowShopAdminsAddSimPackages: Boolean(allowed),
+      updatedAt: new Date().toISOString()
+    };
+    try {
+      localStorage.setItem(MODULE_CONTROL_STORAGE_KEY, JSON.stringify(nextConfig));
+      window.dispatchEvent(new CustomEvent('taj_module_control_updated', { detail: nextConfig }));
+    } catch {}
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return false;
+    }
+    try {
+      return await writeAdminDocResilient('platform_settings', 'module_control', {
+        allowShopAdminsAddSimPackages: Boolean(allowed),
+        updatedAt: nextConfig.updatedAt
+      });
+    } catch (err) {
+      console.error('Error saving allowShopAdminsAddSimPackages to Firestore:', err);
+      return false;
+    }
+  },
+
+  /**
+   * Save Super Admin custom SIM Networks list to local cache & Firestore (platform_settings/module_control)
+   */
+  async saveCustomSimNetworks(networks: CustomSimNetwork[]): Promise<boolean> {
+    const sanitized = sanitizeCustomSimNetworks(networks);
+    const current = this.getModuleControlConfig();
+    const nextConfig: PlatformModuleControlConfig = {
+      ...current,
+      customSimNetworks: sanitized,
+      updatedAt: new Date().toISOString()
+    };
+    try {
+      localStorage.setItem(MODULE_CONTROL_STORAGE_KEY, JSON.stringify(nextConfig));
+      window.dispatchEvent(new CustomEvent('taj_module_control_updated', { detail: nextConfig }));
+    } catch {}
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return false;
+    }
+    try {
+      return await writeAdminDocResilient('platform_settings', 'module_control', {
+        customSimNetworks: sanitized,
+        updatedAt: nextConfig.updatedAt
+      });
+    } catch (err) {
+      console.error('Error saving customSimNetworks to Firestore:', err);
       return false;
     }
   },
@@ -1198,6 +1344,8 @@ export const superAdminService = {
       moduleId === 'dashboard' ||
       moduleId === 'reports' ||
       moduleId === 'user_guide' ||
+      moduleId === 'video_guide' ||
+      moduleId === 'packages_info' ||
       moduleId === 'super_admin'
     ) {
       return { unlocked: true };
@@ -2092,8 +2240,14 @@ export const superAdminService = {
         total_transactions: data.total_transactions || 0,
         total_staff: data.total_staff || 1,
         last_activity: data.last_sync || data.last_login || data.created_at || new Date().toISOString(),
+        last_data_sync_at: typeof data.last_data_sync_at === 'number' ? data.last_data_sync_at : undefined,
+        last_data_sync_by: typeof data.last_data_sync_by === 'string' ? data.last_data_sync_by : undefined,
         estimated_balance: data.estimated_balance || 0,
-        usage_telemetry: mergedTelemetry
+        usage_telemetry: mergedTelemetry,
+        usage_activity_summary:
+          data.usage_activity_summary && typeof data.usage_activity_summary === 'object'
+            ? data.usage_activity_summary
+            : undefined
       });
     };
 

@@ -182,6 +182,8 @@ export type ActiveView =
   | 'reports'
   | 'expenses'
   | 'user_guide'
+  | 'video_guide'
+  | 'packages_info'
   | 'super_admin';
 
 export interface BachatSummary {
@@ -425,6 +427,7 @@ interface POSContextType {
   restoreDeletedEntry: (id: string, targetDate?: string) => boolean;
   permanentDeleteEntry: (id: string) => void;
   markAllEditsAsRead: () => void;
+  markEditLogsAsRead: (logIds: string[]) => void;
 
   // Reminders & Team Push Alert Actions
   reminders: ShopReminder[];
@@ -8163,6 +8166,8 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     rememberTextSuggestion(newDesc, 'note');
     const cleanNewDate = newDate && /^\d{4}-\d{2}-\d{2}$/.test(newDate) ? newDate : undefined;
+    const editorRole = currentUser?.role || 'user';
+    const editorName = currentUser?.name || currentUser?.username || (editorRole.charAt(0).toUpperCase() + editorRole.slice(1));
     scheduleDataMutation(
       'edit',
       'کیش ریکارڈ اپڈیٹ کیا جا رہا ہے...',
@@ -8173,17 +8178,25 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             if (tx.id === id) {
               const targetDate = cleanNewDate || tx.transaction_date;
               const dateChanged = targetDate !== tx.transaction_date;
-              if (tx.amount !== newAmount || dateChanged) {
+              const descChanged = (newDesc || '').trim() !== (tx.description || '').trim();
+              const effectiveNewType = (newType as any) || tx.type;
+              const typeChanged = effectiveNewType !== tx.type;
+              if (tx.amount !== newAmount || dateChanged || descChanged || typeChanged) {
+                const changeDetails: string[] = [];
+                if (typeChanged) changeDetails.push(`Type: ${tx.type} → ${effectiveNewType}`);
+                if (dateChanged) changeDetails.push(`Date: ${tx.transaction_date} → ${targetDate}`);
+                const baseNote = newDesc || tx.description || '';
+                const logNote = changeDetails.length > 0 ? `${baseNote} (${changeDetails.join(', ')})` : baseNote;
                 const log: EditHistoryRecord = {
                   id: `eh-${Date.now()}`,
                   transaction_id: id,
                   source: 'shop',
                   old_amount: tx.amount,
                   new_amount: newAmount,
-                  edited_by: currentUser?.role || 'user',
+                  edited_by: `${editorRole.toUpperCase()}${editorName ? ` (${editorName})` : ''}`,
                   edited_at: new Date().toISOString(),
                   is_read: false,
-                  note: dateChanged ? `${newDesc} (Date: ${tx.transaction_date} → ${targetDate})` : newDesc,
+                  note: logNote,
                   transaction_date: targetDate
                 };
                 setEditHistory(h => [log, ...h]);
@@ -8263,12 +8276,16 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 });
               }
 
-              const updated = {
+              const updated: DailyTransaction = {
                 ...tx,
                 amount: newAmount,
                 description: finalDescription,
                 type: (newType as any) || tx.type,
                 transaction_date: targetDate,
+                edited_by: currentUser?.username || editorRole,
+                edited_by_role: editorRole,
+                edited_by_name: editorName,
+                edited_at: new Date().toISOString(),
                 ...(nextExtraFields ? { extra_fields: nextExtraFields } : {})
               };
               saveDocToShop('daily_transactions', updated.id, updated);
@@ -8606,7 +8623,15 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             if (tx.id === id) {
               const targetDate = cleanNewDate || tx.transaction_date;
               const dateChanged = targetDate !== tx.transaction_date;
-              if (tx.amount !== newAmount || dateChanged) {
+              const noteChanged = (newNote || '').trim() !== (tx.note || '').trim();
+              const effectiveNewType = newType || tx.type;
+              const typeChanged = effectiveNewType !== tx.type;
+              if (tx.amount !== newAmount || dateChanged || noteChanged || typeChanged) {
+                const changeDetails: string[] = [];
+                if (typeChanged) changeDetails.push(`Type: ${tx.type} → ${effectiveNewType}`);
+                if (dateChanged) changeDetails.push(`Date: ${tx.transaction_date} → ${targetDate}`);
+                const baseNote = newNote || tx.note || '';
+                const logNote = changeDetails.length > 0 ? `${baseNote} (${changeDetails.join(', ')})` : baseNote;
                 const log: EditHistoryRecord = {
                   id: `eh-${Date.now()}`,
                   transaction_id: id,
@@ -8616,7 +8641,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   edited_by: `${editorRole.toUpperCase()}${editorName ? ` (${editorName})` : ''}`,
                   edited_at: new Date().toISOString(),
                   is_read: false,
-                  note: dateChanged ? `${newNote} (Date: ${tx.transaction_date} → ${targetDate})` : newNote,
+                  note: logNote,
                   transaction_date: targetDate
                 };
                 setEditHistory(h => [log, ...h]);
@@ -10024,7 +10049,21 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const markAllEditsAsRead = () => {
+    const logsToPersist = editHistory.filter(e => !e.is_read);
     setEditHistory(prev => prev.map(e => ({ ...e, is_read: true })));
+    logsToPersist.forEach(e => {
+      saveDocToShop('edit_history', e.id, { ...e, is_read: true });
+    });
+  };
+
+  const markEditLogsAsRead = (logIds: string[]) => {
+    if (!Array.isArray(logIds) || logIds.length === 0) return;
+    const idSet = new Set(logIds);
+    const logsToPersist = editHistory.filter(e => idSet.has(e.id) && !e.is_read);
+    setEditHistory(prev => prev.map(e => (idSet.has(e.id) ? { ...e, is_read: true } : e)));
+    logsToPersist.forEach(e => {
+      saveDocToShop('edit_history', e.id, { ...e, is_read: true });
+    });
   };
 
   // Cart / POS billing
@@ -10890,6 +10929,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         restoreDeletedEntry,
         permanentDeleteEntry,
         markAllEditsAsRead,
+        markEditLogsAsRead,
         reminders,
         reminderModalOpen,
         reminderModalSeed,

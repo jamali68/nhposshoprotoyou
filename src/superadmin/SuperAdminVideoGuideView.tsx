@@ -1,0 +1,1087 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Video,
+  Plus,
+  Edit2,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  Eye,
+  EyeOff,
+  Save,
+  X,
+  ExternalLink,
+  CheckCircle2,
+  AlertTriangle,
+  ShieldAlert,
+  Play,
+  RefreshCw,
+  Loader2,
+  MousePointerClick,
+  Users,
+  BarChart3,
+  Check
+} from 'lucide-react';
+import { superAdminService } from './superAdminService';
+import {
+  FAKE_VIEW_PRESETS,
+  FakeViewsMode,
+  VideoGuideItem,
+  extractYouTubeVideoId,
+  fetchYouTubeVideoMetadata,
+  getYouTubeEmbedUrl,
+  getYouTubeThumbnailUrl,
+  getYouTubeWatchUrl,
+  resolveVideoFakeViewsLabel,
+  sanitizeVideoGuides
+} from '../services/videoGuideService';
+import {
+  VideoGuideAggregatedAnalytics,
+  fetchAllVideoGuideAnalyticsForSuperAdmin,
+  getCachedVideoGuideAnalyticsSummary
+} from '../services/videoGuideAnalyticsService';
+
+interface SuperAdminVideoGuideViewProps {
+  isFirebaseMasterVerified: boolean;
+  isVerifyingCloudAuth: boolean;
+  onVerifyMasterGoogleCloudAuth: () => void;
+}
+
+const VIDEO_CATEGORIES = [
+  'Getting Started',
+  'Daily Cash & Ledger',
+  'EasyLoad & Packages',
+  'POS Billing & Stock',
+  'Backup & Sync',
+  'General'
+];
+
+export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> = ({
+  isFirebaseMasterVerified,
+  isVerifyingCloudAuth,
+  onVerifyMasterGoogleCloudAuth
+}) => {
+  const initialConfig = superAdminService.getModuleControlConfig();
+  const [videos, setVideos] = useState<VideoGuideItem[]>(() =>
+    sanitizeVideoGuides(initialConfig.videoGuides)
+  );
+  const [showPublicStats, setShowPublicStats] = useState<boolean>(() =>
+    Boolean(initialConfig.showVideoGuidePublicStats)
+  );
+  const [isSavingPublicToggle, setIsSavingPublicToggle] = useState(false);
+
+  // Real click & watch analytics (Super Admin only)
+  const [realAnalytics, setRealAnalytics] = useState<VideoGuideAggregatedAnalytics>(() =>
+    getCachedVideoGuideAnalyticsSummary()
+  );
+  const [isLoadingAnalytics, setIsLoadingAnalytics] = useState(false);
+
+  // Add / Edit form state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [urlDraft, setUrlDraft] = useState('');
+  const [categoryDraft, setCategoryDraft] = useState('Getting Started');
+  const [isActiveDraft, setIsActiveDraft] = useState(true);
+  const [fakeViewsDropdownDraft, setFakeViewsDropdownDraft] = useState<string>('auto');
+  const [fakeViewsCustomDraft, setFakeViewsCustomDraft] = useState<string>('');
+
+  // Inline custom view editor on existing video cards
+  const [inlineCustomEditId, setInlineCustomEditId] = useState<string | null>(null);
+  const [inlineCustomValue, setInlineCustomValue] = useState<string>('');
+
+  const [isSaving, setIsSaving] = useState(false);
+  const [isFetchingTitle, setIsFetchingTitle] = useState(false);
+  const [titleManuallyEdited, setTitleManuallyEdited] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [previewVideoId, setPreviewVideoId] = useState<string | null>(null);
+  const lastAutoFetchedYtIdRef = React.useRef<string | null>(null);
+
+  const parsedPreviewYoutubeId = useMemo(() => extractYouTubeVideoId(urlDraft), [urlDraft]);
+
+  const loadRealAnalytics = async () => {
+    setIsLoadingAnalytics(true);
+    try {
+      const summary = await fetchAllVideoGuideAnalyticsForSuperAdmin();
+      setRealAnalytics(summary);
+    } finally {
+      setIsLoadingAnalytics(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadRealAnalytics();
+  }, [isFirebaseMasterVerified]);
+
+  // Keep synced with external module_control updates
+  useEffect(() => {
+    const syncCfg = () => {
+      const cfg = superAdminService.getModuleControlConfig();
+      setVideos(sanitizeVideoGuides(cfg.videoGuides));
+      setShowPublicStats(Boolean(cfg.showVideoGuidePublicStats));
+    };
+    window.addEventListener('taj_module_control_updated', syncCfg);
+    return () => window.removeEventListener('taj_module_control_updated', syncCfg);
+  }, []);
+
+  // Automatically fetch YouTube video title whenever a valid YouTube link/ID is entered
+  useEffect(() => {
+    if (!parsedPreviewYoutubeId) {
+      setIsFetchingTitle(false);
+      lastAutoFetchedYtIdRef.current = null;
+      return;
+    }
+
+    if (editingId && lastAutoFetchedYtIdRef.current === parsedPreviewYoutubeId) {
+      return;
+    }
+    if (lastAutoFetchedYtIdRef.current === parsedPreviewYoutubeId && titleManuallyEdited) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const isNewVideoId = lastAutoFetchedYtIdRef.current !== parsedPreviewYoutubeId;
+
+    const timer = window.setTimeout(async () => {
+      setIsFetchingTitle(true);
+      try {
+        const meta = await fetchYouTubeVideoMetadata(parsedPreviewYoutubeId, controller.signal);
+        if (controller.signal.aborted) return;
+        lastAutoFetchedYtIdRef.current = parsedPreviewYoutubeId;
+        if (meta?.title) {
+          setTitleDraft(prev => {
+            if (!titleManuallyEdited || isNewVideoId || !prev.trim()) {
+              setTitleManuallyEdited(false);
+              return meta.title;
+            }
+            return prev;
+          });
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsFetchingTitle(false);
+        }
+      }
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [parsedPreviewYoutubeId, editingId, titleManuallyEdited]);
+
+  const handleManualFetchTitle = async () => {
+    if (!parsedPreviewYoutubeId || isFetchingTitle) return;
+    setIsFetchingTitle(true);
+    try {
+      const meta = await fetchYouTubeVideoMetadata(parsedPreviewYoutubeId);
+      if (meta?.title) {
+        setTitleDraft(meta.title);
+        setTitleManuallyEdited(false);
+        lastAutoFetchedYtIdRef.current = parsedPreviewYoutubeId;
+      } else {
+        setFeedback({
+          ok: false,
+          text: 'Could not auto-fetch title for this video (may be private/restricted). You can type the title manually.'
+        });
+      }
+    } finally {
+      setIsFetchingTitle(false);
+    }
+  };
+
+  const resetForm = () => {
+    setEditingId(null);
+    setTitleDraft('');
+    setUrlDraft('');
+    setCategoryDraft('Getting Started');
+    setIsActiveDraft(true);
+    setFakeViewsDropdownDraft('auto');
+    setFakeViewsCustomDraft('');
+    setTitleManuallyEdited(false);
+    setIsFetchingTitle(false);
+    lastAutoFetchedYtIdRef.current = null;
+  };
+
+  const persistVideosList = async (
+    nextList: VideoGuideItem[],
+    successLabel: string,
+    overridePublicStats?: boolean
+  ) => {
+    const normalized = nextList.map((v, index) => ({
+      ...v,
+      order: index
+    }));
+    setVideos(normalized);
+    setIsSaving(true);
+    setFeedback(null);
+    try {
+      const synced = await superAdminService.saveVideoGuides(normalized, {
+        showVideoGuidePublicStats:
+          typeof overridePublicStats === 'boolean' ? overridePublicStats : showPublicStats
+      });
+      setFeedback({
+        ok: synced,
+        text: synced
+          ? `${successLabel} Saved & synced to all users!`
+          : `${successLabel} Saved locally — verify Master Google Auth above to sync to Cloud.`
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleTogglePublicStats = async (nextChecked: boolean) => {
+    setShowPublicStats(nextChecked);
+    setIsSavingPublicToggle(true);
+    setFeedback(null);
+    try {
+      const synced = await superAdminService.saveVideoGuidePublicStats(nextChecked);
+      setFeedback({
+        ok: synced,
+        text: synced
+          ? nextChecked
+            ? 'Public video views ENABLED & synced to all users.'
+            : 'Public video views HIDDEN & synced to all users.'
+          : 'Public setting saved locally — verify Master Google Auth above to sync to Cloud.'
+      });
+    } finally {
+      setIsSavingPublicToggle(false);
+    }
+  };
+
+  const resolveDraftFakeViewFields = (): {
+    fakeViewsMode: FakeViewsMode;
+    fakeViewsValue?: string;
+  } => {
+    if (fakeViewsDropdownDraft === 'custom') {
+      const cleanCustom = fakeViewsCustomDraft.trim().slice(0, 24);
+      if (cleanCustom) {
+        return { fakeViewsMode: 'custom', fakeViewsValue: cleanCustom };
+      }
+      return { fakeViewsMode: 'auto' };
+    }
+    if (fakeViewsDropdownDraft === 'auto') {
+      return { fakeViewsMode: 'auto' };
+    }
+    return { fakeViewsMode: 'preset', fakeViewsValue: fakeViewsDropdownDraft };
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ytId = extractYouTubeVideoId(urlDraft);
+    if (!ytId) {
+      setFeedback({
+        ok: false,
+        text: 'Invalid YouTube link or Video ID. Paste a valid youtube.com, youtu.be, or Shorts link.'
+      });
+      return;
+    }
+
+    if (fakeViewsDropdownDraft === 'custom' && !fakeViewsCustomDraft.trim()) {
+      setFeedback({
+        ok: false,
+        text: 'Please enter a custom fake view count (e.g. 3.8K or 4500) or pick a preset from the dropdown.'
+      });
+      return;
+    }
+
+    let cleanTitle = titleDraft.trim();
+    if (!cleanTitle) {
+      setIsFetchingTitle(true);
+      try {
+        const meta = await fetchYouTubeVideoMetadata(ytId);
+        if (meta?.title) {
+          cleanTitle = meta.title;
+          setTitleDraft(meta.title);
+        }
+      } finally {
+        setIsFetchingTitle(false);
+      }
+    }
+
+    if (!cleanTitle) {
+      setFeedback({ ok: false, text: 'Could not auto-fetch title. Please enter a video title.' });
+      return;
+    }
+
+    const fakeFields = resolveDraftFakeViewFields();
+    const nowIso = new Date().toISOString();
+    let nextList: VideoGuideItem[];
+
+    if (editingId) {
+      nextList = videos.map(item =>
+        item.id === editingId
+          ? {
+              ...item,
+              title: cleanTitle,
+              youtubeId: ytId,
+              youtubeUrl: urlDraft.trim() || getYouTubeWatchUrl(ytId),
+              category: categoryDraft,
+              isActive: isActiveDraft,
+              fakeViewsMode: fakeFields.fakeViewsMode,
+              fakeViewsValue: fakeFields.fakeViewsValue,
+              updatedAt: nowIso
+            }
+          : item
+      );
+      resetForm();
+      await persistVideosList(nextList, 'Video updated.');
+    } else {
+      const newItem: VideoGuideItem = {
+        id: `vg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title: cleanTitle,
+        youtubeId: ytId,
+        youtubeUrl: urlDraft.trim() || getYouTubeWatchUrl(ytId),
+        category: categoryDraft,
+        isActive: isActiveDraft,
+        order: videos.length,
+        fakeViewsMode: fakeFields.fakeViewsMode,
+        ...(fakeFields.fakeViewsValue ? { fakeViewsValue: fakeFields.fakeViewsValue } : {}),
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      nextList = [...videos, newItem];
+      resetForm();
+      await persistVideosList(nextList, 'Video added.');
+    }
+  };
+
+  const handleEdit = (item: VideoGuideItem) => {
+    setEditingId(item.id);
+    lastAutoFetchedYtIdRef.current = item.youtubeId;
+    setTitleManuallyEdited(true);
+    setTitleDraft(item.title);
+    setUrlDraft(item.youtubeUrl || getYouTubeWatchUrl(item.youtubeId));
+    setCategoryDraft(item.category || 'General');
+    setIsActiveDraft(item.isActive !== false);
+
+    const mode = item.fakeViewsMode || 'auto';
+    if (mode === 'custom') {
+      setFakeViewsDropdownDraft('custom');
+      setFakeViewsCustomDraft(item.fakeViewsValue || '');
+    } else if (mode === 'preset' && item.fakeViewsValue) {
+      const isKnownPreset = FAKE_VIEW_PRESETS.some(p => p.value === item.fakeViewsValue);
+      if (isKnownPreset) {
+        setFakeViewsDropdownDraft(item.fakeViewsValue);
+        setFakeViewsCustomDraft('');
+      } else {
+        setFakeViewsDropdownDraft('custom');
+        setFakeViewsCustomDraft(item.fakeViewsValue);
+      }
+    } else {
+      setFakeViewsDropdownDraft('auto');
+      setFakeViewsCustomDraft('');
+    }
+    setFeedback(null);
+  };
+
+  const handleInlineFakeViewsSelect = async (item: VideoGuideItem, selectedValue: string) => {
+    if (selectedValue === 'custom') {
+      setInlineCustomEditId(item.id);
+      setInlineCustomValue(
+        item.fakeViewsMode === 'custom' && item.fakeViewsValue
+          ? item.fakeViewsValue
+          : resolveVideoFakeViewsLabel(item)
+      );
+      return;
+    }
+
+    setInlineCustomEditId(null);
+    const nowIso = new Date().toISOString();
+    const nextList = videos.map(v => {
+      if (v.id !== item.id) return v;
+      if (selectedValue === 'auto') {
+        return {
+          ...v,
+          fakeViewsMode: 'auto' as FakeViewsMode,
+          fakeViewsValue: undefined,
+          updatedAt: nowIso
+        };
+      }
+      return {
+        ...v,
+        fakeViewsMode: 'preset' as FakeViewsMode,
+        fakeViewsValue: selectedValue,
+        updatedAt: nowIso
+      };
+    });
+    await persistVideosList(nextList, 'Public views updated.');
+  };
+
+  const handleInlineCustomSave = async (item: VideoGuideItem) => {
+    const clean = inlineCustomValue.trim().slice(0, 24);
+    if (!clean) {
+      setFeedback({ ok: false, text: 'Enter a custom view value before saving.' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const nextList = videos.map(v =>
+      v.id === item.id
+        ? {
+            ...v,
+            fakeViewsMode: 'custom' as FakeViewsMode,
+            fakeViewsValue: clean,
+            updatedAt: nowIso
+          }
+        : v
+    );
+    setInlineCustomEditId(null);
+    await persistVideosList(nextList, 'Custom public views updated.');
+  };
+
+  const handleDelete = async (id: string) => {
+    const nextList = videos.filter(v => v.id !== id);
+    if (editingId === id) resetForm();
+    if (previewVideoId === id) setPreviewVideoId(null);
+    await persistVideosList(nextList, 'Video removed.');
+  };
+
+  const handleToggleActive = async (id: string) => {
+    const nowIso = new Date().toISOString();
+    const nextList = videos.map(v =>
+      v.id === id ? { ...v, isActive: !(v.isActive !== false), updatedAt: nowIso } : v
+    );
+    await persistVideosList(nextList, 'Visibility updated.');
+  };
+
+  const handleMove = async (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= videos.length) return;
+    const copy = [...videos];
+    const [moved] = copy.splice(index, 1);
+    copy.splice(targetIdx, 0, moved);
+    await persistVideosList(copy, 'Order updated.');
+  };
+
+  const draftFakePreviewLabel = useMemo(() => {
+    const fields = resolveDraftFakeViewFields();
+    return resolveVideoFakeViewsLabel({
+      id: editingId || 'preview_id',
+      youtubeId: parsedPreviewYoutubeId || 'preview_yt1',
+      fakeViewsMode: fields.fakeViewsMode,
+      fakeViewsValue: fields.fakeViewsValue
+    });
+  }, [fakeViewsDropdownDraft, fakeViewsCustomDraft, editingId, parsedPreviewYoutubeId]);
+
+  return (
+    <div className="space-y-5">
+      {/* Cloud Auth Banner if needed */}
+      {!isFirebaseMasterVerified && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs text-amber-900">
+            <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Cloud Sync Verification Required</p>
+              <p className="text-[11px] text-amber-800">
+                Verify Master Google Auth so newly added or edited YouTube videos publish to all stores and real video analytics load from Firestore.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onVerifyMasterGoogleCloudAuth}
+            disabled={isVerifyingCloudAuth}
+            className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shrink-0 cursor-pointer"
+          >
+            {isVerifyingCloudAuth ? 'Verifying...' : 'Verify Master Google'}
+          </button>
+        </div>
+      )}
+
+      {/* Super Admin Real Analytics Summary + Public Visibility Toggle */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center shrink-0">
+              <BarChart3 className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-black text-slate-900 flex items-center gap-2 flex-wrap">
+                <span>Real Video Analytics (Super Admin Only)</span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  Private Data
+                </span>
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Real user clicks &amp; watched counts are visible only to Super Admin. Public users only see the selected 2K–7K / custom display count when checked below.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void loadRealAnalytics()}
+            disabled={isLoadingAnalytics}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-slate-200 cursor-pointer self-start sm:self-auto shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoadingAnalytics ? 'animate-spin' : ''}`} />
+            <span>{isLoadingAnalytics ? 'Loading...' : 'Refresh Real Stats'}</span>
+          </button>
+        </div>
+
+        {/* Summary KPI Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="rounded-xl bg-blue-50/70 border border-blue-200/80 p-3 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold text-blue-700 uppercase tracking-wide">
+                Real Total Clicks
+              </p>
+              <p className="text-xl font-black text-slate-900 mt-0.5">
+                {realAnalytics.totalClicks.toLocaleString()}
+              </p>
+              <p className="text-[11px] font-semibold text-blue-800 flex items-center gap-1 mt-0.5">
+                <Users className="w-3 h-3" />
+                <span>{realAnalytics.uniqueUsersClicked} Unique Users Clicked</span>
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center shrink-0">
+              <MousePointerClick className="w-5 h-5" />
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 p-3 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold text-emerald-700 uppercase tracking-wide">
+                Real Total Watched
+              </p>
+              <p className="text-xl font-black text-slate-900 mt-0.5">
+                {realAnalytics.totalWatches.toLocaleString()}
+              </p>
+              <p className="text-[11px] font-semibold text-emerald-800 flex items-center gap-1 mt-0.5">
+                <Users className="w-3 h-3" />
+                <span>{realAnalytics.uniqueUsersWatched} Unique Users Watched</span>
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+              <Eye className="w-5 h-5" />
+            </div>
+          </div>
+
+          {/* Public Check Toggle Card */}
+          <label
+            className={`rounded-xl p-3 border-2 cursor-pointer transition-colors flex items-start gap-2.5 select-none ${
+              showPublicStats
+                ? 'bg-rose-50/70 border-rose-300'
+                : 'bg-slate-50 border-slate-200 hover:bg-slate-100/70'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={showPublicStats}
+              disabled={isSavingPublicToggle || isSaving}
+              onChange={e => void handleTogglePublicStats(e.target.checked)}
+              className="mt-1 h-4 w-4 rounded border-slate-300 text-rose-600 cursor-pointer shrink-0"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-black text-slate-900">
+                  Show Stats to Public
+                </span>
+                <span
+                  className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
+                    showPublicStats
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-slate-200 text-slate-600 border-slate-300'
+                  }`}
+                >
+                  {showPublicStats ? 'PUBLIC ON' : 'PUBLIC OFF'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 mt-1 leading-snug">
+                {showPublicStats
+                  ? 'Users see each video’s selected fake view count (2K–7K / Custom). Real stats stay hidden.'
+                  : 'Checked = show fake views to users. Unchecked = hide view counts from public.'}
+              </p>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left: Add / Edit YouTube Video Form */}
+        <form
+          onSubmit={handleSubmit}
+          className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center">
+                {editingId ? <Edit2 className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              </div>
+              <div>
+                <h2 className="text-sm font-black text-slate-900">
+                  {editingId ? 'Edit Video Guide' : 'Add YouTube Video'}
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Users will see the YouTube video first, then its title below.
+                </p>
+              </div>
+            </div>
+            {editingId && (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="text-xs font-bold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cancel</span>
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                YouTube Video Link or ID <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                value={urlDraft}
+                onChange={e => setUrlDraft(e.target.value)}
+                placeholder="https://youtube.com/watch?v=... or https://youtu.be/..."
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 text-slate-800"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-bold text-slate-700">
+                  Video Title <span className="text-[10px] font-normal text-slate-400">(Auto-fetched from YouTube)</span>
+                </label>
+                {parsedPreviewYoutubeId && (
+                  <button
+                    type="button"
+                    onClick={() => void handleManualFetchTitle()}
+                    disabled={isFetchingTitle}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 hover:text-indigo-700 cursor-pointer disabled:opacity-60"
+                    title="Re-fetch title from YouTube"
+                  >
+                    {isFetchingTitle ? (
+                      <>
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Fetching...</span>
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Auto-Fetch Title</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                value={titleDraft}
+                onChange={e => {
+                  setTitleDraft(e.target.value);
+                  setTitleManuallyEdited(Boolean(e.target.value.trim()));
+                }}
+                placeholder={
+                  isFetchingTitle
+                    ? 'Fetching video title from YouTube...'
+                    : 'Auto-fills when YouTube link is pasted (or type custom title)'
+                }
+                maxLength={160}
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 text-slate-800"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Category
+                </label>
+                <select
+                  value={categoryDraft}
+                  onChange={e => setCategoryDraft(e.target.value)}
+                  className="w-full px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 text-slate-800"
+                >
+                  {VIDEO_CATEGORIES.map(cat => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-end pb-1">
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={isActiveDraft}
+                    onChange={e => setIsActiveDraft(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600"
+                  />
+                  <span>Visible to Users</span>
+                </label>
+              </div>
+            </div>
+
+            {/* Public Fake Views Dropdown + Custom Input */}
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-bold text-slate-700">
+                  Public Fake Views (2K–7K / Custom)
+                </label>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                  Preview: {draftFakePreviewLabel} views
+                </span>
+              </div>
+
+              <select
+                value={fakeViewsDropdownDraft}
+                onChange={e => setFakeViewsDropdownDraft(e.target.value)}
+                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 text-slate-800 font-semibold"
+              >
+                <option value="auto">Auto (Random between 2K – 7K)</option>
+                {FAKE_VIEW_PRESETS.map(p => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+                <option value="custom">Custom (Write Your Own Views...)</option>
+              </select>
+
+              {fakeViewsDropdownDraft === 'custom' && (
+                <div>
+                  <input
+                    type="text"
+                    value={fakeViewsCustomDraft}
+                    onChange={e => setFakeViewsCustomDraft(e.target.value)}
+                    placeholder="Type custom views e.g. 3.8K or 4500 or 12K"
+                    maxLength={24}
+                    className="w-full px-3 py-2 text-xs bg-white border border-indigo-300 rounded-xl focus:outline-none focus:border-indigo-500 text-slate-800"
+                  />
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    Numbers like 4500 auto-format to 4.5K, or write directly like 6.8K.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Live Thumbnail Preview */}
+            {parsedPreviewYoutubeId && (
+              <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-950">
+                <div className="aspect-video relative">
+                  <img
+                    src={getYouTubeThumbnailUrl(parsedPreviewYoutubeId)}
+                    alt="YouTube preview"
+                    className="w-full h-full object-cover"
+                  />
+                  <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[10px] font-mono">
+                    ID: {parsedPreviewYoutubeId}
+                  </span>
+                </div>
+                {titleDraft.trim() && (
+                  <div className="bg-white px-3 py-2 text-xs font-bold text-slate-800 truncate border-t border-slate-200">
+                    {titleDraft.trim()}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {feedback && (
+            <div
+              className={`p-2.5 rounded-xl text-xs font-semibold flex items-start gap-2 border ${
+                feedback.ok
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border-amber-200'
+              }`}
+            >
+              {feedback.ok ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              )}
+              <span>{feedback.text}</span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={isSaving}
+            className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-xl text-xs font-black flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
+          >
+            <Save className="w-4 h-4" />
+            <span>
+              {isSaving
+                ? 'Saving...'
+                : editingId
+                ? 'Update Video Guide'
+                : 'Add & Publish Video'}
+            </span>
+          </button>
+        </form>
+
+        {/* Right: Managed Videos List */}
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+              <Video className="w-4 h-4 text-rose-600" />
+              <span>Published Video Guides ({videos.length})</span>
+            </div>
+            <span className="text-[11px] text-slate-500">
+              {videos.filter(v => v.isActive !== false).length} visible to users
+            </span>
+          </div>
+
+          {videos.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-500 space-y-2">
+              <Video className="w-8 h-8 text-slate-300 mx-auto" />
+              <p className="font-bold text-slate-700">No Video Guides Added Yet</p>
+              <p>Use the form on the left to add your first YouTube tutorial link and title.</p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {videos.map((item, idx) => {
+                const isPreviewOpen = previewVideoId === item.id;
+                const videoStats = realAnalytics.byVideoId[item.id];
+                const realClicks = videoStats?.totalClicks || 0;
+                const realClickUsers = videoStats?.uniqueUsersClicked || 0;
+                const realWatches = videoStats?.totalWatches || 0;
+                const realWatchUsers = videoStats?.uniqueUsersWatched || 0;
+                const resolvedPublicFake = resolveVideoFakeViewsLabel(item);
+
+                const currentSelectVal =
+                  item.fakeViewsMode === 'custom'
+                    ? 'custom'
+                    : item.fakeViewsMode === 'preset' && item.fakeViewsValue
+                    ? FAKE_VIEW_PRESETS.some(p => p.value === item.fakeViewsValue)
+                      ? item.fakeViewsValue
+                      : 'custom'
+                    : 'auto';
+
+                return (
+                  <div key={item.id} className="p-3.5 sm:p-4 space-y-3 hover:bg-slate-50/60 transition-colors">
+                    <div className="flex flex-col sm:flex-row gap-3 items-start">
+                      {/* Thumbnail / Preview Trigger */}
+                      <button
+                        type="button"
+                        onClick={() => setPreviewVideoId(isPreviewOpen ? null : item.id)}
+                        className="relative w-full sm:w-40 aspect-video rounded-xl overflow-hidden bg-slate-900 shrink-0 group cursor-pointer border border-slate-200"
+                      >
+                        <img
+                          src={getYouTubeThumbnailUrl(item.youtubeId)}
+                          alt={item.title}
+                          className="w-full h-full object-cover"
+                        />
+                        <div className="absolute inset-0 bg-black/30 group-hover:bg-black/15 flex items-center justify-center transition-colors">
+                          <div className="w-9 h-9 rounded-full bg-rose-600 text-white flex items-center justify-center shadow">
+                            <Play className="w-4 h-4 fill-white ml-0.5" />
+                          </div>
+                        </div>
+                      </button>
+
+                      {/* Title, Real Analytics & Controls */}
+                      <div className="flex-1 min-w-0 space-y-2 w-full">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                                #{idx + 1}
+                              </span>
+                              {item.category && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                  {item.category}
+                                </span>
+                              )}
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                                  item.isActive !== false
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-slate-100 text-slate-500 border-slate-200'
+                                }`}
+                              >
+                                {item.isActive !== false ? 'Visible' : 'Hidden'}
+                              </span>
+                            </div>
+                            <h3 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug break-words">
+                              {item.title}
+                            </h3>
+                          </div>
+                        </div>
+
+                        {/* Real Super Admin Click/Watch Stats + Public Fake Views Control */}
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold"
+                            title="Actual users who watched this video in-app"
+                          >
+                            <Eye className="w-3 h-3 text-emerald-600" />
+                            <span>
+                              Real Watched: {realWatchUsers} {realWatchUsers === 1 ? 'User' : 'Users'} ({realWatches})
+                            </span>
+                          </span>
+
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-bold"
+                            title="Actual users who clicked play or YouTube link"
+                          >
+                            <MousePointerClick className="w-3 h-3 text-blue-600" />
+                            <span>
+                              Real Clicks: {realClickUsers} {realClickUsers === 1 ? 'User' : 'Users'} ({realClicks})
+                            </span>
+                          </span>
+
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-bold ${
+                              showPublicStats
+                                ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                : 'bg-slate-100 text-slate-500 border-slate-200'
+                            }`}
+                          >
+                            <span>
+                              Public: {resolvedPublicFake} views {!showPublicStats ? '(Off)' : ''}
+                            </span>
+                          </span>
+                        </div>
+
+                        {/* Quick Inline Fake Views Dropdown + Custom Input */}
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <label className="text-[10px] font-bold text-slate-500">
+                            Fake Views:
+                          </label>
+                          <select
+                            value={inlineCustomEditId === item.id ? 'custom' : currentSelectVal}
+                            disabled={isSaving}
+                            onChange={e => void handleInlineFakeViewsSelect(item, e.target.value)}
+                            className="px-2 py-1 text-[11px] font-bold bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-indigo-500 cursor-pointer"
+                          >
+                            <option value="auto">Auto (2K–7K)</option>
+                            {FAKE_VIEW_PRESETS.map(p => (
+                              <option key={p.value} value={p.value}>
+                                {p.value}
+                              </option>
+                            ))}
+                            <option value="custom">Custom...</option>
+                          </select>
+
+                          {inlineCustomEditId === item.id && (
+                            <div className="inline-flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={inlineCustomValue}
+                                onChange={e => setInlineCustomValue(e.target.value)}
+                                placeholder="e.g. 4.8K"
+                                maxLength={24}
+                                className="w-24 px-2 py-1 text-[11px] bg-white border border-indigo-300 rounded-lg focus:outline-none focus:border-indigo-500 text-slate-800"
+                              />
+                              <button
+                                type="button"
+                                disabled={isSaving}
+                                onClick={() => void handleInlineCustomSave(item)}
+                                className="px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                              >
+                                <Check className="w-3 h-3" />
+                                <span>Set</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setInlineCustomEditId(null)}
+                                className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-500 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center flex-wrap gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleEdit(item)}
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Edit2 className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleActive(item.id)}
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            {item.isActive !== false ? (
+                              <>
+                                <EyeOff className="w-3 h-3" />
+                                <span>Hide</span>
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="w-3 h-3" />
+                                <span>Show</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={idx === 0 || isSaving}
+                            onClick={() => void handleMove(idx, -1)}
+                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 cursor-pointer"
+                            title="Move Up"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={idx === videos.length - 1 || isSaving}
+                            onClick={() => void handleMove(idx, 1)}
+                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 cursor-pointer"
+                            title="Move Down"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+
+                          <a
+                            href={getYouTubeWatchUrl(item.youtubeId)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold inline-flex items-center gap-1"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>Open</span>
+                          </a>
+
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => void handleDelete(item.id)}
+                            className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ml-auto"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {isPreviewOpen && (
+                      <div className="aspect-video w-full rounded-xl overflow-hidden border border-slate-200 bg-black">
+                        <iframe
+                          src={getYouTubeEmbedUrl(item.youtubeId, true)}
+                          title={item.title}
+                          className="w-full h-full border-0"
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                          allowFullScreen
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

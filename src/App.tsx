@@ -27,6 +27,7 @@ import {
   isReminderDueForUser,
   isReminderFeedbackUnreadForUser
 } from './services/reminderService';
+import { useUserActivityTracker } from './services/userActivityService';
 
 import { LandingPageView } from './views/LandingPageView';
 import { LoginView } from './views/LoginView';
@@ -48,6 +49,8 @@ import { RemindersView } from './views/RemindersView';
 import { ReportsView } from './views/ReportsView';
 import { ExpensesView } from './views/ExpensesView';
 import { UserGuideView } from './views/UserGuideView';
+import { VideoGuideView } from './views/VideoGuideView';
+import { PackagesInfoView } from './views/PackagesInfoView';
 import { SmartAssistantWidget } from './components/SmartAssistantWidget';
 import { SuperAdminView } from './superadmin/SuperAdminView';
 import { SuperAdminAuthModal } from './superadmin/SuperAdminAuthModal';
@@ -128,6 +131,15 @@ const MainAppContent: React.FC = () => {
   const exitToastTimerRef = useRef<any>(null);
   const statusPopupRef = useRef<HTMLDivElement | null>(null);
   const [, setTick] = useState<number>(0);
+
+  // Local-first batched User Activity tracker (0% serverless calls, flushes only on hide/15m/logout)
+  useUserActivityTracker({
+    currentUser,
+    currentShop,
+    activeView,
+    isDemoMode,
+    isSuperAdminSupportMode
+  });
 
   useEffect(() => {
     const t = setInterval(() => setBellNowMs(Date.now()), 5000);
@@ -360,6 +372,8 @@ const MainAppContent: React.FC = () => {
       activeView !== 'dashboard' &&
       activeView !== 'reports' &&
       activeView !== 'user_guide' &&
+      activeView !== 'video_guide' &&
+      activeView !== 'packages_info' &&
       activeView !== 'super_admin' &&
       activeView !== 'google_drive_vault' &&
       !lockCheck.unlocked
@@ -435,6 +449,10 @@ const MainAppContent: React.FC = () => {
         return <ExpensesView />;
       case 'user_guide':
         return <UserGuideView />;
+      case 'video_guide':
+        return <VideoGuideView />;
+      case 'packages_info':
+        return <PackagesInfoView />;
       case 'super_admin':
         return isAuthorizedSuperAdmin ? <SuperAdminView /> : <DashboardView />;
       default:

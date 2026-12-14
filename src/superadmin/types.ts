@@ -108,11 +108,18 @@ export interface PlatformModuleControlConfig {
     requireStrongPasswords: boolean;
     dataUpdateDelayMs?: number; // Default 1000ms (1 sec) loading wheel delay on add/edit/delete
   };
+  videoGuides?: VideoGuideItem[];
+  showVideoGuidePublicStats?: boolean;
+  allowShopAdminsAddSimPackages?: boolean;
+  customSimNetworks?: CustomSimNetwork[];
   updatedAt: string;
   updatedBy: string;
 }
 
 import { ShopUsageTelemetry } from '../utils/usageTracker';
+import type { ShopUsageActivitySummary } from '../services/userActivityService';
+import type { VideoGuideItem } from '../services/videoGuideService';
+import type { CustomSimNetwork } from '../services/simPackagesService';
 
 export interface TenantShopInfo {
   id: string; // shop ID (usually owner UID)
@@ -134,9 +141,12 @@ export interface TenantShopInfo {
   total_transactions?: number;
   total_staff?: number;
   last_activity?: string;
+  last_data_sync_at?: number;
+  last_data_sync_by?: string;
   estimated_balance?: number;
   disabled_modules?: string[];
   usage_telemetry?: ShopUsageTelemetry;
+  usage_activity_summary?: ShopUsageActivitySummary;
 }
 
 export type AuditSeverity = 'info' | 'warn' | 'alert';

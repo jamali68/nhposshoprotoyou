@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   ArrowLeft,
   Search,
@@ -34,6 +34,7 @@ export const ItemsPriceView: React.FC = () => {
   const userWithShop = { ...currentUser, shopId: currentShop?.id || currentUser?.shopId };
 
   const [search, setSearch] = useState<string>('');
+  const [sortOrder, setSortOrder] = useState<'az' | 'za'>('az');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValues, setEditValues] = useState<Partial<BottleItem>>({});
 
@@ -44,11 +45,20 @@ export const ItemsPriceView: React.FC = () => {
   const [newSalesman, setNewSalesman] = useState<string>('');
   const [newCategory, setNewCategory] = useState<string>('Cold Drinks');
 
-  // Filtered List
-  const filteredItems = bottleItems.filter(item => {
-    if (!search.trim()) return true;
-    return item.item_name.toLowerCase().includes(search.toLowerCase());
-  });
+  // Filtered & Alphabetically Sorted List (Default: A to Z)
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = q
+      ? bottleItems.filter(item => (item.item_name || '').toLowerCase().includes(q))
+      : [...bottleItems];
+
+    return [...list].sort((a, b) => {
+      const nameA = (a.item_name || '').trim();
+      const nameB = (b.item_name || '').trim();
+      const cmp = nameA.localeCompare(nameB, undefined, { sensitivity: 'base', numeric: true });
+      return sortOrder === 'az' ? cmp : -cmp;
+    });
+  }, [bottleItems, search, sortOrder]);
 
   const handleStartEdit = (item: BottleItem) => {
     if (!superAdminService.isActionUnlockedForUser('allowManagePrices', userWithShop)) {
@@ -186,9 +196,35 @@ export const ItemsPriceView: React.FC = () => {
 
       {/* Existing Items Price List */}
       <div className="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/80 space-y-3">
-        <div className="flex justify-between items-center">
+        <div className="flex justify-between items-center gap-2 flex-wrap">
           <h3 className="font-black text-sm text-slate-800">Existing Items Price List</h3>
-          <span className="text-xs text-slate-400 font-bold">{filteredItems.length} Items</span>
+          <div className="flex items-center gap-2 ml-auto">
+            <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setSortOrder('az')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                  sortOrder === 'az'
+                    ? 'bg-[#2c3e50] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                A to Z
+              </button>
+              <button
+                type="button"
+                onClick={() => setSortOrder('za')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                  sortOrder === 'za'
+                    ? 'bg-[#2c3e50] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Z to A
+              </button>
+            </div>
+            <span className="text-xs text-slate-400 font-bold whitespace-nowrap">{filteredItems.length} Items</span>
+          </div>
         </div>
 
         <div className="overflow-x-auto">

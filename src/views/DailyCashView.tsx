@@ -27,7 +27,9 @@ import {
   PlusCircle,
   MinusCircle,
   Sparkles,
-  Bell
+  Bell,
+  Info,
+  X
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { DailyTransaction } from '../types/pos';
@@ -60,7 +62,9 @@ export const DailyCashView: React.FC = () => {
     setActiveView,
     goBack,
     registerBackHandler,
-    openReminderModal
+    openReminderModal,
+    editHistory,
+    markEditLogsAsRead
   } = usePOS();
 
   // Privacy state for Total Shop Cash box (Hidden by default)
@@ -105,6 +109,9 @@ export const DailyCashView: React.FC = () => {
 
   // New Transaction Form State
   const [entryType, setEntryType] = useState<'out' | 'in' | 'opening' | 'from_back_cash' | 'to_back_cash' | 'shift_closing'>('out');
+  const [outSubType, setOutSubType] = useState<'purchase_items' | 'minis_cash'>('purchase_items');
+  const [outMenuOpen, setOutMenuOpen] = useState<boolean>(false);
+  const outDropdownRef = useRef<HTMLDivElement>(null);
   const [amount, setAmount] = useState<string>('');
   const [description, setDescription] = useState<string>('');
   const formCardRef = useRef<HTMLDivElement>(null);
@@ -163,6 +170,21 @@ export const DailyCashView: React.FC = () => {
   useEffect(() => {
     return () => clearFocusScrollTimers();
   }, []);
+
+  useEffect(() => {
+    if (!outMenuOpen) return;
+    const handleOutside = (ev: MouseEvent | TouchEvent) => {
+      if (outDropdownRef.current && !outDropdownRef.current.contains(ev.target as Node)) {
+        setOutMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
+  }, [outMenuOpen]);
 
   // Handle mobile keyboard open/close so Amount box, form and Save button remain comfortably in view
   useEffect(() => {
@@ -316,6 +338,80 @@ export const DailyCashView: React.FC = () => {
       return (b.id || '').localeCompare(a.id || '');
     });
   }, [filteredList]);
+
+  // Edited Entry Tracking ("3 Nishaniyaan": Active History + Right Line, Red i Circle, Admin Alert Pop-up)
+  const entryRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const highlightTimerRef = useRef<number | null>(null);
+  const editJumpIndexRef = useRef<number>(0);
+  const [highlightedTxId, setHighlightedTxId] = useState<string | null>(null);
+
+  useEffect(() => {
+    editJumpIndexRef.current = 0;
+  }, [filterDate]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const editHistoryTxIdSet = useMemo(() => {
+    return new Set(editHistory.map(h => h.transaction_id));
+  }, [editHistory]);
+
+  const editedTxIdsForDate = useMemo(() => {
+    return sortedFilteredList
+      .filter(t => editHistoryTxIdSet.has(t.id) || Boolean(t.edited_by || t.edited_at))
+      .map(t => t.id);
+  }, [sortedFilteredList, editHistoryTxIdSet]);
+
+  const editedTxIdSet = useMemo(() => new Set(editedTxIdsForDate), [editedTxIdsForDate]);
+
+  const filteredTxIdSet = useMemo(() => new Set(filteredList.map(t => t.id)), [filteredList]);
+
+  const unreadEditsForDate = useMemo(() => {
+    if (!isStoreAdmin) return [];
+    return editHistory.filter(
+      h =>
+        !h.is_read &&
+        h.source === 'shop' &&
+        (h.transaction_date === filterDate || filteredTxIdSet.has(h.transaction_id))
+    );
+  }, [isStoreAdmin, editHistory, filterDate, filteredTxIdSet]);
+
+  const scrollToEntry = (txId: string) => {
+    if (!txId) return;
+    const el = entryRowRefs.current[txId];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    }
+    setHighlightedTxId(txId);
+    if (highlightTimerRef.current) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedTxId(prev => (prev === txId ? null : prev));
+    }, 3000);
+  };
+
+  const handleRedInfoClick = () => {
+    if (editedTxIdsForDate.length === 0) return;
+    const idx = editJumpIndexRef.current % editedTxIdsForDate.length;
+    const targetId = editedTxIdsForDate[idx];
+    editJumpIndexRef.current = (idx + 1) % editedTxIdsForDate.length;
+    scrollToEntry(targetId);
+  };
+
+  useEffect(() => {
+    if (!isStoreAdmin || unreadEditsForDate.length === 0) return;
+    const ids = unreadEditsForDate.map(h => h.id);
+    return registerBackHandler(() => {
+      markEditLogsAsRead(ids);
+      return true;
+    });
+  }, [isStoreAdmin, unreadEditsForDate, registerBackHandler, markEditLogsAsRead]);
 
   // Identify non-sale Cash In entries (Back Cash -> Shop, manual Cash Add, Customer old udhar recovery).
   // POS Cart Sales ("Sale: Bill #...") ARE actual sales and must stay counted inside Shift Sale.
@@ -821,11 +917,22 @@ export const DailyCashView: React.FC = () => {
         description: description.trim() || 'Today Opening Cash ⭐',
         transaction_date: filterDate
       });
+    } else if (entryType === 'out') {
+      const isPurchase = outSubType === 'purchase_items';
+      addDailyTransaction({
+        type: 'out',
+        amount: val,
+        description: description.trim() || (isPurchase ? 'Purchase Items (-)' : 'Cash Out (-)'),
+        transaction_date: filterDate,
+        extra_fields: isPurchase
+          ? { shop_out_category: 'purchase_items', expense_type: 'Purchase Items' }
+          : { shop_out_category: 'minis_cash' }
+      });
     } else {
       addDailyTransaction({
         type: entryType,
         amount: val,
-        description: description.trim() || (entryType === 'in' ? 'Cash Add (+)' : 'Cash Out (-)'),
+        description: description.trim() || 'Cash Add (+)',
         transaction_date: filterDate
       });
     }
@@ -1206,12 +1313,25 @@ export const DailyCashView: React.FC = () => {
           {isTotalHidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
         </button>
 
-        <h2
-          onClick={() => setIsTotalHidden(prev => !prev)}
-          className="text-3xl font-black tracking-tight font-mono cursor-pointer select-none"
-        >
-          {isTotalHidden ? 'Rs. ****' : `Rs. ${stats.balance.toLocaleString()}`}
-        </h2>
+        <div className="inline-flex items-center justify-center gap-2.5">
+          {editedTxIdsForDate.length > 0 && (
+            <button
+              type="button"
+              onClick={handleRedInfoClick}
+              title={`${editedTxIdsForDate.length} entry(s) edited on this date — Click to view`}
+              aria-label="View edited entries"
+              className="w-7 h-7 rounded-full bg-red-600 hover:bg-red-700 active:scale-95 text-white border-2 border-white shadow-md flex items-center justify-center transition-all cursor-pointer shrink-0"
+            >
+              <Info className="w-4 h-4 stroke-[2.5]" />
+            </button>
+          )}
+          <h2
+            onClick={() => setIsTotalHidden(prev => !prev)}
+            className="text-3xl font-black tracking-tight font-mono cursor-pointer select-none"
+          >
+            {isTotalHidden ? 'Rs. ****' : `Rs. ${stats.balance.toLocaleString()}`}
+          </h2>
+        </div>
         <p className="text-xs font-bold uppercase tracking-wider opacity-90 mt-1">
           TOTAL SHOP CASH ({new Date(filterDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })})
         </p>
@@ -1590,18 +1710,82 @@ export const DailyCashView: React.FC = () => {
             <span>Cash Add (+)</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => handleTypeChange('out')}
-            className={`py-2 px-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 border transition-all cursor-pointer ${
-              entryType === 'out'
-                ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            <MinusCircle className="w-3.5 h-3.5 shrink-0" />
-            <span>Cash Out (-)</span>
-          </button>
+          <div ref={outDropdownRef} className="relative">
+            <div
+              className={`flex items-stretch rounded-xl border overflow-hidden transition-all ${
+                entryType === 'out'
+                  ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setOutMenuOpen(false);
+                  handleTypeChange('out');
+                }}
+                className="flex-1 min-w-0 py-2 px-2 font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <MinusCircle className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {outSubType === 'purchase_items' ? 'Purchase Items' : 'Minis Cash (-)'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  setOutMenuOpen(prev => !prev);
+                }}
+                aria-label="Choose Cash Out option"
+                title="Purchase Items / Minis Cash"
+                className={`px-2 flex items-center justify-center border-l cursor-pointer transition-colors shrink-0 ${
+                  entryType === 'out'
+                    ? 'border-rose-400/50 hover:bg-rose-700 text-white'
+                    : 'border-slate-200 hover:bg-slate-200 text-slate-500'
+                }`}
+              >
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${outMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+            </div>
+
+            {outMenuOpen && (
+              <div className="absolute left-0 right-0 sm:min-w-[205px] top-full mt-1.5 z-30 bg-white rounded-xl shadow-xl border border-slate-200 overflow-hidden py-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOutSubType('purchase_items');
+                    setOutMenuOpen(false);
+                    handleTypeChange('out');
+                  }}
+                  className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                    outSubType === 'purchase_items'
+                      ? 'bg-rose-50 text-rose-700 font-black'
+                      : 'text-slate-700 hover:bg-slate-50 font-semibold'
+                  }`}
+                >
+                  <span>🛒 Purchase Items</span>
+                  {outSubType === 'purchase_items' && <span className="text-[10px] text-rose-600">✓</span>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOutSubType('minis_cash');
+                    setOutMenuOpen(false);
+                    handleTypeChange('out');
+                  }}
+                  className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                    outSubType === 'minis_cash'
+                      ? 'bg-rose-50 text-rose-700 font-black'
+                      : 'text-slate-700 hover:bg-slate-50 font-semibold'
+                  }`}
+                >
+                  <span>➖ Minis Cash (عام خرچ)</span>
+                  {outSubType === 'minis_cash' && <span className="text-[10px] text-rose-600">✓</span>}
+                </button>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -1665,12 +1849,33 @@ export const DailyCashView: React.FC = () => {
           <div>
             <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Transaction Type</label>
             <select
-              value={entryType}
-              onChange={e => handleTypeChange(e.target.value as any)}
+              value={
+                entryType === 'out'
+                  ? outSubType === 'purchase_items'
+                    ? 'out_purchase_items'
+                    : 'out_minis_cash'
+                  : entryType
+              }
+              onChange={e => {
+                const v = e.target.value;
+                if (v === 'out_purchase_items') {
+                  setOutSubType('purchase_items');
+                  setOutMenuOpen(false);
+                  handleTypeChange('out');
+                } else if (v === 'out_minis_cash') {
+                  setOutSubType('minis_cash');
+                  setOutMenuOpen(false);
+                  handleTypeChange('out');
+                } else {
+                  setOutMenuOpen(false);
+                  handleTypeChange(v as any);
+                }
+              }}
               className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold focus:outline-none"
             >
               <option value="shift_closing">💼 Shift Closing Balance (شفٹ کلوزنگ / کیش گنتی)</option>
-              <option value="out">Cash Out (-)</option>
+              <option value="out_purchase_items">🛒 Purchase Items (-)</option>
+              <option value="out_minis_cash">➖ Minis Cash / عام خرچ (-)</option>
               <option value="in">Cash Add (+)</option>
               <option value="opening">Today Opening Cash (★)</option>
               <option value="from_back_cash">🔄 Back Cash se Aya / Liya (Shop In + | Back Cash -)</option>
@@ -1921,18 +2126,31 @@ export const DailyCashView: React.FC = () => {
           {sortedFilteredList.length > 0 ? (
             sortedFilteredList.map(t => {
               const isOut = t.type.toLowerCase() === 'out';
+              const isPurchaseItemsOut =
+                isOut &&
+                (t.extra_fields?.shop_out_category === 'purchase_items' ||
+                  t.extra_fields?.expense_type === 'Purchase Items');
               const isOpening = t.type.toLowerCase() === 'opening';
               const isShiftClosing = t.type.toLowerCase() === 'shift_closing';
               const isFromBack = t.transfer_direction === 'from_back_cash' || t.description?.includes('[Back Cash se Liya]') || t.description?.includes('[From Back Cash]');
               const isToBack = t.transfer_direction === 'to_back_cash' || t.description?.includes('[Back Cash ko Diya]') || t.description?.includes('[To Back Cash]');
               const txTime = getTransactionTime(t);
+              const isEdited = editedTxIdSet.has(t.id);
               const displayDescription =
                 isOpening && t.description?.trim().toLowerCase().startsWith('subha ka opening cash')
                   ? t.description.replace(/subha ka opening cash/i, 'Today Opening Cash')
                   : t.description || 'No Note';
 
               return (
-                <div key={t.id} className="py-3 flex items-center justify-between text-xs gap-3">
+                <div
+                  key={t.id}
+                  ref={el => {
+                    entryRowRefs.current[t.id] = el;
+                  }}
+                  className={`py-3 flex items-center justify-between text-xs gap-3 transition-all ${
+                    isEdited ? 'pr-2.5 border-r-[3px] border-r-rose-500' : ''
+                  } ${highlightedTxId === t.id ? 'bg-rose-50/95 ring-2 ring-rose-400 rounded-xl px-2' : ''}`}
+                >
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span
@@ -1958,6 +2176,8 @@ export const DailyCashView: React.FC = () => {
                           ? '🔄 TO BACK CASH (-)'
                           : isOpening
                           ? 'OPENING CASH'
+                          : isPurchaseItemsOut
+                          ? '🛒 PURCHASE ITEMS'
                           : String(t.type || 'in').toUpperCase()}
                       </span>
                       <span
@@ -2008,7 +2228,7 @@ export const DailyCashView: React.FC = () => {
                       {displayDescription}
                     </p>
 
-                    <div className="flex items-center gap-2 mt-1.5 text-[11px]">
+                    <div className="flex items-center flex-wrap gap-2 mt-1.5 text-[11px]">
                       {canEditEntry && (
                         <button
                           type="button"
@@ -2023,9 +2243,13 @@ export const DailyCashView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setSelectedHisTxId(t.id)}
-                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 border border-slate-200/80 text-slate-700 hover:text-blue-600 font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                        className={`px-2.5 py-1 rounded-lg border font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+                          isEdited
+                            ? 'bg-blue-600 hover:bg-blue-700 border-blue-600 text-white shadow-xs'
+                            : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-400'
+                        }`}
                       >
-                        <History className="w-4 h-4 text-blue-500 shrink-0" />
+                        <History className={`w-4 h-4 shrink-0 ${isEdited ? 'text-white' : 'text-slate-400'}`} />
                         <span className="text-[11px]">History</span>
                       </button>
 
@@ -2482,6 +2706,85 @@ export const DailyCashView: React.FC = () => {
                 className="w-full text-center text-[11px] text-slate-400 hover:text-slate-600 py-1 transition-colors cursor-pointer"
               >
                 Cancel / Wapas Edit Karein
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Entry Change Alert Pop-up */}
+      {isStoreAdmin && unreadEditsForDate.length > 0 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="bg-white text-slate-800 w-full max-w-sm rounded-3xl shadow-2xl border-2 border-red-200 overflow-hidden p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-full bg-red-600 text-white flex items-center justify-center shadow-md shrink-0">
+                  <Info className="w-5 h-5 stroke-[2.5]" />
+                </div>
+                <div>
+                  <h3 className="font-black text-sm text-slate-900">Shop Cash Entry Changed!</h3>
+                  <p className="text-[11px] text-red-600 font-bold">
+                    {unreadEditsForDate.length} entry tabdeel hui hai ({filterDate})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => markEditLogsAsRead(unreadEditsForDate.map(h => h.id))}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg transition-colors cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-h-52 overflow-y-auto space-y-2 pr-0.5">
+              {unreadEditsForDate.map(log => {
+                const matchedTx = dailyTransactions.find(t => t.id === log.transaction_id);
+                const label = matchedTx?.description || log.note || 'Shop Cash Entry';
+                return (
+                  <div key={log.id} className="p-2.5 rounded-xl bg-red-50/70 border border-red-200/80 text-xs space-y-1">
+                    <div className="font-bold text-slate-800 break-words">{label}</div>
+                    {log.old_amount !== log.new_amount ? (
+                      <div className="flex items-center gap-1.5 font-mono text-xs">
+                        <span className="text-slate-500 line-through">Rs. {log.old_amount.toLocaleString()}</span>
+                        <span className="text-slate-400">➔</span>
+                        <span className="text-red-600 font-black">Rs. {log.new_amount.toLocaleString()}</span>
+                      </div>
+                    ) : (
+                      <div className="text-[11px] font-bold text-blue-700">
+                        Amount: Rs. {log.new_amount.toLocaleString()}
+                      </div>
+                    )}
+                    <div className="text-[10px] text-slate-500 flex items-center justify-between pt-0.5">
+                      <span>By: <b className="text-slate-700">{log.edited_by}</b></span>
+                      <span>{new Date(log.edited_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => markEditLogsAsRead(unreadEditsForDate.map(h => h.id))}
+                className="flex-1 py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-colors cursor-pointer"
+              >
+                OK
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetTxId = unreadEditsForDate[0]?.transaction_id || editedTxIdsForDate[0];
+                  markEditLogsAsRead(unreadEditsForDate.map(h => h.id));
+                  if (targetTxId) {
+                    window.setTimeout(() => scrollToEntry(targetTxId), 60);
+                  }
+                }}
+                className="flex-1 py-2.5 px-3 bg-red-600 hover:bg-red-700 text-white font-black text-xs rounded-xl shadow-md shadow-red-600/20 transition-all cursor-pointer"
+              >
+                Check Changes
               </button>
             </div>
           </div>

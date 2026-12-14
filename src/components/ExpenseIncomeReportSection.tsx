@@ -22,7 +22,7 @@ import {
 } from '../core/expenseReportEngine';
 
 type DatePreset = 'all' | 'today' | '7d' | 'month' | 'last_month' | 'custom';
-type ReportSubView = 'overview' | 'users' | 'types' | 'date_wise' | 'detailed';
+type ReportSubView = 'overview' | 'shop_buttons' | 'users' | 'types' | 'date_wise' | 'detailed';
 
 interface ExpenseIncomeReportSectionProps {
   report: ExpenseIncomeReportResult;
@@ -369,6 +369,7 @@ export const ExpenseIncomeReportSection: React.FC<ExpenseIncomeReportSectionProp
         {(
           [
             { id: 'overview', label: 'Complete Overview (All Tables)', icon: Layers },
+            { id: 'shop_buttons', label: `Shop Cash Buttons (${report.shopCashButtonRows.length})`, icon: Wallet },
             { id: 'users', label: `User-Wise (${report.userRows.length})`, icon: Users },
             { id: 'types', label: `Expense Types (${report.typeRows.length})`, icon: Receipt },
             { id: 'date_wise', label: `Date-Wise (${report.dateWiseRows.length})`, icon: Calendar },
@@ -393,6 +394,87 @@ export const ExpenseIncomeReportSection: React.FC<ExpenseIncomeReportSectionProp
           );
         })}
       </div>
+
+      {/* 0. SHOP CASH BUTTON-WISE RECORDS (Har Button ka Alag Record + Total Entries + Total Amount + Today + Grand Total) */}
+      {(subView === 'overview' || subView === 'shop_buttons') && (
+        <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 flex-wrap">
+            <h3 className="text-xs sm:text-sm font-black text-slate-800 flex items-center gap-2">
+              <Wallet className="w-4 h-4 text-emerald-600" />
+              <span>Shop Cash Button-Wise Records (شاپ کیش کے ہر بٹن کا الگ ریکارڈ)</span>
+            </h3>
+            <span className="text-[11px] font-bold text-slate-500">
+              {report.shopCashButtonRows.length} buttons · {report.shopCashButtonGrandTotal.totalEntries} entries
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50/70 text-[11px] text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="py-2.5 px-3 font-bold">Shop Cash Button</th>
+                  <th className="py-2.5 px-3 font-bold text-right">Total Entries</th>
+                  <th className="py-2.5 px-3 font-bold text-right">Total Amount</th>
+                  <th className="py-2.5 px-3 font-bold text-right text-indigo-700">Today (Aaj)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {report.shopCashButtonRows.map(btn => (
+                  <tr key={btn.buttonId} className="hover:bg-slate-50/60">
+                    <td className="py-2.5 px-3">
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                          btn.direction === 'out'
+                            ? 'bg-rose-50 text-rose-800 border-rose-200'
+                            : btn.direction === 'in'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                        }`}
+                      >
+                        {btn.buttonLabel}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-700">
+                      {btn.entryCount}
+                    </td>
+                    <td
+                      className={`py-2.5 px-3 text-right font-mono font-black ${
+                        btn.direction === 'out'
+                          ? 'text-rose-700'
+                          : btn.direction === 'in'
+                          ? 'text-emerald-700'
+                          : 'text-indigo-700'
+                      }`}
+                    >
+                      {formatRs(btn.totalAmount)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono">
+                      <div className="font-bold text-slate-800">{formatRs(btn.todayAmount)}</div>
+                      <div className="text-[10px] text-slate-400">{btn.todayCount} entries</div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="bg-slate-900 text-white font-mono text-[11px]">
+                <tr>
+                  <td className="py-2.5 px-3 font-black">GRAND TOTAL</td>
+                  <td className="py-2.5 px-3 text-right font-bold text-slate-200">
+                    {report.shopCashButtonGrandTotal.totalEntries} entries
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-black text-amber-300">
+                    {formatRs(report.shopCashButtonGrandTotal.totalAmount)}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-bold text-emerald-300">
+                    <div>{formatRs(report.shopCashButtonGrandTotal.todayAmount)}</div>
+                    <div className="text-[10px] text-emerald-200/80">
+                      {report.shopCashButtonGrandTotal.todayEntries} today
+                    </div>
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      )}
 
       {/* 1. USER-WISE BREAKDOWN TABLE (Shop Cash + Back Cash + Merged Total) */}
       {(subView === 'overview' || subView === 'users') && (

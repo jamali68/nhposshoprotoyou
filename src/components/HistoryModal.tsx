@@ -45,11 +45,20 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
           {logs.length > 0 ? (
             logs.map(log => (
               <div key={log.id} className="text-xs p-2.5 bg-slate-50 rounded-xl border border-slate-100 space-y-1">
-                <div className="flex items-center gap-1.5 font-medium">
-                  <span className="text-slate-500 line-through">Rs. {log.old_amount.toLocaleString()}</span>
-                  <span className="text-slate-400">➔</span>
-                  <span className="text-emerald-600 font-bold">Rs. {log.new_amount.toLocaleString()}</span>
-                </div>
+                {log.old_amount !== log.new_amount ? (
+                  <div className="flex items-center gap-1.5 font-medium">
+                    <span className="text-slate-500 line-through">Rs. {log.old_amount.toLocaleString()}</span>
+                    <span className="text-slate-400">➔</span>
+                    <span className="text-emerald-600 font-bold">Rs. {log.new_amount.toLocaleString()}</span>
+                  </div>
+                ) : (
+                  <div className="text-[11px] font-bold text-blue-700">
+                    Entry Updated (Rs. {log.new_amount.toLocaleString()})
+                  </div>
+                )}
+                {log.note && (
+                  <p className="text-[11px] text-slate-600 break-words leading-snug">{log.note}</p>
+                )}
                 <div className="text-[10px] text-slate-400 flex items-center justify-between pt-0.5">
                   <span>
                     By: <b className="uppercase text-slate-700">{log.edited_by}</b>
