@@ -546,7 +546,7 @@ export const SuperAdminPushPanel: React.FC<SuperAdminPushPanelProps> = ({
     setFeedback(null);
     setIsCompressingPopupImg(true);
     try {
-      const dataUrl = await compressNotificationBannerFile(file);
+      const dataUrl = await compressNotificationBannerFile(file, { hd: true });
       setPopupImageUrl(dataUrl);
     } catch (err: any) {
       setFeedback({ type: 'error', text: err?.message || 'Failed to process popup banner image.' });
@@ -557,16 +557,20 @@ export const SuperAdminPushPanel: React.FC<SuperAdminPushPanelProps> = ({
   };
 
   const handleTestLivePopupModal = () => {
+    const isFullScreenPoster = popupCampaignType === 'fullscreen_ad' && Boolean(popupImageUrl.trim());
     const previewCampaign: PopupAdCampaign = {
       id: `preview_${Date.now()}`,
       active: true,
       campaignType: popupCampaignType,
       theme: popupTheme,
-      badgeText: popupBadge.trim() || '✨ NH POS Special',
-      title: popupTitle.trim() || '🌙 Eid Mubarak from NH POS Shop!',
-      body:
-        popupBody.trim() ||
-        'Yeh live preview hai! Bilkul isi tarha targeted Province / District / City ke tamam shops par yeh popup modal show hoga.',
+      badgeText: popupBadge.trim() || (isFullScreenPoster ? '' : '✨ NH POS Special'),
+      title: isFullScreenPoster
+        ? popupTitle.trim()
+        : popupTitle.trim() || '🌙 Eid Mubarak from NH POS Shop!',
+      body: isFullScreenPoster
+        ? popupBody.trim()
+        : popupBody.trim() ||
+          'Yeh live preview hai! Bilkul isi tarha targeted Province / District / City ke tamam shops par yeh popup modal show hoga.',
       imageUrl: sanitizeNotificationImageUrl(popupImageUrl) || undefined,
       ctaLabel: popupCtaLabel.trim() || undefined,
       ctaUrl: sanitizeCampaignCtaUrl(popupCtaUrl) || undefined,
@@ -591,7 +595,15 @@ export const SuperAdminPushPanel: React.FC<SuperAdminPushPanelProps> = ({
       });
       return;
     }
-    if (!popupTitle.trim() || !popupBody.trim()) {
+    if (popupCampaignType === 'fullscreen_ad') {
+      if (!popupImageUrl.trim() && (!popupTitle.trim() || !popupBody.trim())) {
+        setFeedback({
+          type: 'error',
+          text: 'Full Screen Ad ke liye HD Poster Image upload karein ya Headline aur Message likhein.'
+        });
+        return;
+      }
+    } else if (!popupTitle.trim() || !popupBody.trim()) {
       setFeedback({ type: 'error', text: 'Please enter both Popup Headline and Message text.' });
       return;
     }
@@ -1630,8 +1642,12 @@ export const SuperAdminPushPanel: React.FC<SuperAdminPushPanelProps> = ({
                       {describeGeoTarget(activePopup)}
                     </span>
                   </div>
-                  <p className="text-sm font-black mt-1">{activePopup.title}</p>
-                  <p className="text-[11px] text-emerald-200/80 line-clamp-1">{activePopup.body}</p>
+                  <p className="text-sm font-black mt-1">
+                    {activePopup.title || (activePopup.campaignType === 'fullscreen_ad' ? '🖥️ Full Screen Ad (85% HD Poster)' : 'Active Popup Campaign')}
+                  </p>
+                  {activePopup.body && (
+                    <p className="text-[11px] text-emerald-200/80 line-clamp-1">{activePopup.body}</p>
+                  )}
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1700,6 +1716,7 @@ export const SuperAdminPushPanel: React.FC<SuperAdminPushPanelProps> = ({
                     <option value="event_greeting">🎉 Event Greeting (Eid / 14 Aug / Milad)</option>
                     <option value="private_ad">🔥 Private Popup Ad / Sponsor Offer</option>
                     <option value="announcement">📢 Platform Announcement</option>
+                    <option value="fullscreen_ad">🖥️ Full Screen Ad (85% Screen HD Poster)</option>
                   </select>
                 </div>
 
@@ -1748,7 +1765,9 @@ export const SuperAdminPushPanel: React.FC<SuperAdminPushPanelProps> = ({
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Popup Headline *
+                      {popupCampaignType === 'fullscreen_ad'
+                        ? 'Popup Headline (Optional for Poster)'
+                        : 'Popup Headline *'}
                     </label>
                     <input
                       type="text"
@@ -1757,14 +1776,16 @@ export const SuperAdminPushPanel: React.FC<SuperAdminPushPanelProps> = ({
                       onChange={e => setPopupTitle(e.target.value)}
                       placeholder="e.g. Special Offer for Multan Shops!"
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-black text-slate-900 outline-none focus:ring-2 focus:ring-rose-500"
-                      required
+                      required={popupCampaignType !== 'fullscreen_ad' || !popupImageUrl.trim()}
                     />
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Popup Message / Offer Details *
+                    {popupCampaignType === 'fullscreen_ad'
+                      ? 'Popup Message / Offer Details (Optional for Poster)'
+                      : 'Popup Message / Offer Details *'}
                   </label>
                   <textarea
                     rows={3}
@@ -1773,22 +1794,26 @@ export const SuperAdminPushPanel: React.FC<SuperAdminPushPanelProps> = ({
                     onChange={e => setPopupBody(e.target.value)}
                     placeholder="Write your event greeting or private ad details..."
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-rose-500 resize-none"
-                    required
+                    required={popupCampaignType !== 'fullscreen_ad' || !popupImageUrl.trim()}
                   />
                 </div>
 
                 {/* Banner Poster Upload / URL */}
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                      <ImageIcon className="w-4 h-4 text-rose-600" />
-                      <span>Ad / Event Poster Picture (Optional)</span>
+                      <ImageIcon className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span>
+                        {popupCampaignType === 'fullscreen_ad'
+                          ? 'HD Full Screen Poster Image * (85% Screen Display)'
+                          : 'Ad / Event Poster Picture (Optional — HD Supported)'}
+                      </span>
                     </label>
                     {popupImageUrl && (
                       <button
                         type="button"
                         onClick={() => setPopupImageUrl('')}
-                        className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                        className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer shrink-0"
                       >
                         Remove Poster
                       </button>
@@ -1809,16 +1834,19 @@ export const SuperAdminPushPanel: React.FC<SuperAdminPushPanelProps> = ({
                       className="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
                     >
                       <Upload className="w-3.5 h-3.5" />
-                      <span>{isCompressingPopupImg ? 'Compressing...' : 'Upload Poster'}</span>
+                      <span>{isCompressingPopupImg ? 'Optimizing HD...' : 'Upload HD Poster'}</span>
                     </button>
                     <input
                       type="url"
                       value={popupImageUrl.startsWith('data:') ? '' : popupImageUrl}
                       onChange={e => setPopupImageUrl(e.target.value)}
-                      placeholder="Or paste https:// poster image URL..."
+                      placeholder="Or paste https:// HD poster image URL..."
                       className="flex-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-700 outline-none focus:ring-2 focus:ring-rose-500"
                     />
                   </div>
+                  <p className="text-[10px] text-slate-500 font-medium">
+                    Portrait ya Landscape HD image upload karein — crystal-clear HD resolution mein store aur show hogi.
+                  </p>
                 </div>
 
                 {/* Optional CTA Button + Frequency & Auto-Expiry */}
@@ -1916,55 +1944,107 @@ export const SuperAdminPushPanel: React.FC<SuperAdminPushPanelProps> = ({
               <div className="bg-slate-900/95 rounded-2xl p-4 border border-slate-800 shadow-md">
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                    Live Popup Modal Preview
+                    {popupCampaignType === 'fullscreen_ad'
+                      ? 'Full Screen Ad (85% Preview)'
+                      : 'Live Popup Modal Preview'}
                   </span>
                   <span className="text-[10px] font-bold text-emerald-300">
                     {describeGeoTarget(currentTargetCriteria)}
                   </span>
                 </div>
 
-                <div className="bg-white rounded-2xl overflow-hidden shadow-2xl border border-white/15">
-                  <div
-                    className={`bg-gradient-to-r ${THEME_PREVIEW_STYLES[popupTheme].headerBg} px-4 py-3 text-white`}
-                  >
-                    <span className="inline-block px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-black uppercase">
-                      {popupBadge.trim() || '✨ NH POS Special'}
-                    </span>
-                    <h4 className="text-sm font-black mt-1.5 leading-snug">
-                      {popupTitle.trim() || 'Your Popup Ad / Event Headline'}
-                    </h4>
-                  </div>
-
-                  {safePopupPreviewImg && (
-                    <div className="bg-slate-100">
-                      <img
-                        src={safePopupPreviewImg}
-                        alt="Popup preview"
-                        className="w-full max-h-40 object-cover"
-                      />
-                    </div>
-                  )}
-
-                  <div className="p-4 space-y-3">
-                    <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">
-                      {popupBody.trim() ||
-                        'Write your seasonal wish or private ad details to see the exact popup users will receive.'}
-                    </p>
-                    <div className="flex items-center gap-2">
-                      {popupCtaLabel.trim() && sanitizeCampaignCtaUrl(popupCtaUrl) && (
-                        <span
-                          className={`flex-1 py-2 px-3 rounded-xl text-white text-center text-xs font-black inline-flex items-center justify-center gap-1 ${THEME_PREVIEW_STYLES[popupTheme].btnBg}`}
-                        >
-                          <span>{popupCtaLabel.trim()}</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </span>
-                      )}
-                      <span className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold text-center flex-1">
-                        Close
+                {popupCampaignType === 'fullscreen_ad' ? (
+                  <div className="bg-slate-950/90 rounded-2xl p-3 border border-slate-800 flex items-center justify-center">
+                    <div className="relative w-[85%] min-h-[280px] max-h-[420px] rounded-2xl overflow-hidden shadow-2xl border-2 border-white/20 bg-slate-950 flex flex-col">
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-2.5 right-2.5 z-10 w-7 h-7 rounded-full bg-slate-950/80 border border-white/50 text-white flex items-center justify-center shadow-lg"
+                      >
+                        <X className="w-4 h-4" />
                       </span>
+                      {safePopupPreviewImg ? (
+                        <div className="flex-1 min-h-0 flex items-center justify-center bg-slate-950">
+                          <img
+                            src={safePopupPreviewImg}
+                            alt="Full screen ad preview"
+                            className="w-full max-h-[360px] object-contain"
+                          />
+                        </div>
+                      ) : (
+                        <div
+                          className={`flex-1 flex flex-col items-center justify-center p-6 text-center text-white bg-gradient-to-b ${THEME_PREVIEW_STYLES[popupTheme].headerBg}`}
+                        >
+                          <ImageIcon className="w-10 h-10 text-white/70 mb-2" />
+                          <p className="text-xs font-black">85% Full Screen HD Poster Preview</p>
+                          <p className="text-[10px] text-white/80 mt-1">
+                            HD Poster upload karein — screen ka 85% hissa cover karega aur top par ❌ close button hoga.
+                          </p>
+                        </div>
+                      )}
+                      {(popupTitle.trim() || popupBody.trim() || (popupCtaLabel.trim() && sanitizeCampaignCtaUrl(popupCtaUrl))) && (
+                        <div className="p-3 bg-slate-900/95 border-t border-white/10 text-center space-y-1.5">
+                          {popupTitle.trim() && (
+                            <h4 className="text-xs font-black text-white leading-snug">{popupTitle.trim()}</h4>
+                          )}
+                          {popupBody.trim() && (
+                            <p className="text-[11px] text-slate-300 leading-relaxed whitespace-pre-line">{popupBody.trim()}</p>
+                          )}
+                          {popupCtaLabel.trim() && sanitizeCampaignCtaUrl(popupCtaUrl) && (
+                            <span
+                              className={`w-full py-1.5 px-3 rounded-xl text-white text-center text-[11px] font-black inline-flex items-center justify-center gap-1 ${THEME_PREVIEW_STYLES[popupTheme].btnBg}`}
+                            >
+                              <span>{popupCtaLabel.trim()}</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="bg-white rounded-2xl overflow-hidden shadow-2xl border border-white/15">
+                    <div
+                      className={`bg-gradient-to-r ${THEME_PREVIEW_STYLES[popupTheme].headerBg} px-4 py-3 text-white`}
+                    >
+                      <span className="inline-block px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-black uppercase">
+                        {popupBadge.trim() || '✨ NH POS Special'}
+                      </span>
+                      <h4 className="text-sm font-black mt-1.5 leading-snug">
+                        {popupTitle.trim() || 'Your Popup Ad / Event Headline'}
+                      </h4>
+                    </div>
+
+                    {safePopupPreviewImg && (
+                      <div className="bg-slate-950 flex justify-center">
+                        <img
+                          src={safePopupPreviewImg}
+                          alt="Popup preview"
+                          className="w-full max-h-56 object-contain"
+                        />
+                      </div>
+                    )}
+
+                    <div className="p-4 space-y-3">
+                      <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">
+                        {popupBody.trim() ||
+                          'Write your seasonal wish or private ad details to see the exact popup users will receive.'}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        {popupCtaLabel.trim() && sanitizeCampaignCtaUrl(popupCtaUrl) && (
+                          <span
+                            className={`flex-1 py-2 px-3 rounded-xl text-white text-center text-xs font-black inline-flex items-center justify-center gap-1 ${THEME_PREVIEW_STYLES[popupTheme].btnBg}`}
+                          >
+                            <span>{popupCtaLabel.trim()}</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </span>
+                        )}
+                        <span className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold text-center flex-1">
+                          Close
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Popup Campaigns History */}
@@ -2008,7 +2088,9 @@ export const SuperAdminPushPanel: React.FC<SuperAdminPushPanelProps> = ({
                                   {describeGeoTarget(camp)}
                                 </span>
                               </div>
-                              <p className="text-xs font-black text-slate-900 truncate">{camp.title}</p>
+                              <p className="text-xs font-black text-slate-900 truncate">
+                                {camp.title || (camp.campaignType === 'fullscreen_ad' ? '🖥️ Full Screen Ad (85%)' : 'Popup Campaign')}
+                              </p>
                             </div>
 
                             <div className="flex items-center gap-1 shrink-0">

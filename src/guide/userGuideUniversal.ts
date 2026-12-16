@@ -17,17 +17,17 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
     titleEn: 'Business Dashboard & Daily Overview',
     titleUr: 'بزنس ڈیش بورڈ اور روزانہ خلاصہ',
     summaryEn:
-      'Your central command screen showing Shop Cash, Back Cash, Pending Market Receivables/Payables, Bottle Stock, today’s & yesterday’s EasyLoad purchases/sales, and 1-tap shortcuts to every screen.',
+      'Your central command screen with Dual Dashboard Mode: JazzCash & Karyana Mode (Shop Cash, Back Cash, Pending Khata, EasyLoad today vs yesterday) OR Inventory Mode (Daily/Monthly POS Sales, dynamic Automatic Profit % based on actual Sale − Purchase difference, Stock Valuation, and Expiry/Low-Stock alerts).',
     summaryUr:
-      'آپ کی مین اسکرین جہاں دکان کا کیش، بیک کیش، مارکیٹ کا باقی ادھار/واجب الادا، بوتل اسٹاک، آج اور کل کی ایزی لوڈ خریداری و سیل اور ہر سیکشن کے فوری بٹن نظر آتے ہیں۔',
+      'آپ کی مین اسکرین دو موڈز کے ساتھ: جاز کیش و کریانہ موڈ (شاپ کیش، بیک کیش، باقی ادھار اور ایزی لوڈ) یا انوینٹری موڈ (روزانہ و ماہانہ POS سیل، سیل − پرچیز فرق سے خودکار منافع فیصد %، اسٹاک مالیت اور ایکسپائری/کم اسٹاک الرٹس)۔',
     whenToUseEn: 'Open every morning to review your opening position and at night before closing the counter.',
     whenToUseUr: 'صبح دکان کھولتے وقت اور رات کو بند کرنے سے پہلے تمام کھاتوں کا مجموعی جائزہ لینے کیلئے استعمال کریں۔',
     steps: [
       {
-        headingEn: 'Check Today’s Live Summary Cards',
-        headingUr: 'آج کے لائیو سمری کارڈز چیک کریں',
-        detailEn: 'Review Shop Cash, Back Cash, Pending Customer Udhar, Wholesaler Payable, and Stock levels right at the top.',
-        detailUr: 'سب سے اوپر دکان کا کیش، بیک کیش، کسٹمر ادھار، ہول سیلر بقایا اور اسٹاک کی صورتحال دیکھیں۔'
+        headingEn: 'Check Today’s Live Summary Cards (or Switch Dashboard Mode)',
+        headingUr: 'آج کے لائیو سمری کارڈز چیک کریں (یا ڈیش بورڈ موڈ بدلیں)',
+        detailEn: 'Review Shop Cash, Back Cash, Pending Customer Udhar, Wholesaler Payable, and Stock levels right at the top — or switch to Inventory Mode for automatic dynamic Profit %, 30-day sales trends, and expiry alerts.',
+        detailUr: 'سب سے اوپر دکان کا کیش، بیک کیش، کسٹمر ادھار، ہول سیلر بقایا اور اسٹاک کی صورتحال دیکھیں — یا انوینٹری موڈ میں روزانہ خودکار منافع %، 30 دن کے ٹرینڈز اور ایکسپائری الرٹس دیکھیں۔'
       },
       {
         headingEn: 'Inspect EasyLoad Today vs Yesterday',
@@ -43,9 +43,9 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
       }
     ],
     exampleEn:
-      'Example: On 05 Dec, Dashboard shows Shop Cash Rs. 28,500, Customer Pending Rs. 14,200, and Jazz Load Purchase Rs. 10,240. If you switch the top date to 04 Dec, every card updates instantly to 04 Dec’s exact figures.',
+      'Example: On 05 Dec, Dashboard shows Shop Cash Rs. 28,500, Customer Pending Rs. 14,200, and Jazz Load Purchase Rs. 10,240. In Inventory Mode, if today’s POS net sales are Rs. 1,000 with Rs. 100 real profit, it automatically displays "10% of Rs. 1,000: Rs. 100" without any fixed percentage.',
     exampleUr:
-      'مثال: اگر 5 دسمبر کو ڈیش بورڈ پر شاپ کیش Rs. 28,500 اور جاز لوڈ خریداری Rs. 10,240 نظر آ رہی ہے، تو اوپر تاریخ 4 دسمبر کرنے پر تمام کارڈز فوراً 4 دسمبر کا مکمل حساب دکھا دیں گے۔',
+      'مثال: جاز کیش موڈ میں 5 دسمبر کا شاپ کیش اور ایزی لوڈ سامنے آتا ہے، جبکہ انوینٹری موڈ میں اگر آج Rs. 1,000 کی سیل پر Rs. 100 اصل بچت ہوئی تو خودکار "10% of Rs. 1,000: Rs. 100" نظر آتا ہے — کوئی فکس فیصد نہیں۔',
     tipsEn: 'NH POS Shop saves every entry offline first — you can run your entire shop without internet and sync automatically when online.',
     tipsUr: 'این ایچ پی او ایس شاپ پہلے آف لائن ڈیٹا محفوظ کرتا ہے — انٹرنیٹ نہ بھی ہو تو پوری دکان بلا رکاوٹ چلائیں۔',
     faqs: [
@@ -62,8 +62,8 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
         aUr: 'اوپر ہیڈر بار میں آنکھ (Privacy Eye) کے آئیکون پر کلک کریں تو تمام رقم **** میں چھپ جائے گی۔'
       }
     ],
-    keywords: ['home', 'overview', 'dashboard', 'summary', 'offline', 'privacy', 'date filter', 'example'],
-    addedInVersion: '18.0.0'
+    keywords: ['home', 'overview', 'dashboard', 'dual mode', 'inventory mode', 'summary', 'offline', 'privacy', 'date filter', 'example'],
+    addedInVersion: '18.9.0'
   },
   {
     id: 'daily_cash',
@@ -285,56 +285,68 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
     categories: ['all', 'jazzcash-load', 'wholesale'],
     roles: ['admin', 'manager'],
     actionView: 'google_drive_vault',
-    titleEn: '15GB Google Drive Receipt & Screenshot Vault',
-    titleUr: '15 جی بی گوگل ڈرائیو رسید اور اسکرین شاٹ والٹ',
+    titleEn: '15GB Google Drive Receipt Vault (Main & Sub-Categories + Date Picker)',
+    titleUr: '15 جی بی گوگل ڈرائیو رسید والٹ (کیٹیگری، سب کیٹیگری اور ڈیٹ پکر)',
     summaryEn:
-      'Save JazzCash/EasyPaisa Sending & Receiving screenshots, Wholesaler/Electricity Bills, and Loan Repayment receipts (Akhuwat, Kashf, Halan, or custom banks) straight into your personal 15GB Google Drive with 1x/2x/3x/List gallery & Lightbox zoom.',
+      'Save JazzCash/EasyPaisa Sending & Receiving screenshots, Bill Payments, EasyLoad, and Loan Repayment receipts privately inside your personal 15GB Google Drive — featuring a unified "+ Add Category / Sub" panel to create custom Main Categories OR Sub-Categories inside ANY existing category, a clear formatted Date Picker, Offline Upload Queue, and 1x/2x/3x/List gallery with Fullscreen Lightbox zoom.',
     summaryUr:
-      'جاز کیش سینڈنگ/ریسیونگ اسکرین شاٹس، بجلی/ہول سیلر بل اور قرض ادائیگی (Loan Repayment — اخوت، کشف، حالان یا کسٹم بینک) کی رسیدیں اپنے ذاتی 15GB گوگل ڈرائیو میں محفوظ کریں اور گیلری میں زوم کر کے دیکھیں۔',
-    whenToUseEn: 'Use whenever you want permanent cloud photo proof of money transfers, supplier bills, or loan installments without filling up phone storage.',
-    whenToUseUr: 'جب بھی جاز کیش، سپلائر بل یا قرض کی قسط (Loan Repayment) کے اسکرین شاٹس فون میموری بھرے بغیر مستقل محفوظ کرنے ہوں۔',
+      'جاز کیش سینڈنگ/ریسیونگ اسکرین شاٹس، بل ادائیگی، ایزی لوڈ اور قرض ادائیگی (Loan Repayment) کی رسیدیں اپنے ذاتی 15GB گوگل ڈرائیو میں محفوظ کریں — ایک ہی "+ Add Category / Sub" پینل سے نئی مین کیٹیگری یا کسی بھی کیٹیگری کے اندر سب کیٹیگری (جیسے نئے بینک نام) بنائیں، واضح Date Picker سے فلٹر کریں اور فل اسکرین زوم میں دیکھیں۔',
+    whenToUseEn: 'Use whenever you want permanent cloud photo proof of money transfers, supplier/electricity bills, or loan installments organized by category, sub-category, and date without filling up phone storage.',
+    whenToUseUr: 'جب بھی جاز کیش، سپلائر/بجلی بل یا قرض کی قسط (Loan Repayment) کے اسکرین شاٹس فون میموری بھرے بغیر کیٹیگری، سب کیٹیگری اور تاریخ کے ساتھ مستقل محفوظ کرنے ہوں۔',
     steps: [
       {
-        headingEn: 'Connect Your Google Account',
-        headingUr: 'اپنا گوگل اکاؤنٹ کنیکٹ کریں',
-        detailEn: 'Tap Sign in with Google once to create your private NH POS Receipts folder inside your own Google Drive.',
-        detailUr: 'ایک بار گوگل سائن ان کریں — آپ کے اپنے گوگل ڈرائیو میں محفوظ رسید فولڈر بن جائے گا۔'
+        headingEn: '1. Connect Your Google Account (Personal 15GB Drive)',
+        headingUr: '1. اپنا گوگل اکاؤنٹ کنیکٹ کریں (ذاتی 15GB ڈرائیو)',
+        detailEn: 'Tap Sign in with Google once to create your private NH POS Receipts folder inside your own Google Drive. If internet is offline, screenshots queue locally and auto-upload once online.',
+        detailUr: 'ایک بار گوگل سائن ان کریں — آپ کے اپنے گوگل ڈرائیو میں محفوظ رسید فولڈر بن جائے گا۔ انٹرنیٹ نہ ہونے پر رسید آف لائن کیو میں محفوظ ہو کر نیٹ آتے ہی خودکار اپلوڈ ہو جاتی ہے۔'
       },
       {
-        headingEn: 'Upload Photo & Tag Category, Bank, Party & Amount',
-        headingUr: 'کیٹیگری، بینک، نام اور رقم لکھ کر تصویر اپلوڈ کریں',
-        detailEn: 'Select Sending, Receiving, Wholesaler / Bill, Loan Repayment (pick Akhuwat, Kashf, Halan, or tap "+ Add New" to add any custom bank), or EasyLoad, pick/capture the screenshot, enter amount/note, and upload.',
-        detailUr: 'Sending، Receiving، بل ادائیگی، یا قرض ادائیگی (Loan Repayment — Akhuwat، Kashf، Halan منتخب کریں یا "+ Add New" سے نیا بینک شامل کریں) چنیں، تصویر، رقم اور نام لکھ کر اپلوڈ کریں۔'
+        headingEn: '2. Create Main Categories OR Sub-Categories via "+ Add Category / Sub"',
+        headingUr: '2. "+ Add Category / Sub" سے مین کیٹیگری یا سب کیٹیگری بنائیں',
+        detailEn: 'Tap "+ Add Category / Sub" in either the Filter Bar or Upload Modal. Choose "Main Category" to create a brand-new category, OR switch to "Sub-Category", pick ANY existing or custom Parent Category (e.g., Loan Repayment, Bill Payment, Sending, Receiving, EasyLoad, Other), and add custom sub-categories (like new bank names alongside Akhuwat, Kashf, Halan) from one unified place.',
+        detailUr: 'فلٹر بار یا اپلوڈ فارم میں "+ Add Category / Sub" دبائیں۔ نئی مین کیٹیگری بنانے کیلئے "Main Category" چنیں، یا "Sub-Category" منتخب کر کے کسی بھی پہلے سے موجود یا نئی کیٹیگری (مثلاً Loan Repayment، Bill Payment، Sending، وغیرہ) کے اندر نئی سب کیٹیگری یا بینک کا نام شامل کریں۔'
       },
       {
-        headingEn: 'Browse Grid 1x/2x/3x, Filter by Bank, or Open Fullscreen Zoom',
-        headingUr: 'گرڈ ویو، بینک فلٹر یا فل اسکرین زوم میں دیکھیں',
-        detailEn: 'Switch layout between 1x, 2x, 3x, or List view, filter Loan Repayment receipts by bank name, and tap any receipt to inspect TID/numbers clearly.',
-        detailUr: 'کسی بھی رسید کو فل اسکرین زوم کر کے TID یا بل نمبر صاف صاف پڑھیں یا قرض ادائیگی میں بینک کے نام سے فلٹر کریں۔'
+        headingEn: '3. Upload Receipt with Category, Sub-Category, Amount & Clear Date Picker',
+        headingUr: '3. کیٹیگری، سب کیٹیگری، رقم اور واضح Date Picker کے ساتھ اپلوڈ کریں',
+        detailEn: 'Select or capture the receipt screenshot, pick Category and Sub-Category (if any), enter Party Name, Amount, optional TID/Note, and check the formatted Date Picker (shows calendar icon + readable date like 15 Dec 2026 on mobile & desktop), then upload.',
+        detailUr: 'اسکرین شاٹ منتخب کریں، کیٹیگری اور سب کیٹیگری چنیں، پارٹی کا نام، رقم، TID/نوٹ اور Date Picker میں واضح تاریخ (جیسے 15 Dec 2026) چیک کر کے اپلوڈ کریں۔'
+      },
+      {
+        headingEn: '4. Filter by Category, Sub-Category, Date Picker & Inspect in Lightbox Zoom',
+        headingUr: '4. کیٹیگری، سب کیٹیگری، تاریخ فلٹر اور فل اسکرین زوم استعمال کریں',
+        detailEn: 'Filter receipts by Category, Sub-Category, Staff, Search, or tap the formatted Date Picker box (with "All" badge when unfiltered and "Clear Date" button when filtered). Switch between 1x, 2x, 3x, or List view and tap any receipt for Lightbox Zoom & Rotate.',
+        detailUr: 'کیٹیگری، سب کیٹیگری، اسٹاف، سرچ یا اوپر موجود واضح Date Picker باکس سے رسیدیں فلٹر کریں، 1x/2x/3x/List ویو بدلیں اور کسی بھی رسید پر کلک کر کے فل اسکرین زوم/روٹیٹ میں TID صاف پڑھیں۔'
       }
     ],
     exampleEn:
-      'Example: Customer pays an Akhuwat loan installment of Rs. 12,000. You select Category = "Loan Repayment", choose "Akhuwat" (or tap "+ Add New" for another bank like NRSP), enter Customer Name & Rs. 12,000, and upload. Months later, filtering by Loan Repayment → Akhuwat finds the receipt in 1 second.',
+      'Example: To add "NRSP Bank" under Loan Repayment or "LESCO" under Bill Payment, tap "+ Add Category / Sub" → switch to "Sub-Category" → pick Loan Repayment (or Bill Payment) as Parent Category → type the name and tap Add. It instantly appears in both the Upload form and Filter bar, and custom sub-categories sync across team receipts.',
     exampleUr:
-      'مثال: کسٹمر نے اخوت (Akhuwat) قرض کی Rs. 12,000 قسط جمع کروائی — آپ نے کیٹیگری "قرض ادائیگی (Loan Repayment)" چنی، بینک Akhuwat منتخب کیا (یا "+ Add New" سے نیا بینک شامل کیا)، نام اور 12000 لکھ کر اسکرین شاٹ اپلوڈ کر دیا۔ مہینوں بعد بھی بینک فلٹر سے رسید 1 سیکنڈ میں مل جائے گی۔',
-    tipsEn: 'Your screenshots stay strictly inside YOUR own 15GB Google Drive — never stored on shared servers. Custom loan bank names are saved automatically for your shop.',
-    tipsUr: 'آپ کے تمام اسکرین شاٹس صرف آپ کے اپنے ذاتی 15GB گوگل ڈرائیو میں محفوظ رہتے ہیں۔ آپ کے شامل کردہ کسٹم بینک نام خودکار محفوظ ہو جاتے ہیں۔',
+      'مثال: اگر Loan Repayment میں "NRSP Bank" یا Bill Payment میں "LESCO" شامل کرنا ہو تو "+ Add Category / Sub" دبائیں → "Sub-Category" منتخب کریں → Parent Category میں Loan Repayment یا Bill Payment چنیں → نام لکھ کر Add کر دیں۔ یہ فوراً اپلوڈ فارم اور فلٹر بار دونوں میں نظر آ جائے گا۔',
+    tipsEn: 'Your screenshots stay strictly inside YOUR own 15GB Google Drive — never stored on shared servers. Default Loan Repayment banks (Akhuwat, Kashf, Halan) are protected, while any custom Main or Sub-Category you add can be removed anytime with its × button.',
+    tipsUr: 'آپ کے تمام اسکرین شاٹس صرف آپ کے ذاتی 15GB گوگل ڈرائیو میں محفوظ رہتے ہیں۔ ڈیفالٹ بینک (Akhuwat، Kashf، Halan) محفوظ رہتے ہیں جبکہ آپ کی بنائی گئی کسٹم کیٹیگری یا سب کیٹیگری کسی بھی وقت × بٹن سے ہٹائی جا سکتی ہے۔',
     faqs: [
+      {
+        qEn: 'How do I add a custom Main Category or Sub-Category (like a new bank under Loan Repayment)?',
+        qUr: 'نئی مین کیٹیگری یا کسی کیٹیگری کے اندر سب کیٹیگری (مثلاً Loan Repayment میں نیا بینک) کیسے بنائیں؟',
+        aEn: 'Tap "+ Add Category / Sub" (available in both the main Filter Bar and the Upload Modal). Pick "Main Category" for a new top-level category, or pick "Sub-Category", select the Parent Category (such as Loan Repayment, Bill Payment, Sending, etc.), enter the name, and click Add.',
+        aUr: 'فلٹر بار یا Upload Modal میں "+ Add Category / Sub" بٹن دبائیں۔ نئی مین کیٹیگری کیلئے "Main Category" اور کسی موجودہ کیٹیگری کے اندر سب کیٹیگری (مثلاً Loan Repayment میں نیا بینک) شامل کرنے کیلئے "Sub-Category" منتخب کریں، Parent Category چنیں، نام لکھیں اور Add دبائیں۔'
+      },
+      {
+        qEn: 'How does the Date Picker work on mobile?',
+        qUr: 'موبائل پر Date Picker کیسے کام کرتا ہے؟',
+        aEn: 'Both the Filter Bar and Upload Modal date boxes clearly display a calendar icon and formatted date (e.g., 15 Dec 2026) — tap anywhere on the box to open your phone’s calendar, and tap "Clear Date" in the Filter Bar to view all dates again.',
+        aUr: 'فلٹر بار اور اپلوڈ فارم دونوں کے Date Picker باکس میں کیلنڈر آئیکون کے ساتھ صاف تاریخ (مثلاً 15 Dec 2026) نظر آتی ہے۔ باکس پر ٹیپ کرنے سے کیلنڈر کھل جاتا ہے اور فلٹر ہٹانے کیلئے "Clear Date" بٹن موجود ہے۔'
+      },
       {
         qEn: 'What if Google Drive Vault shows Locked?',
         qUr: 'اگر گوگل ڈرائیو والٹ لاک (Locked) نظر آئے تو؟',
         aEn: 'Google Drive Vault depends on your active shop package. Contact Super Admin / Software Provider to enable it on your plan.',
         aUr: 'یہ فیچر آپ کے پیکج پر منحصر ہے۔ ان لاک کروانے کیلئے سپر ایڈمن / سافٹ ویئر پرووائیڈر سے رابطہ کریں۔'
-      },
-      {
-        qEn: 'How do I add a new bank under Loan Repayment?',
-        qUr: 'Loan Repayment میں نیا بینک یا ادارہ کیسے شامل کریں؟',
-        aEn: 'Open Upload Receipt, select "Loan Repayment", tap the "+ Add New" button next to Akhuwat / Kashf / Halan, type the bank name, and press Add.',
-        aUr: 'Upload Receipt کھولیں، "قرض ادائیگی (Loan Repayment)" چنیں، "+ Add New" بٹن دبائیں، بینک کا نام لکھیں اور Add پر کلک کریں۔'
       }
     ],
-    keywords: ['google drive', 'vault', 'screenshot', 'ss', 'receipt', 'photo', '15gb', 'proof', 'electricity', 'loan repayment', 'akhuwat', 'kashf', 'halan', 'bank'],
-    addedInVersion: '18.2.0'
+    keywords: ['google drive', 'vault', 'screenshot', 'ss', 'receipt', 'photo', '15gb', 'proof', 'electricity', 'loan repayment', 'akhuwat', 'kashf', 'halan', 'bank', 'add category', 'sub category', 'subcategory', 'date picker'],
+    addedInVersion: '18.9.0'
   },
   {
     id: 'reminders',
@@ -579,11 +591,11 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
       }
     ],
     exampleEn:
-      'Example Questions You Can Ask:\n• "Aaj ki sale aur wasooli batao"\n• "Kis se paise lene hain?" / "Ali ka khata dikhao"\n• "Bill #105 check karo"\n• "Wholesaler ko kitne dene hain?"\n• "EasyLoad aur JazzCash commission batao"\n• "How to delete or reverse EasyLoad purchase?"',
+      'Example Questions You Can Ask:\n• "Aaj ki sale aur wasooli batao"\n• "Inventory profit aur percentage batao" / "Expired items dikhao"\n• "Kis se paise lene hain?" / "Ali ka khata dikhao"\n• "Bill #105 check karo"\n• "Expense edit kaise karein?"\n• "Google Drive Vault mein sub category kaise banayein?"\n• "EasyLoad aur JazzCash commission batao"',
     exampleUr:
-      'مثال کے طور پر آپ یہ سوالات پوچھ سکتے ہیں:\n• "آج کی سیل اور وصولی بتاؤ"\n• "کس سے پیسے لینے ہیں؟" / "علی کا کھاتہ دکھاؤ"\n• "Bill #105 چیک کرو"\n• "ہول سیلر کو کتنے دینے ہیں؟"\n• "ایزی لوڈ اور جاز کیش کمیشن بتاؤ"\n• "ایزی لوڈ خریداری کیسے ڈیلیٹ یا ریورس کریں؟"',
-    tipsEn: 'Your shop’s data never leaves your device when chatting with the bot, and staff roles automatically hide Owner-only totals like Profit & Back Cash.',
-    tipsUr: 'بوٹ سے بات کرتے وقت آپ کا ڈیٹا ڈیوائس سے باہر نہیں جاتا اور عملے سے مالک کا منافع و بیک کیش محفوظ رہتا ہے۔',
+      'مثال کے طور پر آپ یہ سوالات پوچھ سکتے ہیں:\n• "آج کی سیل اور وصولی بتاؤ"\n• "انوینٹری منافع اور فیصد بتاؤ" / "ایکسپائر آئٹمز دکھاؤ"\n• "کس سے پیسے لینے ہیں؟" / "علی کا کھاتہ دکھاؤ"\n• "Bill #105 چیک کرو"\n• "خرچہ ایڈٹ کیسے کریں؟"\n• "گوگل ڈرائیو والٹ میں سب کیٹیگری کیسے بنائیں؟"\n• "ایزی لوڈ اور جاز کیش کمیشن بتاؤ"',
+    tipsEn: 'Your shop’s data never leaves your device when chatting with the bot, and staff roles automatically hide Owner-only totals like Profit, Inventory Margin & Back Cash.',
+    tipsUr: 'بوٹ سے بات کرتے وقت آپ کا ڈیٹا ڈیوائس سے باہر نہیں جاتا اور عملے سے مالک کا منافع، انوینٹری مارجن و بیک کیش محفوظ رہتا ہے۔',
     faqs: [
       {
         qEn: 'Does using the AI Assistant cost money or cloud quota?',
@@ -592,8 +604,8 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
         aUr: 'بالکل مفت (Rs. 0)! یہ 100 فیصد آپ کے لوکل آف لائن ڈیٹا اور بلٹ ان یوزر گائیڈ سے چلتا ہے۔'
       }
     ],
-    keywords: ['ai', 'bot', 'assistant', 'chatbot', 'help', 'how to use', 'guide', 'robot', 'سوال', 'مدد'],
-    addedInVersion: '18.6.0'
+    keywords: ['ai', 'bot', 'assistant', 'chatbot', 'help', 'how to use', 'guide', 'robot', 'inventory profit', 'سوال', 'مدد'],
+    addedInVersion: '18.9.0'
   },
   {
     id: 'expenses',
@@ -603,14 +615,14 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
     categories: ['all'],
     roles: ['admin', 'manager', 'cashier', 'salesman', 'user'],
     actionView: 'expenses',
-    titleEn: 'Expenses Manager & Complete Income/Expense Reports (Shop Cash + Back Cash)',
-    titleUr: 'اخراجات منیجر اور مکمل آمدن و اخراجات رپورٹس (شاپ کیش + بیک کیش)',
+    titleEn: 'Expenses Manager (Modern UI, Edit & Delete) & Income/Expense Reports',
+    titleUr: 'اخراجات منیجر (جدید UI، ایڈٹ/ڈیلیٹ) اور آمدن و اخراجات رپورٹس',
     summaryEn:
-      'Record expenses separately by Admin and each Staff user, choosing Expense Account Category (Shop Cash or Back Cash) at the very top BEFORE selecting or creating an Expense Type. View separate Shop Cash, separate Back Cash, and Merged Grand Totals with User-Wise counts and complete Income & Expense Reports.',
+      'Record, edit, filter, and delete expenses cleanly by Admin and each Staff user, choosing Shop Cash or Back Cash at the top before selecting or creating an Expense Type. Every saved expense card includes both Edit and Delete actions with automatic cash recalculation, Edit History audit logging, and complete Shop/Back/Merged Income & Expense Reports.',
     summaryUr:
-      'ایڈمن اور ہر اسٹاف یوزر الگ الگ اپنے اخراجات درج کر سکتا ہے — فارم کے سب سے اوپر ایکسپینس ٹائپ سے پہلے اکاؤنٹ کیٹیگری (شاپ کیش یا بیک کیش) منتخب کریں، پھر ایکسپینس ٹائپ چنیں یا نیا ٹائپ شامل کریں۔ رپورٹس میں شاپ کیش، بیک کیش اور دونوں کا مجموعی (Merged) آمدن و اخراجات اور یوزر کے حساب سے مکمل تفصیل دیکھیں۔',
-    whenToUseEn: 'Use whenever paying shop rent, electricity, tea/food, transport, salary, or any expense from either Shop Cash or Back Cash.',
-    whenToUseUr: 'جب دکان کا کرایہ، بجلی بل، چائے کھانا، کرایہ/ٹرانسپورٹ، تنخواہ یا کوئی بھی خرچ شاپ کیش یا بیک کیش سے ادا کرنا ہو۔',
+      'ایڈمن اور ہر اسٹاف یوزر جدید کارڈ ڈیزائن میں شاپ کیش یا بیک کیش کے اخراجات درج، ایڈٹ اور ڈیلیٹ کر سکتا ہے۔ ہر محفوظ شدہ خرچے کے کارڈ پر Delete کے ساتھ Edit بٹن بھی موجود ہے جس سے رقم، کیٹیگری، تاریخ یا نوٹ فوراً تبدیل کیا جا سکتا ہے اور کیش بک و ایڈٹ ہسٹری خودکار اپ ڈیٹ ہو جاتے ہیں۔',
+    whenToUseEn: 'Use whenever paying shop rent, electricity, tea/food, transport, salary, or any expense from either Shop Cash or Back Cash — or when correcting a saved expense entry.',
+    whenToUseUr: 'جب دکان کا کرایہ، بجلی بل، چائے کھانا، ٹرانسپورٹ، تنخواہ یا کوئی بھی خرچ شاپ کیش یا بیک کیش سے درج کرنا ہو یا کسی پرانی انٹری میں ترمیم (Edit) کرنی ہو۔',
     steps: [
       {
         headingEn: '1. Select Expense Account Category First (Top of Form)',
@@ -625,10 +637,10 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
         detailUr: 'تیار شدہ اقسام (چائے کھانا، بجلی بل، کرایہ، تنخواہ، ٹرانسپورٹ، مرمت وغیرہ) چنیں یا "+ Add New Type" دبا کر اپنی دکان کے لیے نئی قسم محفوظ کریں۔'
       },
       {
-        headingEn: '3. Save Expense — Auto-Tagged to Logged-In User & Account',
-        headingUr: '3. رقم درج کر کے محفوظ کریں — یوزر اور اکاؤنٹ خودکار ٹیگ ہو گا',
-        detailEn: 'Enter Amount, Date, and optional Note, then tap Save Expense. It deducts from the selected account (Shop Cash or Back Cash) and tags the entry with your name and role automatically.',
-        detailUr: 'رقم، تاریخ اور نوٹ لکھ کر محفوظ کریں۔ رقم خودکار طور پر منتخب اکاؤنٹ (شاپ کیش یا بیک کیش) سے کٹ جائے گی اور آپ کے نام اور رول کے ساتھ ریکارڈ ہو جائے گی۔'
+        headingEn: '3. Save, Edit or Delete Any Expense Entry',
+        headingUr: '3. خرچہ محفوظ کریں، ایڈٹ (Edit) کریں یا ڈیلیٹ کریں',
+        detailEn: 'Enter Amount, Date, and optional Note, then tap Save Expense. To fix a typo or change amount/type/date later, tap the "Edit" button right next to "Delete" on that expense card — your Shop Cash / Back Cash ledger and Edit History Logs update automatically.',
+        detailUr: 'رقم، تاریخ اور نوٹ لکھ کر محفوظ کریں۔ اگر بعد میں رقم، کیٹیگری، تاریخ یا نوٹ بدلنا ہو تو اس کارڈ پر Delete کے ساتھ موجود "Edit" بٹن دبائیں — شاپ کیش / بیک کیش بیلنس اور ایڈٹ ہسٹری خودکار اپ ڈیٹ ہو جائیں گے۔'
       },
       {
         headingEn: '4. Open Full Income & Expense Report in Reports Center',
@@ -638,12 +650,18 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
       }
     ],
     exampleEn:
-      'Practical Example:\n• Admin pays Rs. 1,200 Electricity Bill from Back Cash → Account: Back Cash, Type: Electricity Bill.\n• Cashier Ali pays Rs. 350 Tea & Snacks from Shop Cash AND Rs. 500 Fuel from Back Cash.\n• In Reports → Expense & Income Report:\n  - Shop Cash Expense = Rs. 350 (1 entry)\n  - Back Cash Expense = Rs. 1,700 (2 entries)\n  - Merged Total Expense = Rs. 2,050 (3 entries)\n  - User-Wise Table shows Admin (Shop Rs. 0, Back Rs. 1,200, Total Rs. 1,200) & Ali (Shop Rs. 350, Back Rs. 500, Total Rs. 850) alongside each account’s Total Income and Net Balance.',
+      'Practical Example:\n• Admin pays Rs. 1,200 Electricity Bill from Back Cash → Account: Back Cash, Type: Electricity Bill.\n• If Rs. 1,200 was entered as Rs. 1,000 by mistake, tap "Edit" on that expense card, update Amount to Rs. 1,200, and tap Save Changes — Back Cash and Reports update instantaneously.\n• Cashier Ali pays Rs. 350 Tea from Shop Cash AND Rs. 500 Fuel from Back Cash → Reports shows separate Shop Cash, separate Back Cash, Merged Grand Total, and User-Wise counts.',
     exampleUr:
-      'عملی مثال:\n• ایڈمن نے بیک کیش سے 1,200 روپے بجلی کا بل ادا کیا (Account: Back Cash, Type: Electricity Bill)۔\n• کیشیئر علی نے شاپ کیش سے 350 روپے چائے اور بیک کیش سے 500 روپے پیٹرول خرچ کیا۔\n• Reports → Expense & Income Report میں نظر آئے گا:\n  - شاپ کیش اخراجات = 350 روپے (1 انٹری)\n  - بیک کیش اخراجات = 1,700 روپے (2 انٹریاں)\n  - مجموعی (Merged) اخراجات = 2,050 روپے (3 انٹریاں)\n  - یوزر وائز ٹیبل میں ایڈمن اور علی کا شاپ کیش، بیک کیش اور کل خرچ الگ الگ اور مجموعی آمدن و بچت کے ساتھ نظر آئے گا۔',
-    tipsEn: 'Expenses deduct directly from Daily Cash Book or Back Cash Manager, so Delete Recovery (Deleted Logs), Edit History, and Offline-First sync work automatically with 0 extra server reads.',
-    tipsUr: 'اخراجات براہِ راست ڈیلی کیش بک یا بیک کیش منیجر سے کٹتے ہیں، اس لیے ڈیلیٹ ریکوری، ایڈٹ ہسٹری اور آف لائن سنک بغیر کسی اضافی سرور ریڈ کے خودکار کام کرتے ہیں۔',
+      'عملی مثال:\n• ایڈمن نے بیک کیش سے 1,200 روپے بجلی کا بل ادا کیا۔ اگر غلطی سے 1,000 درج ہو گیا ہو تو اسی کارڈ پر "Edit" بٹن دبا کر 1,200 کر کے محفوظ کریں — بیک کیش اور رپورٹس فوراً درست ہو جائیں گے۔\n• کیشیئر علی نے شاپ کیش سے 350 روپے چائے اور بیک کیش سے 500 روپے پیٹرول خرچ کیا → رپورٹس میں شاپ کیش، بیک کیش اور مجموعی (Merged) اخراجات یوزر وائز الگ الگ نظر آئیں گے۔',
+    tipsEn: 'Expenses deduct directly from Daily Cash Book or Back Cash Manager, so Edit History Logs, Delete Recovery (Deleted Logs), and Offline-First sync work automatically with 0 extra server reads.',
+    tipsUr: 'اخراجات براہِ راست ڈیلی کیش بک یا بیک کیش منیجر سے جڑے ہوتے ہیں، اس لیے ایڈٹ ہسٹری، ڈیلیٹ ریکوری اور آف لائن سنک بغیر کسی اضافی سرور ریڈ کے خودکار کام کرتے ہیں۔',
     faqs: [
+      {
+        qEn: 'How do I edit an already saved expense entry?',
+        qUr: 'پہلے سے محفوظ خرچے کی انٹری کو کیسے ایڈٹ (Edit) کریں؟',
+        aEn: 'Tap the blue Edit (pencil) button beside Delete on any expense card in the Expenses list, change the Amount, Expense Type, Date, or Note in the Edit modal, and press Save Changes.',
+        aUr: 'اخراجات کی لسٹ میں کسی بھی کارڈ پر Delete کے ساتھ موجود Edit (پنسل) بٹن دبائیں، رقم، کیٹیگری، تاریخ یا نوٹ تبدیل کریں اور Save Changes پر کلک کریں۔'
+      },
       {
         qEn: 'Can the same user add both Shop Cash and Back Cash expenses?',
         qUr: 'کیا ایک ہی یوزر شاپ کیش اور بیک کیش دونوں کے اخراجات الگ الگ ڈال سکتا ہے؟',
@@ -657,8 +675,8 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
         aUr: 'ایڈمن/مالک تمام یوزرز اور دونوں اکاؤنٹس کا مکمل حساب دیکھ سکتا ہے، جبکہ عام اسٹاف کو صرف اپنے درج کردہ اخراجات نظر آتے ہیں تاکہ مالک کی پرائیویسی محفوظ رہے۔'
       }
     ],
-    keywords: ['expense', 'expenses', 'kharch', 'ikhrajat', 'shop cash expense', 'back cash expense', 'income report', 'user wise expense', 'اخراجات', 'خرچ', 'آمدن'],
-    addedInVersion: '18.7.0'
+    keywords: ['expense', 'expenses', 'edit expense', 'kharch', 'ikhrajat', 'shop cash expense', 'back cash expense', 'income report', 'user wise expense', 'اخراجات', 'خرچ', 'خرچہ ایڈٹ', 'آمدن'],
+    addedInVersion: '18.9.0'
   },
   {
     id: 'reports_center',
@@ -668,20 +686,20 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
     categories: ['all'],
     roles: ['admin', 'manager', 'cashier', 'salesman', 'user'],
     actionView: 'reports',
-    titleEn: 'Complete Reports Center (All 15 Offline Shop Reports)',
+    titleEn: 'Complete Reports Center (Reports Center / رپورٹس سینٹر — All 15 Reports)',
     titleUr: 'مکمل رپورٹس سینٹر (تمام 15 آف لائن شاپ رپورٹس)',
     summaryEn:
-      'One unified Reporting Hub covering Daily Cash Book, Back Cash & Wallet, EasyLoad Purchase, EasyLoad Sale & Commission, Expenses & Income, Customer Udhar Khata, Wholesaler Payables, POS Counter Sales & Top Items, Bottle Stock & Valuation, Items Price & Margin Sheet, Monthly Bachat Analytics, Reminders Follow-Up, Audit/Edit/Deleted Logs, Staff Performance, and Drive Receipt Vault Log — 100% offline with CSV Export and Print.',
+      'One unified bilingual Reporting Hub with a crisp English + Urdu top header covering Daily Cash Book, Back Cash & Wallet, EasyLoad Purchase, EasyLoad Sale & Commission, Expenses & Income, Customer Udhar Khata, Wholesaler Payables, POS Counter Sales & Top Items, Bottle Stock & Valuation, Items Price & Margin Sheet, Monthly Bachat Analytics, Reminders Follow-Up, Audit/Edit/Deleted Logs, Staff Performance, and Drive Receipt Vault Log — 100% offline with CSV Export and Print.',
     summaryUr:
-      'ایک مکمل رپورٹس سینٹر جس میں ڈیلی کیش بک، بیک کیش/والٹ، ایزی لوڈ خریداری و سیل، آمدن و اخراجات، کسٹمر ادھار کھاتہ، ہول سیلر واجبات، پی او ایس کاؤنٹر سیل، بوتل اسٹاک و مالیت، پرائس و مارجن لسٹ، ماہانہ بچت، ریمائنڈرز، آڈٹ/ایڈٹ/ڈیلیٹ لاگز، اسٹاف کارکردگی اور گوگل ڈرائیو رسید لاگ شامل ہیں — 100% آف لائن، CSV ایکسپورٹ اور پرنٹ کے ساتھ۔',
+      'انگلش اور اردو ہیڈنگ کے ساتھ مکمل رپورٹس سینٹر جس میں ڈیلی کیش بک، بیک کیش/والٹ، ایزی لوڈ خریداری و سیل، آمدن و اخراجات، کسٹمر ادھار کھاتہ، ہول سیلر واجبات، پی او ایس کاؤنٹر سیل، بوتل اسٹاک و مالیت، پرائس و مارجن لسٹ، ماہانہ بچت، ریمائنڈرز، آڈٹ/ایڈٹ/ڈیلیٹ لاگز، اسٹاف کارکردگی اور گوگل ڈرائیو رسید لاگ شامل ہیں — 100% آف لائن، CSV ایکسپورٹ اور پرنٹ کے ساتھ۔',
     whenToUseEn: 'Open anytime you want date-range summaries, printable price/stock/khata sheets, CSV spreadsheets, or owner-level audit and profitability analytics.',
     whenToUseUr: 'جب بھی کسی تاریخ کا مکمل حساب، پرنٹ ایبل پرائس لسٹ/اسٹاک/کھاتہ شیٹ، CSV فائل یا ایڈمن آڈٹ اور منافع کی رپورٹ دیکھنی ہو۔',
     steps: [
       {
         headingEn: '1. Choose Any Permitted Report Tab (Auto RBAC Filtered)',
         headingUr: '1. اپنی مطلوبہ رپورٹ منتخب کریں (خودکار RBAC حفاظت)',
-        detailEn: 'On desktop tap any of the 15 report tabs; on mobile pick cleanly from the Select Report dropdown. Sensitive reports like Monthly Bachat, Audit Logs, Staff Activity, and Back Cash respect Admin/Manager permissions automatically.',
-        detailUr: 'کمپیوٹر پر اوپر 15 رپورٹس بٹنوں سے اور موبائل پر Select Report ڈراپ ڈاؤن سے رپورٹ چنیں۔ ماہانہ بچت، آڈٹ لاگز، اسٹاف پرفارمنس اور بیک کیش صرف مجاز ایڈمن/مینیجر کو نظر آتے ہیں۔'
+        detailEn: 'On desktop tap any of the 15 report tabs; on mobile pick cleanly from the Select Report dropdown right below the clear English & Urdu Reports Center header. Sensitive reports respect Admin/Manager permissions automatically.',
+        detailUr: 'کمپیوٹر پر اوپر 15 رپورٹس بٹنوں سے اور موبائل پر واضح انگلش/اردو ہیڈنگ کے نیچے Select Report ڈراپ ڈاؤن سے رپورٹ چنیں۔ ماہانہ بچت، آڈٹ لاگز، اسٹاف پرفارمنس اور بیک کیش صرف مجاز ایڈمن/مینیجر کو نظر آتے ہیں۔'
       },
       {
         headingEn: '2. Filter by Date Preset, Custom Range, Status & Search',
@@ -716,7 +734,7 @@ export const USER_GUIDE_UNIVERSAL_CHAPTERS: GuideChapter[] = [
         aUr: 'بالکل نہیں! یہ صرف آپ کی ڈیوائس پر محفوظ لوکل رسید ریکارڈ سے چلتی ہے (0 اضافی API کالز)۔'
       }
     ],
-    keywords: ['reports', 'report center', 'csv', 'export', 'print', 'daily cash report', 'customer khata report', 'wholesaler report', 'pos report', 'stock valuation', 'price list', 'monthly analytics', 'audit log', 'staff performance', 'drive vault report', 'رپورٹس'],
-    addedInVersion: '18.8.0'
+    keywords: ['reports', 'report center', 'csv', 'export', 'print', 'daily cash report', 'customer khata report', 'wholesaler report', 'pos report', 'stock valuation', 'price list', 'monthly analytics', 'audit log', 'staff performance', 'drive vault report', 'رپورٹس', 'رپورٹس سینٹر'],
+    addedInVersion: '18.9.0'
   }
 ];

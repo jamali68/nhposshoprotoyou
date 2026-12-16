@@ -41,7 +41,7 @@ export interface WorkflowGuideEntry {
   actionLabel?: TriText;
 }
 
-export const ASSISTANT_KB_VERSION = '2.2.0';
+export const ASSISTANT_KB_VERSION = '2.3.0';
 const KB_STORAGE_KEY = 'nh_pos_smart_assistant_kb_meta_v2';
 const KB_IDB_NAME = 'nh_pos_assistant_kb';
 const KB_IDB_STORE = 'dictionaries';
@@ -329,7 +329,8 @@ const FUZZY_CANONICAL_VOCAB: string[] = [
   'receivable', 'balance', 'opening', 'closing', 'translate', 'tarjuma', 'meaning',
   'start', 'shuru', 'guide', 'example', 'misal', 'tareeqa', 'password', 'firestore',
   'firebase', 'schema', 'security', 'admin', 'staff', 'superadmin', 'telenor', 'ufone',
-  'backcash', 'backup', 'dashboard'
+  'backcash', 'backup', 'dashboard', 'category', 'subcategory', 'receipt', 'screenshot',
+  'expiry', 'expired', 'margin', 'percentage', 'akhuwat', 'kashf', 'halan', 'loan', 'edit'
 ];
 
 export function damerauLevenshtein(a: string, b: string): number {
@@ -709,6 +710,30 @@ export const RETAIL_GLOSSARY: RetailGlossaryEntry[] = [
       roman_ur: 'Kisi customer ki wasooli, wholesaler adaiygi ya zaroori kaam ki tareekh yaad rakhne ka alert.',
       en: 'Scheduled alert to remind you about customer collections, supplier payments, or shop tasks.'
     }
+  },
+  {
+    id: 'inventory_profit_pct',
+    en: 'Inventory Auto Profit % (Actual Sale − Purchase Margin)',
+    ur: 'انوینٹری آٹو منافع فیصد (فروخت − خریداری فرق)',
+    roman_ur: 'Inventory Auto Bachat % (Sale − Purchase Farq)',
+    aliases: ['inventory profit', 'profit percentage', 'margin percentage', 'auto profit', 'انوینٹری منافع', 'منافع فیصد'],
+    meaning: {
+      ur: 'انوینٹری منافع کوئی فکس 25% نہیں ہوتا بلکہ ہر آئٹم کے سیل ریٹ اور پرچیز ریٹ کے اصل فرق سے خودکار نکلتا ہے اور روزانہ سیل کے مطابق % خود بدلتا ہے۔',
+      roman_ur: 'Inventory profit koi fix 25% nahi hota balkay har item ke Sale Rate aur Purchase Rate ke asal farq se khud-ba-khud nikalta hai aur rozana bachat ke hisab se % automatic update hota hai.',
+      en: 'Inventory profit is never fixed at 25% — it is dynamically computed from actual Sale Rate minus Purchase Rate (after discounts/returns/damage), with the daily & monthly percentage updating automatically.'
+    }
+  },
+  {
+    id: 'drive_receipt_vault',
+    en: '15GB Google Drive Receipt Vault (Main & Sub-Categories)',
+    ur: '15 جی بی گوگل ڈرائیو رسید والٹ (کیٹیگری اور سب کیٹیگری)',
+    roman_ur: '15GB Google Drive Receipt Vault (Category & Sub-Category)',
+    aliases: ['drive vault', 'receipt vault', 'google drive vault', 'sub category', 'subcategory', 'رسید والٹ', 'گوگل ڈرائیو والٹ'],
+    meaning: {
+      ur: 'آپ کے ذاتی 15GB گوگل ڈرائیو میں ادائیگی، بل اور قرض ادائیگی (Loan Repayment) کے اسکرین شاٹس محفوظ کرنے کا محفوظ والٹ، جس میں مین کیٹیگری اور سب کیٹیگری دونوں بنائی جا سکتی ہیں۔',
+      roman_ur: 'Aap ke zati 15GB Google Drive mein payment, bill aur Loan Repayment screenshots save karne ka mehfooz vault, jismein ek hi panel se Main Category aur Sub-Category dono banayi ja sakti hain.',
+      en: 'Private 15GB Google Drive storage for payment, bill, and Loan Repayment screenshots featuring unified Main Category & Sub-Category creation, clear date filtering, and Lightbox zoom.'
+    }
   }
 ];
 
@@ -998,41 +1023,41 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
       roman_ur: 'Expenses (Kharchay) kaise use karein?',
       en: 'How to use Expenses?'
     },
-    keywords: ['shop expense', 'shop expenses', 'expense', 'expenses', 'kharcha', 'kharchay', 'spending', 'اخراجات', 'خرچہ'],
+    keywords: ['shop expense', 'shop expenses', 'expense', 'expenses', 'edit expense', 'kharcha', 'kharchay', 'spending', 'اخراجات', 'خرچہ', 'خرچہ ایڈٹ'],
     title: {
-      ur: 'دکان کے اخراجات (خرچہ) درج کرنے کا طریقہ',
-      roman_ur: 'Dukan ke Akhrajat (Kharcha) Darj Karne ka Tareeqa',
-      en: 'How to Record Shop Expenses'
+      ur: 'دکان کے اخراجات (خرچہ) درج کرنے اور ایڈٹ/ڈیلیٹ کرنے کا طریقہ',
+      roman_ur: 'Dukan ke Akhrajat (Kharcha) Darj, Edit aur Delete Karne ka Tareeqa',
+      en: 'How to Record, Edit & Manage Shop Expenses'
     },
     body: {
-      ur: 'شاپ کیش اور بیک کیش کے تمام اخراجات الگ الگ کیٹیگری کے ساتھ ریکارڈ کریں تاکہ ماہانہ بچت بالکل درست نکلے۔',
-      roman_ur: 'Shop Cash aur Back Cash ke tamam kharchay category ke sath record karein taake mahana bachat bilkul durust niklay.',
-      en: 'Record Shop Cash and Back Cash expenses cleanly so your daily balance and monthly net savings stay exact.'
+      ur: 'شاپ کیش اور بیک کیش کے تمام اخراجات جدید کارڈ ڈیزائن کے ساتھ ریکارڈ، ایڈٹ اور ڈیلیٹ کریں تاکہ روزانہ گلہ اور ماہانہ بچت بالکل درست نکلے۔',
+      roman_ur: 'Shop Cash aur Back Cash ke tamam kharchay behtareen UI ke sath record, edit aur delete karein taake rozana galla aur mahana bachat bilkul durust niklay.',
+      en: 'Record, edit, filter, and delete Shop Cash and Back Cash expenses cleanly so daily drawer cash and monthly savings stay exact.'
     },
     steps: {
       ur: [
-        '"اخراجات" (Expenses) اسکرین کھولیں۔',
-        'کیٹیگری (مثلاً بجلی بل، کرایہ، چائے، مرمت) اور رقم منتخب کریں۔',
-        'واضح کریں کہ رقم دکان کے گلے (Shop Cash) سے نکلی یا بیک کیش (Back Cash) سے۔',
-        'محفوظ کریں — اخراجات خودکار طور پر رپورٹس اور کلوزنگ بیلنس میں شامل ہو جائیں گے۔'
+        '"اخراجات" (Expenses) اسکرین کھولیں اور سب سے اوپر اکاؤنٹ منتخب کریں کہ رقم شاپ کیش (گلہ) سے نکلی یا بیک کیش سے۔',
+        'ایکسپینس ٹائپ (مثلاً بجلی بل، کرایہ، چائے، مرمت) منتخب کریں یا "+ Add New Type" سے نئی قسم بنائیں، پھر رقم، تاریخ اور نوٹ لکھ کر محفوظ کریں۔',
+        'کسی بھی پرانی انٹری میں تبدیلی کیلئے اس کارڈ پر موجود "Edit (ایڈٹ)" بٹن دبائیں — رقم، کیٹیگری، تاریخ یا نوٹ اپ ڈیٹ کریں؛ متعلقہ کیش بک اور ایڈٹ ہسٹری خودکار اپ ڈیٹ ہو جائیں گے۔',
+        'غلط انٹری ہٹانے کیلئے "Delete" بٹن استعمال کریں — تمام حذف شدہ انٹریاں 90 دن تک Deleted Logs میں محفوظ رہتی ہیں۔'
       ],
       roman_ur: [
-        '"Expenses" screen kholein.',
-        'Category (jaise Bijli Bill, Kiraya, Chai, Mazdoori) aur raqam darj karein.',
-        'Select karein ke paise Shop Cash (Galla) se niklay ya Back Cash se.',
-        'Save karein — kharcha khud-ba-khud Reports aur Closing Balance mein adjust ho jayega.'
+        '"Expenses" screen kholein aur sab se upar account select karein ke paise Shop Cash (Galla) se niklay ya Back Cash se.',
+        'Expense Type (jaise Bijli Bill, Kiraya, Chai, Mazdoori) chunein ya "+ Add New Type" se nayi category banayein, phir raqam, date aur note likh kar Save karein.',
+        'Kisi bhi purani entry ko theek karne ke liye us card par maujood "Edit" button dabayein — raqam, category, tareekh ya note update karein; Cash Book balance aur Edit History khud update ho jayenge.',
+        'Ghalat entry hatane ke liye "Delete" button use karein — delete ki hui entry 90 din tak Deleted Logs mein safe rehti hai.'
       ],
       en: [
-        'Open the "Expenses" screen.',
-        'Enter the expense title/category (e.g., Electricity, Rent, Tea, Transport) and amount.',
-        'Choose whether it was paid from Shop Cash (Galla) or Back Cash.',
-        'Save — it automatically deducts from your cash balance and updates Reports.'
+        'Open the "Expenses" screen and first select whether the expense was paid from Shop Cash (Galla) or Back Cash.',
+        'Pick an Expense Type (e.g., Electricity, Rent, Tea, Transport) or create a custom type via "+ Add New Type", enter amount, date & note, and Save.',
+        'To correct any saved entry, tap the "Edit" button next to Delete on that expense card — update amount, category, date, or note and save; balances and Edit History update automatically.',
+        'Use "Delete" to remove a mistaken entry (safely recoverable from Deleted Logs for 90 days).'
       ]
     },
     example: {
-      ur: 'مثال: دکان کے بجلی بل کے Rs. 4,500 گلے سے ادا کیے → Expenses میں Shop Cash منتخب کر کے Rs. 4,500 درج کریں۔',
-      roman_ur: 'Misal: Dukan ke bijli bill ke Rs. 4,500 gallay se ada kiye → Expenses mein Shop Cash select kar ke Rs. 4,500 darj karein.',
-      en: 'Example: Paid Rs. 4,500 for shop electricity from the drawer → Open Expenses, pick Shop Cash, and log Rs. 4,500.'
+      ur: 'مثال: بجلی کا بل غلطی سے Rs. 4,000 درج ہو گیا جبکہ اصل Rs. 4,500 تھا → اس کارڈ پر Edit بٹن دبا کر Rs. 4,500 کر کے Save کریں، شاپ کیش اور رپورٹس خودکار درست ہو جائیں گے۔',
+      roman_ur: 'Misal: Bijli bill ghalti se Rs. 4,000 likha gaya jabke asal Rs. 4,500 tha → Us card par Edit button daba kar Rs. 4,500 kar ke Save karein; Shop Cash aur Reports khud-ba-khud durust ho jayenge.',
+      en: 'Example: Logged Electricity Bill as Rs. 4,000 instead of Rs. 4,500 → Tap Edit on that expense card, update to Rs. 4,500, and Save — both Shop Cash and Reports recalculate automatically.'
     },
     actionLabel: {
       ur: 'اخراجات کھولیں ←',
@@ -1219,38 +1244,38 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
       roman_ur: 'Reports kaise nikalein aur use karein?',
       en: 'How to use Reports?'
     },
-    keywords: ['reports center', 'report', 'reports', 'pdf', 'print', 'download', 'audit', 'رپورٹ', 'رپورٹس', 'پرنٹ'],
+    keywords: ['reports center', 'report', 'reports', 'pdf', 'print', 'csv', 'download', 'audit', 'رپورٹ', 'رپورٹس', 'رپورٹس سینٹر', 'پرنٹ'],
     title: {
-      ur: 'رپورٹس نکالنے اور PDF ڈاؤن لوڈ کرنے کا طریقہ',
-      roman_ur: 'Reports Nikalne aur PDF / Print Karne ka Tareeqa',
-      en: 'How to Generate & Export Shop Reports (PDF / Print)'
+      ur: 'رپورٹس سینٹر (تمام 15 رپورٹس، CSV اور پرنٹ) استعمال کرنے کا طریقہ',
+      roman_ur: 'Reports Center (Tamam 15 Reports, CSV aur Print) Use Karne ka Tareeqa',
+      en: 'How to Use Reports Center (All 15 Reports, CSV & Print)'
     },
     body: {
-      ur: 'رپورٹس سینٹر سے کیش بک، کھاتہ، اخراجات، ایزی لوڈ اور آڈٹ کی مکمل رپورٹس تاریخ کے حساب سے نکالیں۔',
-      roman_ur: 'Reports Center se Cash Book, Khata, Expenses, EasyLoad aur Audit ki mukammal reports tareekh ke hisab se nikalein.',
-      en: 'Generate date-filtered reports for Cash Book, Khata, Expenses, EasyLoad, and Operations Audit with PDF/Print export.'
+      ur: 'رپورٹس سینٹر (Reports Center / رپورٹس سینٹر) میں ایک ہی جگہ دکان کی تمام 15 رپورٹس — کیش بک، بیک کیش، آمدن و اخراجات، ایزی لوڈ خریداری و سیل، کسٹمر/ہول سیلر کھاتہ، انوینٹری/اسٹاک مالیت، آڈٹ لاگز اور گوگل ڈرائیو رسید لاگ دستیاب ہیں۔',
+      roman_ur: 'Reports Center mein ek hi jagah dukan ki tamam 15 reports — Cash Book, Back Cash, Expense & Income (Shop/Back/Merged), EasyLoad Purchase & Sale, Customer/Wholesaler Khata, POS & Stock Valuation, Audit Logs aur Drive Receipt Log mil jati hain.',
+      en: 'Reports Center brings all 15 shop reports together — Daily Cash, Back Cash, Expenses & Income, EasyLoad Purchase & Sale, Customer/Wholesaler Khata, POS & Stock Valuation, Audit Logs, and Drive Receipt Vault Log.'
     },
     steps: {
       ur: [
-        'سائیڈ بار سے "رپورٹس" (Reports) سیکشن کھولیں۔',
-        'اوپر سے اپنی مطلوبہ تاریخ (From Date تا To Date) اور رپورٹ کی قسم منتخب کریں۔',
-        '"Export PDF" یا "Print" بٹن دبا کر صاف ستھری رپورٹ محفوظ یا پرنٹ کریں۔'
+        'سائیڈ بار سے "رپورٹس (Reports Center / رپورٹس سینٹر)" کھولیں — اوپر انگلش اور اردو دونوں میں صاف ہیڈنگ اور رپورٹ مینو نظر آئے گا۔',
+        'مطلوبہ رپورٹ منتخب کریں (مثلاً Expense & Income، EasyLoad Purchase، Customer Khata، یا Stock Valuation) اور تاریخ کے فلٹرز (Today، Last 7 Days، This Month یا Custom From/To) لگائیں۔',
+        'نام، فون، بل نمبر یا کیٹیگری سے فوری تلاش کریں اور "Export CSV" یا "Print" بٹن دبا کر شیٹ محفوظ یا پرنٹ کریں۔'
       ],
       roman_ur: [
-        'Sidebar se "Reports" section kholein.',
-        'Upar se apni matlooba tareekh (From Date se To Date) aur report tab select karein.',
-        '"Export PDF" ya "Print" button daba kar report download ya print kar lein.'
+        'Sidebar se "Reports Center" kholein — upar English aur Urdu mein saaf heading aur tamam 15 reports ka selector nazar aayega.',
+        'Apni matlooba report chunein (jaise Expense & Income, EasyLoad Purchase, Customer Khata, ya Stock Valuation) aur tareekh ka filter (Today, Last 7 Days, This Month ya Custom From/To) lagayein.',
+        'Search bar se kisi bhi party, bill ya item ko filter karein aur "Export CSV" ya "Print" button daba kar report save ya print kar lein.'
       ],
       en: [
-        'Open the "Reports" center from the Sidebar.',
-        'Select your date range (From Date – To Date) and pick the module tab.',
-        'Click "Export PDF" or "Print" to download or print a clean statement.'
+        'Open "Reports Center" from the Sidebar — the bilingual English & Urdu header displays clean navigation across all 15 reports.',
+        'Pick any permitted report tab (or dropdown on mobile) and filter by Today, Last 7 Days, This Month, Last Month, or Custom From/To dates.',
+        'Use Search to narrow by customer, invoice, item, or category, then tap "Export CSV" or "Print" for clean output.'
       ]
     },
     example: {
-      ur: 'مثال: پورے مہینے کی اخراجات یا ایزی لوڈ خریداری رپورٹ ایک کلک پر PDF میں ڈاؤن لوڈ کریں۔',
-      roman_ur: 'Misal: Pooray mahinay ki Expenses ya EasyLoad Purchase report ek click par PDF mein download karein.',
-      en: 'Example: Filter by the current month and export your Expense or EasyLoad Purchase report to PDF.'
+      ur: 'مثال: "Expense & Income Report" میں شاپ کیش، بیک کیش اور دونوں کے مجموعی (Merged) اخراجات یوزر کے حساب سے دیکھ کر ایک کلک پر CSV یا Print نکالیں۔',
+      roman_ur: 'Misal: "Expense & Income Report" mein Shop Cash, Back Cash aur Merged total user-wise dekh kar ek click mein CSV download ya Print nikal lein.',
+      en: 'Example: Open "Expense & Income Report" to inspect separate Shop Cash, Back Cash, and Merged totals user-by-user, then export CSV or Print in 1 tap.'
     },
     actionLabel: {
       ur: 'رپورٹس سینٹر کھولیں ←',
@@ -1325,38 +1350,41 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
       roman_ur: 'Google Drive Receipt Vault kaise use karein?',
       en: 'How to use Google Drive Receipt Vault?'
     },
-    keywords: ['google drive receipt vault', 'google drive vault', 'receipt vault', 'backup', 'google drive', 'vault', 'restore', 'cloud backup', 'بیک اپ', 'گوگل ڈرائیو', 'رسید والٹ'],
+    keywords: ['google drive receipt vault', 'google drive vault', 'receipt vault', 'google drive', 'vault', 'screenshot', 'receipt', 'add category', 'sub category', 'subcategory', 'loan repayment', 'akhuwat', 'kashf', 'halan', 'date picker', 'گوگل ڈرائیو', 'رسید والٹ', 'کیٹیگری', 'سب کیٹیگری', 'قرض ادائیگی'],
     title: {
-      ur: 'گوگل ڈرائیو والٹ اور ڈیٹا بیک اپ کا طریقہ',
-      roman_ur: 'Google Drive Vault aur Data Backup Lene ka Tareeqa',
-      en: 'How to Back Up & Restore Data with Google Drive Vault'
+      ur: '15GB گوگل ڈرائیو رسید والٹ (کیٹیگری، سب کیٹیگری اور ڈیٹ فلٹر)',
+      roman_ur: '15GB Google Drive Receipt Vault (Main & Sub-Category, Date Filter & Zoom)',
+      en: 'How to Use 15GB Google Drive Receipt Vault (Categories, Sub-Categories & Date Picker)'
     },
     body: {
-      ur: 'اپنی دکان کا مکمل ریکارڈ انکرپٹڈ بیک اپ کی صورت میں اپنی ذاتی گوگل ڈرائیو یا فائل میں محفوظ رکھیں۔',
-      roman_ur: 'Apni dukan ka mukammal record encrypted backup ki soorat mein apni Google Drive ya file mein mehfooz rakhein.',
-      en: 'Keep your shop records safe by creating encrypted backups to your Google Drive or local backup files.'
+      ur: 'اپنے ذاتی 15GB گوگل ڈرائیو میں جاز کیش سینڈنگ/ریسیونگ، بل ادائیگی، ایزی لوڈ اور قرض ادائیگی (Loan Repayment) کے اسکرین شاٹس محفوظ کریں — ایک ہی یونیفائیڈ "+ Add Category / Sub" پینل سے نئی مین کیٹیگری یا کسی بھی کیٹیگری کے اندر سب کیٹیگری (جیسے نئے بینک نام) شامل کریں۔',
+      roman_ur: 'Apne zati 15GB Google Drive mein JazzCash Sending/Receiving, Bill Payment, EasyLoad aur Loan Repayment ke screenshots mehfooz karein — ek hi "+ Add Category / Sub" panel se nayi Main Category ya kisi bhi maujooda category ke andar Sub-Category (jaise naye banks) add karein.',
+      en: 'Store payment, bill, EasyLoad, and Loan Repayment screenshots in your own 15GB Google Drive with unified Main Category & Sub-Category creation, clear date picker filtering, offline upload queue, and Lightbox zoom.'
     },
     steps: {
       ur: [
-        'سائیڈ بار سے "Google Drive Vault" اسکرین کھولیں۔',
-        'اپنا گوگل اکاؤنٹ کنیکٹ کریں یا لوکل بیک اپ آپشن استعمال کریں۔',
-        '"Backup Now" دبا کر اپنی دکان کا تازہ ترین ڈیٹا محفوظ کر لیں۔'
+        '"Google Drive Receipt Vault" کھولیں اور ایک بار اپنا گوگل اکاؤنٹ کنیکٹ کریں — تمام اسکرین شاٹس سیدھے آپ کے ذاتی 15GB گوگل ڈرائیو فولڈر میں محفوظ ہوتے ہیں۔',
+        'نئی کیٹیگری یا سب کیٹیگری بنانے کیلئے "+ Add Category / Sub" دبائیں: "Main Category" سے نئی مین کیٹیگری بنائیں، یا "Sub-Category" منتخب کر کے کسی بھی پہلے سے موجود کیٹیگری (مثلاً Loan Repayment، Bill Payment، Sending، وغیرہ) کے اندر نئی سب کیٹیگری یا بینک کا نام شامل کریں۔',
+        'Upload Receipt میں تصویر منتخب کریں، کیٹیگری اور سب کیٹیگری (مثلاً Loan Repayment میں Akhuwat/Kashf/Halan یا اپنا بینک)، پارٹی نام، رقم اور تاریخ (Date Picker میں تاریخ صاف نظر آتی ہے) درج کر کے اپلوڈ کریں۔',
+        'اوپر فلٹر بار میں واضح Date Picker (تاریخ منتخب کریں یا Clear Date کریں)، کیٹیگری/سب کیٹیگری فلٹرز، سرچ اور 1x/2x/3x/List ویو یا فل اسکرین زوم (Lightbox) استعمال کریں۔'
       ],
       roman_ur: [
-        'Sidebar se "Google Drive Vault" screen kholein.',
-        'Apna Google account connect karein ya local backup file download karein.',
-        '"Backup Now" par click kar ke apni dukan ka taza tareen data mehfooz kar lein.'
+        '"Google Drive Receipt Vault" kholein aur apna Google account connect karein — tamam screenshots seedhay aap ke zati 15GB Google Drive mein save hote hain.',
+        '"+ Add Category / Sub" button dabayein: "Main Category" tab se nayi main category banayein, ya "Sub-Category" tab select kar ke kisi bhi maujooda/nayi category (maslan Loan Repayment mein naye banks, ya Bill Payment / Sending / Other) ke andar sub-category add karein.',
+        'Upload Receipt mein screenshot select karein, Category aur Sub-Category chunein, Party Name, Amount aur Date (Date Picker mein saaf formatted date nazar aati hai) darj kar ke upload karein — net na ho to offline queue mein save ho kar baad mein auto-upload ho jata hai.',
+        'Filter bar mein Date Picker (tap kar ke date chunein ya Clear Date karein), Category/Sub-Category chips, Search aur 1x/2x/3x/List view + Fullscreen Lightbox zoom use karein.'
       ],
       en: [
-        'Open "Google Drive Vault" from the Sidebar.',
-        'Connect your Google account or use the local backup export option.',
-        'Tap "Backup Now" to save an encrypted snapshot of your shop data.'
+        'Open "Google Drive Receipt Vault" and connect your Google account once — screenshots upload privately to your own 15GB Google Drive folder.',
+        'Tap "+ Add Category / Sub" in the Filter Bar or Upload Modal: use "Main Category" to add a new category, or switch to "Sub-Category", pick any existing/custom parent category (such as Loan Repayment, Bill Payment, Sending, etc.), and add custom sub-categories or bank names in one place.',
+        'When uploading, choose the screenshot, Category & Sub-Category, Party Name, Amount, and Transaction Date (displayed clearly inside the Date Picker box with calendar icon).',
+        'Filter receipts anytime using the clear formatted Date Picker, Category & Sub-Category buttons, Search bar, and 1x/2x/3x/List layouts with Fullscreen Lightbox zoom.'
       ]
     },
     example: {
-      ur: 'مثال: روزانہ شام کو دکان بند کرتے وقت ایک کلک سے گوگل ڈرائیو بیک اپ اپ ڈیٹ کر لیں۔',
-      roman_ur: 'Misal: Rozana shaam ko dukan band karte waqt ek click se Google Drive backup update kar lein.',
-      en: 'Example: Tap Backup Now at closing time each evening so your latest ledger is always backed up.'
+      ur: 'مثال: Loan Repayment میں "NRSP Bank" شامل کرنا ہو تو "+ Add Category / Sub" کھولیں → Sub-Category چنیں → Parent Category میں Loan Repayment منتخب کر کے "NRSP" لکھ کر Add کریں۔ اب اپلوڈ اور فلٹر دونوں میں NRSP فوراً دستیاب ہوگا۔',
+      roman_ur: 'Misal: Loan Repayment mein "NRSP Bank" ya Bill Payment mein "LESCO" add karna ho → "+ Add Category / Sub" kholein → "Sub-Category" tab chunein → Parent Category select kar ke naam likhein aur Add dabayein. Upload aur Filter dono mein foran show hoga.',
+      en: 'Example: To add "NRSP" under Loan Repayment or "LESCO" under Bill Payment → Tap "+ Add Category / Sub" → switch to "Sub-Category" → pick the Parent Category, type the name, and tap Add. It immediately appears in both Upload and Filter bars.'
     },
     actionLabel: {
       ur: 'گوگل ڈرائیو والٹ کھولیں ←',
@@ -1378,43 +1406,96 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
       roman_ur: 'Dashboard kaise use karein?',
       en: 'How to use Dashboard?'
     },
-    keywords: ['dashboard', 'home screen', 'main screen', 'overview', 'ڈیش بورڈ', 'مین اسکرین'],
+    keywords: ['dashboard', 'home screen', 'main screen', 'overview', 'dashboard mode', 'ڈیش بورڈ', 'مین اسکرین'],
     title: {
-      ur: 'ڈیش بورڈ (روزانہ دکان کا خلاصہ) استعمال کرنے کا طریقہ',
-      roman_ur: 'Dashboard (Dukan ka Live Khulasa) Use Karne ka Tareeqa',
-      en: 'How to Use the Shop Dashboard'
+      ur: 'ڈیش بورڈ (روزانہ دکان کا خلاصہ اور ڈوئل موڈ) استعمال کرنے کا طریقہ',
+      roman_ur: 'Dashboard (Dukan ka Live Khulasa aur Dual Mode) Use Karne ka Tareeqa',
+      en: 'How to Use the Shop Dashboard (Dual Mode)'
     },
     body: {
-      ur: 'ڈیش بورڈ ایک ہی اسکرین پر آپ کے گلے کا نقد، بیک کیش، کل کی سیل، بچت، باقی ادھار اور اہم الرٹس دکھاتا ہے۔',
-      roman_ur: 'Dashboard ek hi screen par aap ke gallay ka cash, back cash, kal ki sale, bachat, baqi udhar aur aham alerts dikhata hai.',
-      en: 'The Dashboard gives you a live overview of counter cash, back cash, yesterday’s calculated sale, net bachat, pending khata, and alerts in one place.'
+      ur: 'ڈیش بورڈ دو موڈز سپورٹ کرتا ہے: (1) JazzCash & Karyana موڈ — گلہ کیش، بیک کیش، ایزی لوڈ و کمیشن اور بچت، اور (2) Inventory موڈ — روزانہ و ماہانہ انوینٹری سیل، آٹو منافع %، اسٹاک مالیت اور ایکسپائری الرٹس۔',
+      roman_ur: 'Dashboard 2 modes support karta hai: (1) JazzCash & Karyana Mode — Galla Cash, Back Cash, EasyLoad & Commission, aur (2) Inventory Mode — Daily/Monthly Inventory Sale, Automatic Profit %, Stock Value aur Expiry Alerts.',
+      en: 'The Dashboard supports Dual Mode: (1) JazzCash & Karyana Mode for counter cash, back cash, and EasyLoad, and (2) Inventory Mode for POS sales, automatic dynamic Profit %, stock valuation, and expiry alerts.'
     },
     steps: {
       ur: [
-        'سائیڈ بار سے "Dashboard" کھولیں اور اوپر سے مطلوبہ تاریخ منتخب کریں۔',
-        'کارڈز پر کلک کر کے شاپ کیش، بیک کیش، کسٹمر ادھار اور ہول سیلر بقایا کا فوری خلاصہ دیکھیں۔',
-        'کسی بھی الرٹ (کم اسٹاک یا ریمائنڈر) پر کلک کر کے سیدھا اسی اسکرین پر چلے جائیں۔'
+        'سائیڈ بار سے "Dashboard" کھولیں اور اوپر سے آج یا کسی بھی پرانی تاریخ کا انتخاب کریں۔',
+        'اگر آپ کی دکان انوینٹری/اسٹاک پر فوکس کرتی ہے تو ڈیش بورڈ یا شاپ سیٹ اپ سے Inventory Mode منتخب کریں جہاں ہر روز سیل کے مطابق اصل منافع % خودکار بدلتا ہے۔',
+        'کسی بھی سمری کارڈ، کم اسٹاک، ایکسپائری یا ریمائنڈر الرٹ پر کلک کر کے سیدھا اسی اسکرین پر چلے جائیں۔'
       ],
       roman_ur: [
         'Sidebar se "Dashboard" kholein aur upar se aaj ya kisi bhi purani tareekh ka intekhab karein.',
-        'Live cards par Shop Cash, Back Cash, Calculated Sale, Bachat aur pending udhar ka khulasa dekhein.',
-        'Kisi bhi Low Stock ya Reminder card par tap kar ke seedha us screen par chale jayein.'
+        'JazzCash & Karyana Mode mein Shop Cash, Back Cash, EasyLoad aur Bachat dekhein — ya Inventory Mode mein rozana POS sale, automatic Profit % (Sale − Purchase farq), Stock Value aur Expiry alerts dekhein.',
+        'Kisi bhi Low Stock, Expiry ya Reminder card par tap kar ke seedha us screen par chale jayein.'
       ],
       en: [
-        'Open "Dashboard" from the Sidebar and pick today or any date at the top.',
-        'Review live cards for Shop Cash, Back Cash, Calculated Sale, Net Bachat, and pending Khata.',
-        'Tap any summary or alert card to jump straight into that module.'
+        'Open "Dashboard" from the Sidebar and select today or any past date at the top.',
+        'View JazzCash & Karyana cards (Shop Cash, Back Cash, EasyLoad, Bachat) or switch to Inventory Mode for live POS sales, automatic Profit %, stock valuation, and expiry alerts.',
+        'Tap any summary or alert card to jump directly into that module.'
       ]
     },
     example: {
-      ur: 'مثال: صبح دکان کھولتے ہی ڈیش بورڈ پر کل کی کلوزنگ سیل، بچت اور آج کے پینڈنگ ریمائنڈرز ایک نظر میں دیکھیں۔',
-      roman_ur: 'Misal: Subah dukan kholte hi Dashboard par kal ki closing sale, bachat aur aaj ke pending reminders ek nazar mein dekhein.',
-      en: 'Example: Check Dashboard first thing in the morning to see yesterday’s net bachat, closing galla, and due reminders at a glance.'
+      ur: 'مثال: صبح دکان کھولتے ہی ڈیش بورڈ پر کل کی سیل، خودکار منافع فیصد، باقی ادھار اور پینڈنگ ریمائنڈرز ایک نظر میں دیکھیں۔',
+      roman_ur: 'Misal: Subah dukan kholte hi Dashboard par kal ki sale, automatic bachat %, baqi udhar aur pending reminders ek nazar mein dekhein.',
+      en: 'Example: Check Dashboard each morning to inspect sales, automatic profit %, pending khata, stock alerts, and due reminders at a glance.'
     },
     actionLabel: {
       ur: 'ڈیش بورڈ کھولیں ←',
       roman_ur: 'Dashboard Kholein →',
       en: 'Open Dashboard →'
+    }
+  },
+  {
+    id: 'guide_inventory_dashboard',
+    moduleId: 'dashboard',
+    actionView: 'dashboard',
+    sidebarLabel: {
+      ur: 'انوینٹری ڈیش بورڈ اور آٹو منافع %',
+      roman_ur: 'Inventory Dashboard & Auto Profit %',
+      en: 'Inventory Dashboard & Auto Profit %'
+    },
+    howToQuery: {
+      ur: 'انوینٹری ڈیش بورڈ اور خودکار منافع فیصد (%) کیسے کام کرتا ہے؟',
+      roman_ur: 'Inventory Dashboard aur automatic profit % kaise kaam karta hai?',
+      en: 'How does Inventory Dashboard & automatic profit % work?'
+    },
+    keywords: ['inventory dashboard', 'inventory mode', 'inventory profit', 'auto profit', 'profit percentage', 'profit margin', 'purchase rate', 'sale rate', 'expiry alert', 'near expiry', 'stock valuation', 'انوینٹری ڈیش بورڈ', 'انوینٹری منافع', 'منافع فیصد', 'ایکسپائری'],
+    title: {
+      ur: 'انوینٹری ڈیش بورڈ اور خودکار روزانہ منافع فیصد (%) کا طریقہ',
+      roman_ur: 'Inventory Dashboard aur Automatic Daily Profit % ka Tareeqa',
+      en: 'How Inventory Dashboard & Dynamic Automatic Profit % Works'
+    },
+    body: {
+      ur: 'انوینٹری موڈ میں منافع کوئی فکس 25% نہیں ہوتا — ہر آئٹم کا منافع اس کے سیل ریٹ اور پرچیز ریٹ کے اصل فرق (ڈسکاؤنٹ، واپسی اور نقصان نکال کر) سے نکلتا ہے اور روزانہ سیل کے مطابق منافع فیصد (%) خودکار طور پر بدلتا ہے۔',
+      roman_ur: 'Inventory Mode mein profit koi fix 25% nahi hota — har item ki asal bachat uske Sale Rate aur Purchase Rate ke farq (discounts, returns aur damage minus kar ke) se nikalti hai, aur rozana sale ke hisab se Profit % khud-ba-khud calculate aur update hota hai.',
+      en: 'Inventory Mode never uses a fixed 25% markup — profit is computed directly from actual Sale Rate minus Purchase Rate (less discounts, customer returns, and damage loss), with the daily & monthly profit percentage updating automatically.'
+    },
+    steps: {
+      ur: [
+        'پرائس لسٹ / اسٹاک میں ہر آئٹم کا درست Purchase Rate (خریداری ریٹ)، Sale Rate (فروخت ریٹ)، Min Stock اور ضرورت ہو تو Expiry Date درج کریں۔',
+        'جب POS کاؤنٹر سے سیل ہوتی ہے تو انوینٹری ڈیش بورڈ خودکار طور پر Net Sales، اصل Profit (روپے) اور اس دن کا درست Profit % (Profit ÷ Net Sales × 100) دکھاتا ہے۔',
+        'ڈیش بورڈ پر ایک ہی نظر میں 30 دن کا سیل/منافع ٹرینڈ، ٹاپ سیلنگ آئٹمز، کیٹیگری شیئر، کل اسٹاک مالیت (Cost vs Retail)، کم اسٹاک اور ایکسپائری الرٹس چیک کریں۔'
+      ],
+      roman_ur: [
+        'Items Price List / Stock mein har item ka sahi Purchase Rate (khareed rate), Sale Rate (farokht rate), Min Stock aur agar zaroori ho to Expiry Date save karein.',
+        'POS Counter par sale hone par Inventory Dashboard khud-ba-khud Net Sales, asal Bachat (Rs.) aur us din ka automatic Profit % (Profit ÷ Net Sales × 100) ek sath dikhata hai.',
+        'Ek hi screen par 30-Day Sales & Profit trend, Top Products, Category breakdown, Stock Cost vs Retail Value, Low/Out-of-Stock aur Expired / Near-Expiry alerts dekhein.'
+      ],
+      en: [
+        'Set each product’s real Purchase Rate, Sale Rate, Min Stock, and optional Expiry Date in Items Price List / Bottle Stock.',
+        'Every POS sale automatically updates Net Sales, real Net Profit (Rs.), and the dynamic Profit % (Profit ÷ Net Sales × 100) for both Today and This Month.',
+        'Monitor 30-day sales/profit trends, Top Products, Cost vs Retail stock valuation, Low/Out-of-Stock items, and Expired / Near-Expiry warnings on one dashboard.'
+      ]
+    },
+    example: {
+      ur: 'مثال: اگر آج Rs. 200 کی سیل پر Rs. 50 بچت ہوئی تو ڈیش بورڈ خودکار "25% of Rs. 200: Rs. 50" دکھائے گا؛ اگر اگلے دن Rs. 1,000 کی سیل پر Rs. 100 بچت ہو تو خودکار "10% of Rs. 1,000: Rs. 100" دکھائے گا۔',
+      roman_ur: 'Misal: Agar aaj Rs. 200 ki sale par Rs. 50 bachat hui to khud-ba-khud "25% of Rs. 200: Rs. 50" show hoga; agar kal Rs. 1,000 ki sale par Rs. 100 bachay to automatic "10% of Rs. 1,000: Rs. 100" show hoga — koi fix percentage nahi!',
+      en: 'Example: If today’s Net Sales are Rs. 200 with Rs. 50 profit, it shows "25% of Rs. 200: Rs. 50". Tomorrow if Net Sales are Rs. 1,000 with Rs. 100 profit, it automatically adjusts to "10% of Rs. 1,000: Rs. 100".'
+    },
+    actionLabel: {
+      ur: 'انوینٹری ڈیش بورڈ کھولیں ←',
+      roman_ur: 'Inventory Dashboard Kholein →',
+      en: 'Open Inventory Dashboard →'
     }
   },
   {
@@ -1747,6 +1828,7 @@ export const WORKFLOW_GUIDES: WorkflowGuideEntry[] = [
 export const SIDEBAR_HOWTO_ORDER: string[] = [
   'onboarding_start',
   'guide_dashboard',
+  'guide_inventory_dashboard',
   'guide_cash_book',
   'guide_back_cash',
   'guide_expenses',

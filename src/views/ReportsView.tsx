@@ -860,15 +860,21 @@ export const ReportsView: React.FC = () => {
               <ArrowLeft className="w-4 h-4" />
               <span>Back</span>
             </button>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <FileBarChart2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
-                  Reports Center (رپورٹس سینٹر)
+            <div className="min-w-0 flex-1">
+              <div className="flex items-start sm:items-center gap-2">
+                <FileBarChart2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
+                <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight leading-snug flex items-baseline gap-x-2 gap-y-0.5 flex-wrap">
+                  <span>Reports Center</span>
+                  <span
+                    dir="rtl"
+                    className="text-sm sm:text-base font-bold text-emerald-700"
+                  >
+                    رپورٹس سینٹر
+                  </span>
                 </h1>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5 truncate">
-                {shopTitle} · {permittedTabs.length} offline reports · 0 extra server reads
+              <p className="text-xs text-slate-500 mt-0.5 leading-snug">
+                {shopTitle} · {permittedTabs.length} offline reports
               </p>
             </div>
           </div>

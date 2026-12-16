@@ -211,5 +211,64 @@ export const USER_GUIDE_KARYANA_PACK: GuideChapter[] = [
     ],
     keywords: ['stock', 'bottle', 'crate', 'inventory', 'low stock', 'out of stock', 'khatam', 'maal', 'stock value'],
     addedInVersion: '18.0.0'
+  },
+  {
+    id: 'inventory_dashboard',
+    moduleId: 'dashboard',
+    order: 15.5,
+    group: 'inventory',
+    categories: ['all', 'karyana', 'wholesale'],
+    roles: ['admin', 'manager'],
+    actionView: 'dashboard',
+    titleEn: 'Inventory Dashboard & Automatic Daily Profit % (Sale − Purchase)',
+    titleUr: 'انوینٹری ڈیش بورڈ اور خودکار روزانہ منافع فیصد (سیل − خریداری)',
+    summaryEn:
+      'Dedicated Inventory Mode dashboard showing Net Sales, real automatic Profit % computed strictly from Sale Rate minus Purchase Rate (never a fixed 25%), Cost vs Retail Stock Valuation, 30-Day Sales & Profit trends, Top Products, Low/Out-of-Stock items, and Expired / Near-Expiry alerts.',
+    summaryUr:
+      'انوینٹری موڈ ڈیش بورڈ جہاں روزانہ و ماہانہ سیل، اصل سیل ریٹ اور پرچیز ریٹ کے فرق سے خودکار بدلنے والا منافع فیصد (%)، اسٹاک لاگت بمقابلہ ریٹیل مالیت، 30 دن کا سیل/منافع ٹرینڈ، ٹاپ آئٹمز، کم اسٹاک اور ایکسپائری الرٹس ایک ہی جگہ نظر آتے ہیں۔',
+    whenToUseEn: 'Use daily for inventory-focused karyana, medical, general, or wholesale shops to measure true profit margin, stock value, and expiry health.',
+    whenToUseUr: 'کریانہ، جنرل اسٹور یا ہول سیل انوینٹری دکان پر روزانہ اصل منافع فیصد، اسٹاک مالیت اور ایکسپائری چیک کرنے کیلئے استعمال کریں۔',
+    steps: [
+      {
+        headingEn: '1. Enter Accurate Purchase Rate, Sale Rate & Optional Expiry Date',
+        headingUr: '1. ہر آئٹم کا درست پرچیز ریٹ، سیل ریٹ اور ایکسپائری درج کریں',
+        detailEn: 'In Items Price List / Bottle Stock, save each product’s real Purchase Rate, Sale Rate, Min Stock level, and Expiry Date (if applicable).',
+        detailUr: 'آئٹمز پرائس لسٹ یا اسٹاک میں ہر پروڈکٹ کا اصل Purchase Rate (خریداری ریٹ)، Sale Rate (فروخت ریٹ)، کم از کم اسٹاک اور ضرورت ہو تو Expiry Date محفوظ کریں۔'
+      },
+      {
+        headingEn: '2. Track Real-Time Automatic Profit % (Never Fixed!)',
+        headingUr: '2. روزانہ خودکار منافع فیصد (%) دیکھیں (کوئی فکس % نہیں)',
+        detailEn: 'Every POS bill calculates Net Profit = Net Sales − Net Cost of Goods Sold − Damage Loss, and automatically displays Profit % = (Net Profit ÷ Net Sales) × 100 alongside total sales for each day and month.',
+        detailUr: 'ہر POS بل کے بعد سسٹم خودکار طریقے سے اصل منافع (فروخت − خریداری − نقصان) نکالتا ہے اور اس دن کی کل سیل کے حساب سے درست % خودکار اپ ڈیٹ کر کے دکھاتا ہے۔'
+      },
+      {
+        headingEn: '3. Monitor Stock Valuation, Low Stock, Expiry & 30-Day Trends',
+        headingUr: '3. اسٹاک مالیت، کم اسٹاک، ایکسپائری اور 30 دن کے ٹرینڈز چیک کریں',
+        detailEn: 'Inspect Total Cost Value vs Retail Value, Potential Stock Profit, Out/Low-Stock lists, Expired & Near-Expiry warnings, Top Selling Products, and Customer Recovery vs Wholesaler Payables.',
+        detailUr: 'کل اسٹاک کی خریداری مالیت بمقابلہ فروخت مالیت، متوقع منافع، ختم/کم اسٹاک، ایکسپائر یا جلد ایکسپائر ہونے والے آئٹمز اور 30 دن کا گراف ایک ہی اسکرین پر دیکھیں۔'
+      }
+    ],
+    exampleEn:
+      'Example: On Day 1 you sell items worth Rs. 200 (cost Rs. 150) → Profit = Rs. 50 and Dashboard automatically shows "25% of Rs. 200: Rs. 50". On Day 2 you sell items worth Rs. 1,000 (cost Rs. 900) → Profit = Rs. 100 and Dashboard automatically updates to "10% of Rs. 1,000: Rs. 100".',
+    exampleUr:
+      'مثال: پہلے دن Rs. 200 کی سیل ہوئی (خریداری Rs. 150) → اصل بچت Rs. 50 بنی اور ڈیش بورڈ خودکار "25% of Rs. 200: Rs. 50" دکھائے گا۔ اگلے دن Rs. 1,000 کی سیل ہوئی (خریداری Rs. 900) → بچت Rs. 100 بنی اور خودکار "10% of Rs. 1,000: Rs. 100" نظر آئے گا۔',
+    tipsEn: 'You can ask the AI Assistant "Inventory profit aur percentage batao" or "Expired items dikhao" anytime for an instant offline check.',
+    tipsUr: 'کسی بھی وقت AI اسسٹنٹ سے "انوینٹری منافع اور فیصد بتاؤ" یا "ایکسپائر آئٹمز دکھاؤ" پوچھ کر فوری آف لائن خلاصہ حاصل کریں۔',
+    faqs: [
+      {
+        qEn: 'Is Inventory Profit fixed at 25%?',
+        qUr: 'کیا انوینٹری کا منافع 25% پر فکس ہوتا ہے؟',
+        aEn: 'No! Profit is never fixed. It is calculated strictly from the real difference between Sale Rate and Purchase Rate (minus discounts, customer returns, and damage loss), and the daily/monthly % adjusts automatically every day.',
+        aUr: 'بالکل نہیں! منافع کبھی فکس نہیں ہوتا بلکہ ہر آئٹم کے سیل ریٹ اور پرچیز ریٹ کے اصل فرق سے نکلتا ہے اور روزانہ سیل و بچت کے حساب سے فیصد خودکار بدلتا رہتا ہے۔'
+      },
+      {
+        qEn: 'How do I switch between JazzCash/Karyana Mode and Inventory Mode?',
+        qUr: 'جاز کیش/کریانہ موڈ اور انوینٹری موڈ کے درمیان کیسے بدلیں؟',
+        aEn: 'Shop Admin can switch Dashboard Mode anytime from the Dashboard mode toggle or Shop Profile setup without losing any existing records.',
+        aUr: 'شاپ ایڈمن کسی بھی وقت ڈیش بورڈ یا شاپ پروفائل سے موڈ تبدیل کر سکتا ہے — آپ کا کوئی بھی پرانا ریکارڈ ضائع نہیں ہوتا۔'
+      }
+    ],
+    keywords: ['inventory dashboard', 'inventory mode', 'auto profit', 'profit percentage', 'sale minus purchase', 'margin', 'expiry', 'near expiry', 'stock valuation', 'انوینٹری ڈیش بورڈ', 'منافع فیصد', 'ایکسپائری'],
+    addedInVersion: '18.9.0'
   }
 ];

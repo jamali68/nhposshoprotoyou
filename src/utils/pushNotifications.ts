@@ -16,7 +16,7 @@ import { superAdminService } from '../superadmin/superAdminService';
 
 export type PushTargetRole = 'all' | 'admin' | 'staff';
 export type TargetScopeType = 'ALL_SHOPS' | 'GEO' | 'SPECIFIC_SHOP';
-export type PopupCampaignType = 'event_greeting' | 'private_ad' | 'announcement';
+export type PopupCampaignType = 'event_greeting' | 'private_ad' | 'announcement' | 'fullscreen_ad';
 export type PopupThemePreset = 'emerald' | 'gold' | 'pakistan' | 'indigo' | 'rose';
 export type PopupShowFrequency = 'once' | 'daily';
 
@@ -132,6 +132,16 @@ export const EVENT_CAMPAIGN_PRESETS: CampaignTemplatePreset[] = [
     campaignType: 'private_ad',
     title: '🔥 Special Wholesale & Shop Offer!',
     body: 'Apne ilaqay ke shops ke liye khaas offer! Mazeed maloomat aur booking ke liye neeche diye gaye button par click karein.'
+  },
+  {
+    id: 'fullscreen_ad',
+    label: 'Full Screen Ad (85%)',
+    emoji: '🖼️',
+    badgeText: '✨ Featured Update',
+    theme: 'indigo',
+    campaignType: 'fullscreen_ad',
+    title: '',
+    body: ''
   }
 ];
 
@@ -140,7 +150,9 @@ const POPUP_ADS_DOC_ID = 'popup_ads';
 const SEEN_PUSH_STORAGE_KEY = 'nh_pos_seen_push_ids_v1';
 const SEEN_POPUP_STORAGE_KEY = 'nh_pos_seen_popup_ads_v1';
 const MAX_HISTORY_ITEMS = 20;
-const MAX_DATA_URL_LENGTH = 120000; // ~90 KB compressed JPEG banner
+const MAX_DATA_URL_LENGTH = 720000; // ~530 KB binary HD image payload
+const PREFERRED_HD_DATA_URL_LENGTH = 440000; // Optimal crisp HD size so active + latest fit safely in 1MB Firestore doc
+const SAFE_FIRESTORE_DOC_BYTES = 860000;
 const MAX_DELIVERY_AGE_MS = 72 * 60 * 60 * 1000; // 72 hours for auto-push delivery
 
 /**
@@ -182,11 +194,72 @@ export function sanitizeCampaignCtaUrl(raw?: string): string {
   return '';
 }
 
+function estimateByteSize(obj: unknown): number {
+  try {
+    const json = JSON.stringify(obj);
+    return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(json).length : json.length;
+  } catch {
+    return 0;
+  }
+}
+
+function fitPushDocWithinFirestoreLimit(
+  latestNotification: RichPushNotification | null,
+  history: RichPushNotification[]
+): PushBroadcastDoc {
+  const nextHistory = history.map(item => ({ ...item }));
+  const payload: PushBroadcastDoc = {
+    latestNotification,
+    history: nextHistory,
+    updatedAt: Date.now()
+  };
+
+  // Strip inline base64 images from oldest history entries first if doc approaches Firestore 1MB limit
+  for (let i = nextHistory.length - 1; i >= 0 && estimateByteSize(payload) > SAFE_FIRESTORE_DOC_BYTES; i--) {
+    if (nextHistory[i].imageUrl && nextHistory[i].imageUrl!.startsWith('data:')) {
+      delete nextHistory[i].imageUrl;
+    }
+  }
+  return payload;
+}
+
+function fitPopupDocWithinFirestoreLimit(
+  activeCampaign: PopupAdCampaign | null,
+  history: PopupAdCampaign[]
+): PopupAdsDoc {
+  const nextHistory = history.map(item => ({ ...item }));
+  const payload: PopupAdsDoc = {
+    activeCampaign,
+    history: nextHistory,
+    updatedAt: Date.now()
+  };
+
+  // Preserve activeCampaign's full HD image; trim older inactive base64 posters first if doc approaches 1MB limit
+  for (let i = nextHistory.length - 1; i >= 0 && estimateByteSize(payload) > SAFE_FIRESTORE_DOC_BYTES; i--) {
+    const isCurrentActive = Boolean(activeCampaign && nextHistory[i].id === activeCampaign.id);
+    if (!isCurrentActive && nextHistory[i].imageUrl && nextHistory[i].imageUrl!.startsWith('data:')) {
+      delete nextHistory[i].imageUrl;
+    }
+  }
+  // If single active HD image is > 440 KB and duplicated in history[0], keep activeCampaign untouched and drop duplicate in history
+  if (estimateByteSize(payload) > SAFE_FIRESTORE_DOC_BYTES && activeCampaign) {
+    const idx = nextHistory.findIndex(item => item.id === activeCampaign.id);
+    if (idx >= 0 && nextHistory[idx].imageUrl && nextHistory[idx].imageUrl!.startsWith('data:')) {
+      delete nextHistory[idx].imageUrl;
+    }
+  }
+  return payload;
+}
+
 /**
- * Compresses an uploaded banner picture into a crisp, lightweight 16:9 / 2:1 JPEG data URL
- * suitable for Android BigPictureStyle push notifications and Private Popup Ad modals.
+ * Compresses an uploaded banner or full-screen poster in crisp HD resolution (portrait or landscape)
+ * with WebP/JPEG high-quality encoding while staying safely within Firestore limits.
  */
-export function compressNotificationBannerFile(file: File): Promise<string> {
+export function compressNotificationBannerFile(
+  file: File,
+  options?: { hd?: boolean }
+): Promise<string> {
+  const isHd = options?.hd !== false;
   return new Promise((resolve, reject) => {
     if (!file || !file.type.startsWith('image/')) {
       reject(new Error('Please select a valid PNG, JPG, or WebP image file.'));
@@ -195,44 +268,94 @@ export function compressNotificationBannerFile(file: File): Promise<string> {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Failed to read image file.'));
     reader.onload = () => {
+      const rawDataUrl = String(reader.result || '');
       const img = new Image();
       img.onerror = () => reject(new Error('Unable to decode selected image.'));
       img.onload = () => {
         try {
-          const maxW = 640;
-          const maxH = 360;
-          let targetW = img.width || maxW;
-          let targetH = img.height || maxH;
-          const ratio = Math.min(maxW / targetW, maxH / targetH, 1);
-          targetW = Math.max(1, Math.round(targetW * ratio));
-          targetH = Math.max(1, Math.round(targetH * ratio));
+          const origW = img.naturalWidth || img.width || 1080;
+          const origH = img.naturalHeight || img.height || 1080;
 
-          const canvas = document.createElement('canvas');
-          canvas.width = targetW;
-          canvas.height = targetH;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            reject(new Error('Canvas context unavailable.'));
+          // If original uploaded image is already clean HD and compact enough, preserve exact original quality
+          if (
+            isHd &&
+            /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(rawDataUrl) &&
+            rawDataUrl.length <= PREFERRED_HD_DATA_URL_LENGTH &&
+            Math.max(origW, origH) <= 2400
+          ) {
+            resolve(rawDataUrl);
             return;
           }
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, targetW, targetH);
-          ctx.drawImage(img, 0, 0, targetW, targetH);
 
-          const qualities = [0.78, 0.65, 0.52, 0.4];
-          for (const q of qualities) {
-            const dataUrl = canvas.toDataURL('image/jpeg', q);
-            if (dataUrl.length <= MAX_DATA_URL_LENGTH) {
-              resolve(dataUrl);
+          const renderEncoded = (maxLongSide: number, maxAllowedLen: number): string | null => {
+            const scale = Math.min(maxLongSide / Math.max(origW, origH), 1);
+            const targetW = Math.max(1, Math.round(origW * scale));
+            const targetH = Math.max(1, Math.round(origH * scale));
+
+            const canvas = document.createElement('canvas');
+            canvas.width = targetW;
+            canvas.height = targetH;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return null;
+
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.fillStyle = '#090d16';
+            ctx.fillRect(0, 0, targetW, targetH);
+            ctx.drawImage(img, 0, 0, targetW, targetH);
+
+            const formats: Array<{ mime: string; qualities: number[] }> = [
+              { mime: 'image/webp', qualities: [0.92, 0.88, 0.83, 0.76, 0.68] },
+              { mime: 'image/jpeg', qualities: [0.92, 0.87, 0.81, 0.74, 0.66] }
+            ];
+
+            for (const fmt of formats) {
+              for (const q of fmt.qualities) {
+                const out = canvas.toDataURL(fmt.mime, q);
+                if (fmt.mime === 'image/webp' && !out.startsWith('data:image/webp')) {
+                  break; // Browser doesn't support WebP encoding, skip to JPEG
+                }
+                if (out.length <= maxAllowedLen) {
+                  return out;
+                }
+              }
+            }
+            return null;
+          };
+
+          const primarySide = isHd ? 1680 : 1200;
+          const primaryLimit = isHd ? PREFERRED_HD_DATA_URL_LENGTH : 320000;
+          const firstPass = renderEncoded(primarySide, primaryLimit);
+          if (firstPass) {
+            resolve(firstPass);
+            return;
+          }
+
+          if (isHd) {
+            const secondPass = renderEncoded(1440, MAX_DATA_URL_LENGTH);
+            if (secondPass) {
+              resolve(secondPass);
+              return;
+            }
+            const thirdPass = renderEncoded(1180, MAX_DATA_URL_LENGTH);
+            if (thirdPass) {
+              resolve(thirdPass);
+              return;
+            }
+          } else {
+            const fallbackPush = renderEncoded(960, 320000);
+            if (fallbackPush) {
+              resolve(fallbackPush);
               return;
             }
           }
-          reject(new Error('Image is too large even after compression. Please pick a simpler image.'));
+
+          reject(new Error('Image is too large even after HD optimization. Please choose an image under 5 MB.'));
         } catch (err: any) {
           reject(new Error(err?.message || 'Image compression failed.'));
         }
       };
-      img.src = String(reader.result || '');
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
   });
@@ -570,12 +693,9 @@ export async function sendSuperAdminPushBroadcast(params: {
     const existing = snap.exists() ? (snap.data() as PushBroadcastDoc) : {};
     const prevHistory = Array.isArray(existing.history) ? existing.history : [];
     const nextHistory = [notification, ...prevHistory].slice(0, MAX_HISTORY_ITEMS);
+    const docPayload = fitPushDocWithinFirestoreLimit(notification, nextHistory);
 
-    await setDoc(ref, {
-      latestNotification: notification,
-      history: nextHistory,
-      updatedAt: Date.now()
-    });
+    await setDoc(ref, docPayload);
 
     return { success: true, notification };
   } catch (err: any) {
@@ -655,19 +775,27 @@ export async function launchSuperAdminPopupAd(params: {
   const gate = verifySuperAdminAuthGate(params.senderEmail);
   if (!gate.ok) return { success: false, error: gate.error };
 
+  const campaignType: PopupCampaignType = params.campaignType || 'private_ad';
   const title = String(params.title || '').trim().slice(0, 120);
   const body = String(params.body || '').trim().slice(0, 750);
-  if (!title || !body) {
-    return { success: false, error: 'Popup Headline and Message are required.' };
-  }
-
   const rawImg = String(params.imageUrl || '').trim();
   const safeImageUrl = sanitizeNotificationImageUrl(rawImg);
+
   if (rawImg && !safeImageUrl) {
     return {
       success: false,
       error: 'Invalid banner image. Please upload a photo or use a valid https:// image link.'
     };
+  }
+  if (campaignType === 'fullscreen_ad') {
+    if (!safeImageUrl && (!title || !body)) {
+      return {
+        success: false,
+        error: 'Full Screen Ad ke liye HD Poster Image upload karein ya Headline & Message likhein.'
+      };
+    }
+  } else if (!title || !body) {
+    return { success: false, error: 'Popup Headline and Message are required.' };
   }
 
   const rawCtaUrl = String(params.ctaUrl || '').trim();
@@ -721,12 +849,9 @@ export async function launchSuperAdminPopupAd(params: {
     const prevHistory = Array.isArray(existing.history) ? existing.history : [];
     const deactivatedPrev = prevHistory.map(item => ({ ...item, active: false }));
     const nextHistory = [campaign, ...deactivatedPrev].slice(0, MAX_HISTORY_ITEMS);
+    const docPayload = fitPopupDocWithinFirestoreLimit(campaign, nextHistory);
 
-    await setDoc(ref, {
-      activeCampaign: campaign,
-      history: nextHistory,
-      updatedAt: now
-    });
+    await setDoc(ref, docPayload);
 
     return { success: true, campaign };
   } catch (err: any) {
@@ -775,20 +900,23 @@ export async function toggleSuperAdminPopupAdActive(
     const data = snap.data() as PopupAdsDoc;
     const prevHistory = Array.isArray(data.history) ? data.history : [];
     let nextActive: PopupAdCampaign | null = null;
+    const prevActiveImg =
+      data.activeCampaign && data.activeCampaign.id === campaignId ? data.activeCampaign.imageUrl : undefined;
     const nextHistory = prevHistory.map(item => {
       if (item.id === campaignId) {
-        const updated = { ...item, active };
+        const updated = {
+          ...item,
+          ...(prevActiveImg && !item.imageUrl ? { imageUrl: prevActiveImg } : {}),
+          active
+        };
         if (active) nextActive = updated;
         return updated;
       }
       return active ? { ...item, active: false } : item;
     });
 
-    await setDoc(ref, {
-      activeCampaign: nextActive,
-      history: nextHistory,
-      updatedAt: Date.now()
-    });
+    const docPayload = fitPopupDocWithinFirestoreLimit(nextActive, nextHistory);
+    await setDoc(ref, docPayload);
     return { success: true, activeCampaign: nextActive, history: nextHistory };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed to update popup status.' };

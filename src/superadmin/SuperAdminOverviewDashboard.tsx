@@ -23,7 +23,9 @@ import {
   CheckCircle2,
   Clock,
   Sliders,
-  Crown
+  Crown,
+  Bot,
+  HeartPulse
 } from 'lucide-react';
 import {
   TenantShopInfo,
@@ -42,6 +44,9 @@ export type SuperAdminSectionTab =
   | 'modules'
   | 'push'
   | 'video_guide'
+  | 'packages_info'
+  | 'ai_bot_learning'
+  | 'billing_health'
   | 'deleted_entries'
   | 'diagnostics'
   | 'analytics'
@@ -362,6 +367,20 @@ export const SuperAdminOverviewDashboard: React.FC<SuperAdminOverviewDashboardPr
       subtitle: 'Free, Basic & Pro pricing and module locks',
       metric: `${stats.totalPaidCount} paid`,
       icon: Sliders
+    },
+    {
+      tab: 'billing_health',
+      title: 'Payments & Store Health',
+      subtitle: 'Payment ledger, WhatsApp receipts & 0-100 health score',
+      metric: `${stats.totalPaidCount} paid`,
+      icon: HeartPulse
+    },
+    {
+      tab: 'ai_bot_learning',
+      title: 'AI Bot Learning & Teach',
+      subtitle: 'Unanswered gaps, pain points & 1-click bot teaching',
+      metric: 'Live Bot Inbox',
+      icon: Bot
     },
     {
       tab: 'quota',

@@ -11,6 +11,7 @@ import {
   Smartphone,
   TrendingUp,
   Wine,
+  Boxes,
   Tags,
   Truck,
   Users,
@@ -79,6 +80,12 @@ import {
   getSmartBotEnabled,
   setSmartBotEnabled
 } from '../core/localSmartAssistant';
+import { DashboardMode } from '../types/pos';
+import {
+  DASHBOARD_MODE_UPDATED_EVENT,
+  resolveDashboardMode,
+  saveLocalDashboardMode
+} from '../core/inventoryDashboardEngine';
 
 const PC_AUTO_OPEN_KEY = 'taj_pos_pc_auto_open';
 
@@ -150,6 +157,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     setActiveView,
     currentUser,
     currentShop,
+    updateShopProfile,
     setShowAdminProfileModal,
     logout,
     setShowWhatsNewModal,
@@ -181,6 +189,37 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   } = usePOS();
 
   const { version: appVersion } = useAppVersion();
+
+  const [dashboardMode, setDashboardMode] = useState<DashboardMode>(() =>
+    resolveDashboardMode(currentShop?.dashboard_mode, currentShop?.id)
+  );
+
+  useEffect(() => {
+    setDashboardMode(resolveDashboardMode(currentShop?.dashboard_mode, currentShop?.id));
+  }, [currentShop?.dashboard_mode, currentShop?.id]);
+
+  useEffect(() => {
+    const onModeChange = () => {
+      setDashboardMode(resolveDashboardMode(currentShop?.dashboard_mode, currentShop?.id));
+    };
+    window.addEventListener(DASHBOARD_MODE_UPDATED_EVENT, onModeChange);
+    return () => window.removeEventListener(DASHBOARD_MODE_UPDATED_EVENT, onModeChange);
+  }, [currentShop?.dashboard_mode, currentShop?.id]);
+
+  const handleQuickSwitchDashboard = (nextMode: DashboardMode) => {
+    setDashboardMode(nextMode);
+    saveLocalDashboardMode(nextMode, currentShop?.id);
+    const canPersistShop =
+      Boolean(currentShop) &&
+      (currentUser?.role === 'admin' ||
+        currentUser?.role === 'super_admin' ||
+        currentUser?.isGoogleUser);
+    if (canPersistShop) {
+      void updateShopProfile({ dashboard_mode: nextMode }).catch(() => {});
+    }
+    setActiveView('dashboard');
+    onClose();
+  };
 
   const [isBackupOpen, setIsBackupOpen] = useState(false);
   const [showSqlImportModal, setShowSqlImportModal] = useState(false);
@@ -475,7 +514,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     { id: 'back_cash', label: 'Back Cash Manager', icon: Building2 },
     { id: 'expenses', label: 'Expenses (اخراجات)', icon: Receipt },
     { id: 'easyload', label: 'Easy Load Ledger', icon: Smartphone },
-    { id: 'bottle_stock', label: 'Bottle Stock', icon: Wine },
+    { id: 'bottle_stock', label: 'POS Stock & Billing', icon: Boxes },
     { id: 'items_price', label: 'Items Price List', icon: Tags },
     { id: 'wholesaler', label: 'Wholesaler Ledger', icon: Truck },
     { id: 'customer', label: 'Customer Ledger', icon: Users },
@@ -551,9 +590,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
       groupLabel: 'Controls & Growth',
       items: [
         { id: 'modules', label: 'Packages & Permissions', icon: Sliders },
+        { id: 'billing_health', label: 'Payments & Health', icon: Receipt },
         { id: 'quota', label: 'Quota & Usage (99%)', icon: Activity },
         { id: 'push', label: 'Geo Push & Popup Ads', icon: Megaphone },
-        { id: 'video_guide', label: 'Video Guide', icon: Video }
+        { id: 'video_guide', label: 'Video Guide', icon: Video },
+        { id: 'packages_info', label: 'Packages Information', icon: Package },
+        { id: 'ai_bot_learning', label: 'AI Bot Learning', icon: Bot }
       ]
     },
     {
@@ -1207,6 +1249,47 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
           </span>
         </div>
 
+        {/* Clear & Prominent Switch Dashboard Control right below Admin Profile */}
+        <div className="px-3 py-2.5 bg-[#111c2e] border-b border-slate-700/50 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-slate-300">
+            <span className="flex items-center gap-1.5">
+              <ArrowLeftRight className="w-3 h-3 text-emerald-400 shrink-0" />
+              <span>Switch Dashboard</span>
+            </span>
+            <span className="text-emerald-300 font-semibold">
+              {dashboardMode === 'inventory' ? 'Inventory POS' : 'JazzCash / Load'}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-900/90 rounded-xl border border-slate-700/70">
+            <button
+              type="button"
+              onClick={() => handleQuickSwitchDashboard('jazz_karyana')}
+              className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                dashboardMode === 'jazz_karyana'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              }`}
+              title="Switch to JazzCash / Karyana Dashboard (Default)"
+            >
+              <Radio className="w-3 h-3 shrink-0" />
+              <span className="truncate">JazzCash</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleQuickSwitchDashboard('inventory')}
+              className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                dashboardMode === 'inventory'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
+              }`}
+              title="Switch to Inventory Management Dashboard"
+            >
+              <Boxes className="w-3 h-3 shrink-0" />
+              <span className="truncate">Inventory</span>
+            </button>
+          </div>
+        </div>
+
         {/* Navigation List */}
         <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-1 scrollbar-thin scrollbar-thumb-slate-700">
           {navItems.map(item => {
@@ -1235,11 +1318,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                 {!isOptionLocked && item.id === 'google_drive_vault' && (
                   <span className="text-[9px] px-1.5 py-0.5 bg-emerald-500/20 text-emerald-300 rounded-full border border-emerald-500/40 font-bold shrink-0">
                     15GB
-                  </span>
-                )}
-                {item.id === 'packages_info' && (
-                  <span className="text-[9px] px-1.5 py-0.5 bg-amber-500/20 text-amber-300 rounded-full border border-amber-500/40 font-bold shrink-0">
-                    Soon
                   </span>
                 )}
                 {isOptionLocked && (

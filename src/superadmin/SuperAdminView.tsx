@@ -41,12 +41,18 @@ import {
   LayoutDashboard,
   ArrowLeftRight,
   LogIn,
-  Video
+  Video,
+  Package,
+  Bot,
+  HeartPulse
 } from 'lucide-react';
 import { SuperAdminPushPanel } from './SuperAdminPushPanel';
 import { SuperAdminDeletedEntriesPanel } from './SuperAdminDeletedEntriesPanel';
 import { SuperAdminUserActivityView } from './SuperAdminUserActivityView';
 import { SuperAdminVideoGuideView } from './SuperAdminVideoGuideView';
+import { SuperAdminPackagesInfoView } from './SuperAdminPackagesInfoView';
+import { SuperAdminAiBotPanel } from './SuperAdminAiBotPanel';
+import { SuperAdminBillingHealthView } from './SuperAdminBillingHealthView';
 import {
   SuperAdminOverviewDashboard,
   SuperAdminSectionTab
@@ -364,6 +370,9 @@ export const SuperAdminView: React.FC = () => {
     'modules',
     'push',
     'video_guide',
+    'packages_info',
+    'ai_bot_learning',
+    'billing_health',
     'deleted_entries',
     'diagnostics',
     'analytics',
@@ -1292,10 +1301,6 @@ export const SuperAdminView: React.FC = () => {
     handleRunDiagnostics();
   }, [isAuthorizedSuperAdmin]);
 
-  if (!isAuthorizedSuperAdmin) {
-    return null;
-  }
-
   const getShopCreatedTimestamp = (shop: TenantShopInfo): number => {
     const raw: unknown = shop.created_at;
     if (typeof raw === 'number' && Number.isFinite(raw)) {
@@ -1427,6 +1432,10 @@ export const SuperAdminView: React.FC = () => {
     if (selectedUsageShopId === 'ALL_SHOPS') return combinedUsageReport;
     return shopUsageRows.find(r => r.shopId === selectedUsageShopId) || combinedUsageReport;
   }, [selectedUsageShopId, shopUsageRows, combinedUsageReport]);
+
+  if (!isAuthorizedSuperAdmin) {
+    return null;
+  }
 
   const handleSaveCalibration = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1784,6 +1793,9 @@ export const SuperAdminView: React.FC = () => {
     modules: 'Packages & Permissions',
     push: 'Geo Push & Popup Ads',
     video_guide: 'Video Guide Manager',
+    packages_info: 'Packages Information',
+    ai_bot_learning: 'AI Bot Learning & Teach',
+    billing_health: 'Payments & Store Health',
     deleted_entries: '90-Day Deleted Archive',
     diagnostics: 'System & Diagnostics',
     analytics: 'Global Audit Logs',
@@ -1861,9 +1873,12 @@ export const SuperAdminView: React.FC = () => {
             { id: 'shops', label: `Stores (${shops.length})`, icon: Building2 },
             { id: 'user_activity', label: 'User Activity', icon: Clock },
             { id: 'modules', label: 'Packages', icon: Lock },
+            { id: 'billing_health', label: 'Payments & Health', icon: HeartPulse },
             { id: 'quota', label: 'Quota', icon: Activity },
             { id: 'push', label: 'Push & Ads', icon: Bell },
             { id: 'video_guide', label: 'Video Guide', icon: Video },
+            { id: 'packages_info', label: 'Packages Info', icon: Package },
+            { id: 'ai_bot_learning', label: 'AI Bot Learn', icon: Bot },
             { id: 'deleted_entries', label: `Deleted (${deletedEntriesCount})`, icon: Trash2 },
             { id: 'analytics', label: 'Audit Logs', icon: Radio },
             { id: 'diagnostics', label: 'Diagnostics', icon: Cpu },
@@ -6410,6 +6425,48 @@ export const SuperAdminView: React.FC = () => {
           isFirebaseMasterVerified={isFirebaseMasterVerified}
           isVerifyingCloudAuth={isVerifyingCloudAuth}
           onVerifyMasterGoogleCloudAuth={handleVerifyMasterGoogleCloudAuth}
+        />
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB 11: PACKAGES INFORMATION (SIM PACKAGES MASTER MANAGER)                */}
+      {/* ========================================================================= */}
+      {activeTab === 'packages_info' && (
+        <SuperAdminPackagesInfoView
+          isFirebaseMasterVerified={isFirebaseMasterVerified}
+          isVerifyingCloudAuth={isVerifyingCloudAuth}
+          onVerifyMasterGoogleCloudAuth={handleVerifyMasterGoogleCloudAuth}
+        />
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB 12: AI BOT LEARNING INBOX & 1-CLICK TEACH BOT                         */}
+      {/* ========================================================================= */}
+      {activeTab === 'ai_bot_learning' && (
+        <SuperAdminAiBotPanel
+          isFirebaseMasterVerified={isFirebaseMasterVerified}
+          isVerifyingCloudAuth={isVerifyingCloudAuth}
+          onVerifyMasterGoogleCloudAuth={handleVerifyMasterGoogleCloudAuth}
+          currentAdminEmail={currentUser?.email || MASTER_EMAIL}
+          shops={shops}
+        />
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB 13: SUBSCRIPTION PAYMENT LEDGER & STORE HEALTH SCORE                  */}
+      {/* ========================================================================= */}
+      {activeTab === 'billing_health' && (
+        <SuperAdminBillingHealthView
+          shops={shops}
+          shopUsageRows={shopUsageRows}
+          moduleConfig={moduleConfig}
+          auditLogs={auditLogs}
+          isFirebaseMasterVerified={isFirebaseMasterVerified}
+          isVerifyingCloudAuth={isVerifyingCloudAuth}
+          onVerifyMasterGoogleCloudAuth={handleVerifyMasterGoogleCloudAuth}
+          currentAdminEmail={currentUser?.email || MASTER_EMAIL}
+          onInspectShop={shop => setInspectShop(shop)}
+          onRefreshPlatformData={loadData}
         />
       )}
 

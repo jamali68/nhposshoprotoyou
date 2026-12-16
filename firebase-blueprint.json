@@ -182,7 +182,8 @@
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
         "network": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[a-z0-9_-]+$" },
         "network_label": { "type": "string", "maxLength": 60 },
-        "category": { "type": "string", "enum": ["hybrid", "internet", "call", "sms", "social", "special"] },
+        "category": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[a-z0-9_-]+$" },
+        "category_label": { "type": "string", "maxLength": 60 },
         "package_name": { "type": "string", "minLength": 1, "maxLength": 140 },
         "price_rs": { "type": "number", "minimum": 0 },
         "load_required_rs": { "type": "number", "minimum": 0 },
@@ -194,6 +195,11 @@
         "on_net_mins": { "type": "string", "maxLength": 80 },
         "off_net_mins": { "type": "string", "maxLength": 80 },
         "sms_allowance": { "type": "string", "maxLength": 80 },
+        "social_data": { "type": "string", "maxLength": 100 },
+        "social_apps": { "type": "array" },
+        "gaming_data": { "type": "string", "maxLength": 100 },
+        "gaming_apps": { "type": "array" },
+        "custom_fields": { "type": "array" },
         "region": { "type": "string", "maxLength": 80 },
         "details_note": { "type": "string", "maxLength": 600 },
         "is_active": { "type": "boolean" },
@@ -222,6 +228,135 @@
         "created_at",
         "updated_at"
       ]
+    },
+    "AiBotFeedbackEntry": {
+      "title": "AiBotFeedbackEntry",
+      "description": "Privacy-masked unanswered AI Bot query, frustration alert, thumbs-down, or pain-point note readable strictly by Super Admin",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
+        "normalized_key": { "type": "string", "minLength": 1, "maxLength": 96 },
+        "masked_query": { "type": "string", "minLength": 1, "maxLength": 480 },
+        "kind": { "type": "string", "enum": ["unanswered", "thumbs_down", "pain_point", "frustration"] },
+        "priority": { "type": "string", "enum": ["normal", "high"] },
+        "status": { "type": "string", "enum": ["open", "taught", "resolved"] },
+        "ask_count": { "type": "number" },
+        "lang_mode": { "type": "string", "enum": ["roman_ur", "ur", "en"] },
+        "shop_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
+        "shop_name": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "user_role": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "user_note": { "type": "string", "maxLength": 800 },
+        "bot_reply_title": { "type": "string", "maxLength": 200 },
+        "created_at": { "type": "string", "maxLength": 64 },
+        "updated_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "normalized_key",
+        "masked_query",
+        "kind",
+        "priority",
+        "status",
+        "ask_count",
+        "lang_mode",
+        "shop_id",
+        "shop_name",
+        "user_role",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "AiBotCustomQaRule": {
+      "title": "AiBotCustomQaRule",
+      "description": "Super Admin taught custom Q&A rule synced to all shops for offline and online AI Bot answers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
+        "keywords": { "type": "array" },
+        "sample_question": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "title_roman": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "title_ur": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "title_en": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "answer_roman": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "answer_ur": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "answer_en": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "steps_roman": { "type": "string", "maxLength": 1500 },
+        "steps_ur": { "type": "string", "maxLength": 1500 },
+        "steps_en": { "type": "string", "maxLength": 1500 },
+        "is_active": { "type": "boolean" },
+        "source_feedback_id": { "type": "string", "maxLength": 128 },
+        "created_by": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "created_at": { "type": "string", "maxLength": 64 },
+        "updated_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "keywords",
+        "sample_question",
+        "title_roman",
+        "title_ur",
+        "title_en",
+        "answer_roman",
+        "answer_ur",
+        "answer_en",
+        "is_active",
+        "created_by",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "SaSubscriptionPayment": {
+      "title": "SaSubscriptionPayment",
+      "description": "Super Admin verified subscription payment receipt record (strictly Super-Admin-readable and writable only)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
+        "receipt_no": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "shop_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
+        "shop_name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "owner_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 48 },
+        "package_type": { "type": "string", "enum": ["free", "basic", "pro"] },
+        "amount_pkr": { "type": "number", "minimum": 0 },
+        "payment_method": { "type": "string", "enum": ["jazzcash", "easypaisa", "bank", "cash"] },
+        "reference_no": { "type": "string", "maxLength": 80 },
+        "duration_label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "paid_date": { "type": "string", "maxLength": 32 },
+        "valid_until": { "type": "string", "maxLength": 32 },
+        "note": { "type": "string", "maxLength": 400 },
+        "created_by": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "receipt_no",
+        "shop_id",
+        "shop_name",
+        "owner_name",
+        "package_type",
+        "amount_pkr",
+        "payment_method",
+        "duration_label",
+        "paid_date",
+        "created_by",
+        "created_at"
+      ]
+    },
+    "SaStoreNote": {
+      "title": "SaStoreNote",
+      "description": "Super Admin private CRM note and follow-up reminder per tenant shop",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
+        "shop_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._@-]+$" },
+        "shop_name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "tag": { "type": "string", "enum": ["follow_up", "called", "payment_promised", "vip", "issue"] },
+        "note_text": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "follow_up_date": { "type": "string", "maxLength": 32 },
+        "created_by": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "shop_id", "shop_name", "tag", "note_text", "created_by", "created_at"]
     }
   },
   "firestore": {
@@ -276,6 +411,22 @@
     "/sim_packages/{packageId}": {
       "schema": "SimPackage",
       "description": "SIM network package entries writable by Super Admin and (when permitted via module_control.allowShopAdminsAddSimPackages) active Shop Admins for their own shop"
+    },
+    "/ai_bot_feedback/{entryId}": {
+      "schema": "AiBotFeedbackEntry",
+      "description": "Privacy-masked unanswered AI Bot queries, struggle alerts, and user pain points; append-only create for shops and strictly Super-Admin-readable/manageable"
+    },
+    "/ai_bot_custom_qa/{ruleId}": {
+      "schema": "AiBotCustomQaRule",
+      "description": "Super Admin taught custom Q&A rules readable by shops when active and writable strictly by Super Admin"
+    },
+    "/sa_subscription_payments/{paymentId}": {
+      "schema": "SaSubscriptionPayment",
+      "description": "Super Admin subscription payment collection ledger & WhatsApp receipt records; strictly Super-Admin-only"
+    },
+    "/sa_store_notes/{noteId}": {
+      "schema": "SaStoreNote",
+      "description": "Super Admin private store CRM notes & call follow-up logs; strictly Super-Admin-only"
     }
   }
 }

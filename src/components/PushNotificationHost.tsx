@@ -144,7 +144,7 @@ export const PushNotificationHost: React.FC = () => {
   useEffect(() => {
     const onPreviewPopup = (ev: Event) => {
       const detail = (ev as CustomEvent<PopupAdCampaign>).detail;
-      if (detail && detail.title) {
+      if (detail && (detail.title || detail.imageUrl)) {
         setIsPreviewPopup(true);
         setActivePopup(detail);
       }
@@ -249,9 +249,109 @@ export const PushNotificationHost: React.FC = () => {
       )}
 
       {/* ==================================================================== */}
-      {/* CHANNEL 2: PRIVATE POPUP AD / SEASONAL EVENT GREETING MODAL          */}
+      {/* CHANNEL 2: PRIVATE POPUP AD / FULL-SCREEN 85% AD / EVENT GREETING    */}
       {/* ==================================================================== */}
-      {activePopup && (
+      {activePopup && activePopup.campaignType === 'fullscreen_ad' && (
+        <div
+          className="fixed inset-0 z-[9600] flex items-center justify-center p-3 bg-slate-950/85 backdrop-blur-sm animate-in fade-in duration-200"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className={`relative flex flex-col rounded-3xl shadow-2xl border-2 border-white/20 bg-slate-950 overflow-hidden animate-in zoom-in-95 duration-200 h-[85dvh] max-h-[85dvh] ${
+              safePopupBanner
+                ? 'w-[85vw] sm:w-auto sm:min-w-[360px] sm:max-w-[85vw]'
+                : 'w-[85vw] max-w-3xl'
+            }`}
+          >
+            {/* Top-Right Cross ❌ Close Button */}
+            <button
+              type="button"
+              onClick={() => setActivePopup(null)}
+              aria-label="Close ad"
+              title="Close"
+              className="absolute top-3 right-3 z-20 w-10 h-10 rounded-full bg-slate-950/80 hover:bg-rose-600 text-white border-2 border-white/60 shadow-2xl backdrop-blur-md flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+            >
+              <X className="w-5 h-5 stroke-[2.75]" />
+            </button>
+
+            {isPreviewPopup && (
+              <span className="absolute top-3.5 left-3.5 z-20 text-[10px] font-black px-2.5 py-1 rounded-full bg-slate-950/80 border border-amber-400/50 text-amber-300 uppercase tracking-wider shadow-lg backdrop-blur-md">
+                Preview · 85% Full Screen
+              </span>
+            )}
+
+            {/* HD Poster Image Body */}
+            {safePopupBanner ? (
+              <div className="flex-1 min-h-0 w-full flex items-center justify-center bg-slate-950">
+                <img
+                  src={safePopupBanner}
+                  alt={activePopup.title || 'Full Screen Ad'}
+                  decoding="async"
+                  className="w-full h-full object-contain select-none"
+                />
+              </div>
+            ) : (
+              <div
+                className={`flex-1 min-h-0 flex flex-col items-center justify-center p-6 sm:p-10 text-center text-white bg-gradient-to-br ${themeStyle.headerBg}`}
+              >
+                <img
+                  src="icon-192.png"
+                  alt="NH POS"
+                  className="w-16 h-16 rounded-2xl bg-[#FAF8EC] object-cover ring-4 ring-white/30 mb-4 shadow-xl"
+                />
+                {activePopup.badgeText && (
+                  <span className={`text-xs font-black px-3 py-1 rounded-full border mb-3 ${themeStyle.badgeBg}`}>
+                    {activePopup.badgeText}
+                  </span>
+                )}
+                {activePopup.title && (
+                  <h3 className="text-2xl sm:text-3xl font-black leading-tight break-words max-w-xl">
+                    {activePopup.title}
+                  </h3>
+                )}
+                {activePopup.body && (
+                  <p className="text-sm sm:text-base text-white/90 leading-relaxed whitespace-pre-line break-words mt-3 max-w-xl">
+                    {activePopup.body}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Optional Text / CTA Footer ONLY when caption or action link is supplied alongside an HD poster */}
+            {((safePopupBanner && (activePopup.title || activePopup.body)) ||
+              (safePopupCtaUrl && activePopup.ctaLabel)) && (
+              <div className="shrink-0 bg-slate-900/95 border-t border-white/15 px-4 py-3.5 text-center space-y-2 backdrop-blur-md">
+                {safePopupBanner && activePopup.title && (
+                  <h3 className="text-sm sm:text-base font-black text-white leading-snug break-words">
+                    {activePopup.title}
+                  </h3>
+                )}
+                {safePopupBanner && activePopup.body && (
+                  <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-line break-words max-h-24 overflow-y-auto">
+                    {activePopup.body}
+                  </p>
+                )}
+                {safePopupCtaUrl && activePopup.ctaLabel && (
+                  <a
+                    href={safePopupCtaUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setActivePopup(null)}
+                    className={`w-full py-2.5 px-4 bg-gradient-to-r ${themeStyle.ctaBg} text-white font-black text-xs sm:text-sm rounded-2xl shadow-md flex items-center justify-center gap-2 transition-all active:scale-98`}
+                  >
+                    <Sparkles className="w-4 h-4 text-amber-200 shrink-0" />
+                    <span>{activePopup.ctaLabel}</span>
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {activePopup && activePopup.campaignType !== 'fullscreen_ad' && (
         <div
           className="fixed inset-0 z-[9600] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-200"
           role="dialog"
@@ -299,11 +399,12 @@ export const PushNotificationHost: React.FC = () => {
 
             {/* Banner Picture (if provided) */}
             {safePopupBanner && (
-              <div className="bg-slate-950">
+              <div className="bg-slate-950 flex justify-center">
                 <img
                   src={safePopupBanner}
                   alt={activePopup.title}
-                  className="w-full max-h-56 object-cover"
+                  decoding="async"
+                  className="w-full max-h-72 object-contain"
                 />
               </div>
             )}

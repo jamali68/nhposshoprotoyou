@@ -112,6 +112,13 @@ export interface PlatformModuleControlConfig {
   showVideoGuidePublicStats?: boolean;
   allowShopAdminsAddSimPackages?: boolean;
   customSimNetworks?: CustomSimNetwork[];
+  customSimCategories?: CustomSimOption[];
+  customSimRegions?: CustomSimOption[];
+  customSimValidities?: CustomSimOption[];
+  customSimSocialApps?: CustomSimOption[];
+  customSimGamingApps?: CustomSimOption[];
+  customSimPackageFields?: CustomSimOption[];
+  simPackageShareLinks?: string[];
   updatedAt: string;
   updatedBy: string;
 }
@@ -119,7 +126,7 @@ export interface PlatformModuleControlConfig {
 import { ShopUsageTelemetry } from '../utils/usageTracker';
 import type { ShopUsageActivitySummary } from '../services/userActivityService';
 import type { VideoGuideItem } from '../services/videoGuideService';
-import type { CustomSimNetwork } from '../services/simPackagesService';
+import type { CustomSimNetwork, CustomSimOption } from '../services/simPackagesService';
 
 export interface TenantShopInfo {
   id: string; // shop ID (usually owner UID)

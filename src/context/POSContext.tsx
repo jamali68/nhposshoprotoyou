@@ -77,6 +77,8 @@ import {
   EasyloadRecord,
   BottleItem,
   StockTransaction,
+  StockTransactionMeta,
+  PosBillPaymentMethod,
   EditHistoryRecord,
   DeletedHistoryRecord,
   SystemSettings,
@@ -382,11 +384,25 @@ interface POSContextType {
 
   // CRUD Actions
   addDailyTransaction: (tx: Omit<DailyTransaction, 'id' | 'created_by'> & { created_by?: string }) => void;
-  updateDailyTransaction: (id: string, newAmount: number, newDesc: string, newType?: string, newDate?: string) => void;
+  updateDailyTransaction: (
+    id: string,
+    newAmount: number,
+    newDesc: string,
+    newType?: string,
+    newDate?: string,
+    extraFieldsPatch?: Record<string, any>
+  ) => void;
   deleteDailyTransaction: (id: string) => void;
 
   addBackCash: (tx: Omit<BackCashTransaction, 'id' | 'created_by'> & { created_by?: string }) => void;
-  updateBackCash: (id: string, newAmount: number, newNote: string, newType?: BackCashTransaction['type'], newDate?: string) => void;
+  updateBackCash: (
+    id: string,
+    newAmount: number,
+    newNote: string,
+    newType?: BackCashTransaction['type'],
+    newDate?: string,
+    extraFieldsPatch?: Record<string, any>
+  ) => void;
   deleteBackCash: (id: string) => void;
   transferBetweenCashAccounts: (params: {
     from: 'shop' | 'back';
@@ -418,10 +434,59 @@ interface POSContextType {
     mode: EasyloadCommissionApplyMode;
   }) => { success: boolean; error?: string };
 
-  addBottleItem: (item: Omit<BottleItem, 'id' | 'total_stock'>) => boolean;
+  addBottleItem: (
+    item: Omit<BottleItem, 'id' | 'total_stock'> & {
+      initial_stock?: number;
+      purchase_note?: string;
+    }
+  ) => boolean;
   updateBottleItem: (item: BottleItem) => boolean;
   deleteBottleItem: (id: string) => void;
-  updateItemStock: (itemId: string, qty: number, type: 'add' | 'remove', note?: string) => boolean;
+  updateItemStock: (
+    itemId: string,
+    qty: number,
+    type: 'add' | 'remove',
+    note?: string,
+    meta?: StockTransactionMeta
+  ) => boolean;
+  completeItemWisePosBill: (payload: {
+    items: Array<{
+      itemId: string;
+      name: string;
+      qty: number;
+      unitRate: number;
+      purchaseRate: number;
+      unitLabel?: string;
+    }>;
+    customerName?: string;
+    customerPhone?: string;
+    paymentMethod?: PosBillPaymentMethod;
+    discount?: number;
+    cashReceived?: number;
+    addToDailyCash?: boolean;
+  }) => {
+    success: boolean;
+    error?: string;
+    billId?: string;
+    subtotal?: number;
+    discount?: number;
+    grandTotal?: number;
+    cashReceived?: number;
+    changeReturn?: number;
+    createdAt?: string;
+    customerName?: string;
+    customerPhone?: string;
+    paymentMethod?: PosBillPaymentMethod;
+    items?: Array<{
+      itemId: string;
+      name: string;
+      qty: number;
+      unitRate: number;
+      purchaseRate: number;
+      unitLabel?: string;
+      lineTotal: number;
+    }>;
+  };
 
   preValidateDeletedEntryRestore: (id: string) => boolean;
   restoreDeletedEntry: (id: string, targetDate?: string) => boolean;
@@ -8157,7 +8222,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   };
 
-  const updateDailyTransaction = (id: string, newAmount: number, newDesc: string, newType?: string, newDate?: string) => {
+  const updateDailyTransaction = (
+    id: string,
+    newAmount: number,
+    newDesc: string,
+    newType?: string,
+    newDate?: string,
+    extraFieldsPatch?: Record<string, any>
+  ) => {
     if (
       !isExecutingScheduledMutationRef.current &&
       !ensureStaffActionUnlocked('allowEditEntry', '🔒 انٹری ایڈٹ / تبدیل کرنے کی اجازت لاک (Locked) ہے۔')
@@ -8181,9 +8253,16 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               const descChanged = (newDesc || '').trim() !== (tx.description || '').trim();
               const effectiveNewType = (newType as any) || tx.type;
               const typeChanged = effectiveNewType !== tx.type;
-              if (tx.amount !== newAmount || dateChanged || descChanged || typeChanged) {
+              const expenseTypeChanged = Boolean(
+                extraFieldsPatch?.expense_type &&
+                  extraFieldsPatch.expense_type !== tx.extra_fields?.expense_type
+              );
+              if (tx.amount !== newAmount || dateChanged || descChanged || typeChanged || expenseTypeChanged) {
                 const changeDetails: string[] = [];
                 if (typeChanged) changeDetails.push(`Type: ${tx.type} → ${effectiveNewType}`);
+                if (expenseTypeChanged) {
+                  changeDetails.push(`Category: ${tx.extra_fields?.expense_type || 'General'} → ${extraFieldsPatch?.expense_type}`);
+                }
                 if (dateChanged) changeDetails.push(`Date: ${tx.transaction_date} → ${targetDate}`);
                 const baseNote = newDesc || tx.description || '';
                 const logNote = changeDetails.length > 0 ? `${baseNote} (${changeDetails.join(', ')})` : baseNote;
@@ -8276,6 +8355,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 });
               }
 
+              const mergedExtraFields = extraFieldsPatch
+                ? { ...(nextExtraFields || tx.extra_fields || {}), ...extraFieldsPatch }
+                : nextExtraFields;
+
               const updated: DailyTransaction = {
                 ...tx,
                 amount: newAmount,
@@ -8286,7 +8369,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 edited_by_role: editorRole,
                 edited_by_name: editorName,
                 edited_at: new Date().toISOString(),
-                ...(nextExtraFields ? { extra_fields: nextExtraFields } : {})
+                ...(mergedExtraFields ? { extra_fields: mergedExtraFields } : {})
               };
               saveDocToShop('daily_transactions', updated.id, updated);
               return updated;
@@ -8601,7 +8684,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   };
 
-  const updateBackCash = (id: string, newAmount: number, newNote: string, newType?: BackCashTransaction['type'], newDate?: string) => {
+  const updateBackCash = (
+    id: string,
+    newAmount: number,
+    newNote: string,
+    newType?: BackCashTransaction['type'],
+    newDate?: string,
+    extraFieldsPatch?: Record<string, any>
+  ) => {
     if (
       !isExecutingScheduledMutationRef.current &&
       !ensureStaffActionUnlocked('allowEditEntry', '🔒 انٹری ایڈٹ / تبدیل کرنے کی اجازت لاک (Locked) ہے۔')
@@ -8626,9 +8716,16 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               const noteChanged = (newNote || '').trim() !== (tx.note || '').trim();
               const effectiveNewType = newType || tx.type;
               const typeChanged = effectiveNewType !== tx.type;
-              if (tx.amount !== newAmount || dateChanged || noteChanged || typeChanged) {
+              const expenseTypeChanged = Boolean(
+                extraFieldsPatch?.expense_type &&
+                  extraFieldsPatch.expense_type !== tx.extra_fields?.expense_type
+              );
+              if (tx.amount !== newAmount || dateChanged || noteChanged || typeChanged || expenseTypeChanged) {
                 const changeDetails: string[] = [];
                 if (typeChanged) changeDetails.push(`Type: ${tx.type} → ${effectiveNewType}`);
+                if (expenseTypeChanged) {
+                  changeDetails.push(`Category: ${tx.extra_fields?.expense_type || 'General'} → ${extraFieldsPatch?.expense_type}`);
+                }
                 if (dateChanged) changeDetails.push(`Date: ${tx.transaction_date} → ${targetDate}`);
                 const baseNote = newNote || tx.note || '';
                 const logNote = changeDetails.length > 0 ? `${baseNote} (${changeDetails.join(', ')})` : baseNote;
@@ -8665,6 +8762,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 );
               }
 
+              const mergedExtraFields = extraFieldsPatch
+                ? { ...(tx.extra_fields || {}), ...extraFieldsPatch }
+                : tx.extra_fields;
+
               const updated: BackCashTransaction = {
                 ...tx,
                 amount: newAmount,
@@ -8674,7 +8775,8 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 edited_by: currentUser?.username || editorRole,
                 edited_by_role: editorRole,
                 edited_by_name: editorName,
-                edited_at: new Date().toISOString()
+                edited_at: new Date().toISOString(),
+                ...(mergedExtraFields ? { extra_fields: mergedExtraFields } : {})
               };
               saveDocToShop('back_cash_transactions', updated.id, updated);
               return updated;
@@ -9479,8 +9581,13 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   };
 
-  // Bottle Inventory
-  const addBottleItem = (item: Omit<BottleItem, 'id' | 'total_stock'>) => {
+  // Bottle / POS Stock Inventory
+  const addBottleItem = (
+    item: Omit<BottleItem, 'id' | 'total_stock'> & {
+      initial_stock?: number;
+      purchase_note?: string;
+    }
+  ) => {
     if (!ensureStaffActionUnlocked('allowManagePrices', '🔒 ریٹ لسٹ میں نیا آئٹم شامل کرنے کی اجازت لاک (Locked) ہے۔')) {
       return false;
     }
@@ -9488,11 +9595,39 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (exists) return false;
     rememberTextSuggestion(item.item_name, 'item');
 
+    const { initial_stock, purchase_note, ...cleanItem } = item;
+    const openingQty = Math.max(0, Math.floor(Number(initial_stock) || 0));
+    const itemId = `b-${Date.now()}`;
     const newItem: BottleItem = {
-      ...item,
-      id: `b-${Date.now()}`,
-      total_stock: 0
+      ...cleanItem,
+      id: itemId,
+      total_stock: openingQty
     };
+
+    const openingRate =
+      typeof newItem.purchase_rate === 'number' && Number.isFinite(newItem.purchase_rate)
+        ? newItem.purchase_rate
+        : Number(newItem.commission_per_unit || 0);
+    const openingTx: StockTransaction | null =
+      openingQty > 0
+        ? {
+            id: `st-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            item_id: itemId,
+            item_name: newItem.item_name,
+            user_name: currentUser?.name || currentUser?.username || 'Admin',
+            action_type: 'add',
+            movement_type: 'purchase',
+            quantity: openingQty,
+            purchase_rate: openingRate,
+            total_amount: Math.round(openingQty * openingRate * 100) / 100,
+            ...(newItem.unit ? { unit_label: newItem.unit } : {}),
+            note:
+              (purchase_note || '').trim() ||
+              (openingRate > 0 ? `Opening Stock @ Rs. ${openingRate}` : 'Opening Stock Added'),
+            created_at: new Date().toISOString()
+          }
+        : null;
+
     scheduleDataMutation(
       'add',
       'نیا آئٹم شامل کیا جا رہا ہے...',
@@ -9500,6 +9635,10 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       () => {
         setBottleItems(prev => [...prev, newItem]);
         saveDocToShop('bottle_items', newItem.id, newItem);
+        if (openingTx) {
+          setStockTransactions(prev => [openingTx, ...prev]);
+          saveDocToShop('stock_transactions', openingTx.id, openingTx);
+        }
       }
     );
     return true;
@@ -9569,7 +9708,13 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   };
 
-  const updateItemStock = (itemId: string, qty: number, type: 'add' | 'remove', note?: string) => {
+  const updateItemStock = (
+    itemId: string,
+    qty: number,
+    type: 'add' | 'remove',
+    note?: string,
+    meta?: StockTransactionMeta
+  ) => {
     if (
       !isExecutingScheduledMutationRef.current &&
       !ensureStaffActionUnlocked('allowManageStock', '🔒 اسٹاک جمع یا کم کرنے کی اجازت لاک (Locked) ہے۔')
@@ -9587,16 +9732,59 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     const newStock = type === 'add' ? item.total_stock + qty : item.total_stock - qty;
-    const updatedItem = { ...item, total_stock: newStock };
+    const resolvedMovementType =
+      meta?.movement_type || (type === 'add' ? 'purchase' : 'sale');
+    const shouldUpdatePurchaseRate =
+      type === 'add' &&
+      resolvedMovementType === 'purchase' &&
+      meta?.updateItemPurchaseRate !== false &&
+      typeof meta?.purchase_rate === 'number' &&
+      Number.isFinite(meta.purchase_rate) &&
+      meta.purchase_rate >= 0;
+
+    const updatedItem: BottleItem = {
+      ...item,
+      total_stock: newStock,
+      ...(shouldUpdatePurchaseRate ? { purchase_rate: meta!.purchase_rate } : {})
+    };
+
+    const resolvedRate =
+      resolvedMovementType === 'purchase' ||
+      resolvedMovementType === 'damage' ||
+      resolvedMovementType === 'supplier_return'
+        ? meta?.purchase_rate ?? item.purchase_rate ?? item.commission_per_unit
+        : meta?.unit_rate ?? item.unit_price;
+    const resolvedTotal =
+      typeof meta?.total_amount === 'number' && Number.isFinite(meta.total_amount)
+        ? meta.total_amount
+        : Math.round(qty * Number(resolvedRate || 0) * 100) / 100;
+
     const newTx: StockTransaction = {
       id: `st-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       item_id: itemId,
       item_name: item.item_name,
-      user_name: currentUser?.username || 'Staff',
+      user_name: currentUser?.name || currentUser?.username || 'Staff',
       action_type: type,
+      movement_type: resolvedMovementType,
       quantity: qty,
       note: note || (type === 'add' ? 'Stock Added' : 'Stock Out'),
-      created_at: new Date().toISOString()
+      created_at: new Date().toISOString(),
+      ...(typeof meta?.purchase_rate === 'number' && Number.isFinite(meta.purchase_rate)
+        ? { purchase_rate: meta.purchase_rate }
+        : typeof item.purchase_rate === 'number' && Number.isFinite(item.purchase_rate)
+        ? { purchase_rate: item.purchase_rate }
+        : {}),
+      ...(typeof meta?.unit_rate === 'number' && Number.isFinite(meta.unit_rate)
+        ? { unit_rate: meta.unit_rate }
+        : type === 'remove'
+        ? { unit_rate: item.unit_price }
+        : {}),
+      ...(Number.isFinite(resolvedTotal) ? { total_amount: resolvedTotal } : {}),
+      ...(meta?.bill_id ? { bill_id: meta.bill_id } : {}),
+      ...(meta?.customer_name ? { customer_name: meta.customer_name } : {}),
+      ...(typeof meta?.bill_discount === 'number' ? { bill_discount: meta.bill_discount } : {}),
+      ...(typeof meta?.bill_paid === 'number' ? { bill_paid: meta.bill_paid } : {}),
+      ...(meta?.unit_label || item.unit ? { unit_label: meta?.unit_label || item.unit } : {})
     };
 
     scheduleDataMutation(
@@ -10152,6 +10340,157 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
 
     return { success: true, saleId, total };
+  };
+
+  const completeItemWisePosBill: POSContextType['completeItemWisePosBill'] = payload => {
+    if (!payload.items || payload.items.length === 0) {
+      return { success: false, error: 'Bill khali hai! Pehle kam az kam 1 item add karein.' };
+    }
+
+    // Aggregate quantities per itemId for strict stock verification
+    const qtyByItemId = new Map<string, number>();
+    for (const line of payload.items) {
+      const safeQty = Math.floor(Number(line.qty) || 0);
+      if (safeQty <= 0) {
+        return { success: false, error: `"${line.name}" ki quantity 1 ya zyada honi chahiye.` };
+      }
+      qtyByItemId.set(line.itemId, (qtyByItemId.get(line.itemId) || 0) + safeQty);
+    }
+
+    for (const [itemId, neededQty] of qtyByItemId.entries()) {
+      const product = bottleItems.find(b => b.id === itemId);
+      if (!product) {
+        return { success: false, error: 'Selected item stock list mein maujood nahi hai.' };
+      }
+      if (neededQty > product.total_stock) {
+        return {
+          success: false,
+          error: `"${product.item_name}" ka sirf ${product.total_stock} stock maujood hai (Bill mein ${neededQty} hain).`
+        };
+      }
+    }
+
+    const billId = `POS-${Date.now().toString().slice(-6)}`;
+    const createdAt = new Date().toISOString();
+    const cleanCustomer = (payload.customerName || '').trim().slice(0, 80) || 'Walk-in Customer';
+    const cleanPhone = (payload.customerPhone || '').trim().slice(0, 32);
+    const paymentMethod: PosBillPaymentMethod = payload.paymentMethod || 'cash';
+    const paymentLabel =
+      paymentMethod === 'jazzcash'
+        ? 'JazzCash'
+        : paymentMethod === 'easypaisa'
+        ? 'EasyPaisa'
+        : paymentMethod === 'bank'
+        ? 'Bank'
+        : paymentMethod === 'udhar'
+        ? 'Udhar'
+        : 'Cash';
+    const normalizedLines = payload.items.map(line => {
+      const qty = Math.floor(Number(line.qty) || 0);
+      const unitRate = Math.max(0, Math.round((Number(line.unitRate) || 0) * 100) / 100);
+      const purchaseRate = Math.max(0, Math.round((Number(line.purchaseRate) || 0) * 100) / 100);
+      return {
+        itemId: line.itemId,
+        name: line.name,
+        qty,
+        unitRate,
+        purchaseRate,
+        unitLabel: line.unitLabel,
+        lineTotal: Math.round(qty * unitRate * 100) / 100
+      };
+    });
+
+    const subtotal = Math.round(
+      normalizedLines.reduce((acc, l) => acc + l.lineTotal, 0) * 100
+    ) / 100;
+    const discount = Math.min(
+      subtotal,
+      Math.max(0, Math.round((Number(payload.discount) || 0) * 100) / 100)
+    );
+    const grandTotal = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
+    const cashReceived =
+      payload.cashReceived !== undefined && Number.isFinite(Number(payload.cashReceived))
+        ? Math.max(0, Math.round(Number(payload.cashReceived) * 100) / 100)
+        : paymentMethod === 'udhar'
+        ? 0
+        : grandTotal;
+    const changeReturn = Math.max(0, Math.round((cashReceived - grandTotal) * 100) / 100);
+    const cashierName = currentUser?.name || currentUser?.username || 'Staff';
+
+    // Prepare updated items & item-wise stock transactions atomically
+    const updatedItemsMap = new Map<string, BottleItem>();
+    for (const [itemId, deductedQty] of qtyByItemId.entries()) {
+      const product = bottleItems.find(b => b.id === itemId)!;
+      updatedItemsMap.set(itemId, {
+        ...product,
+        total_stock: Math.max(0, product.total_stock - deductedQty)
+      });
+    }
+
+    const newStockTxs: StockTransaction[] = normalizedLines.map((line, idx) => ({
+      id: `st-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
+      item_id: line.itemId,
+      item_name: line.name,
+      user_name: cashierName,
+      action_type: 'remove',
+      movement_type: 'sale',
+      quantity: line.qty,
+      unit_rate: line.unitRate,
+      purchase_rate: line.purchaseRate,
+      total_amount: line.lineTotal,
+      bill_id: billId,
+      customer_name: cleanCustomer,
+      ...(cleanPhone ? { customer_phone: cleanPhone } : {}),
+      payment_method: paymentMethod,
+      ...(discount > 0 ? { bill_discount: discount } : {}),
+      bill_paid: cashReceived,
+      ...(line.unitLabel ? { unit_label: line.unitLabel } : {}),
+      note: `POS Bill #${billId} · ${cleanCustomer} · ${paymentLabel} (${line.qty} x Rs.${line.unitRate})`,
+      created_at: createdAt
+    }));
+
+    scheduleDataMutation(
+      'add',
+      'آئٹم وائز POS بل محفوظ کیا جا رہا ہے...',
+      'Completing Item-Wise POS Bill...',
+      () => {
+        setBottleItems(prev => prev.map(b => updatedItemsMap.get(b.id) || b));
+        updatedItemsMap.forEach((updatedItem, id) => {
+          saveDocToShop('bottle_items', id, updatedItem);
+        });
+
+        setStockTransactions(prev => [...newStockTxs, ...prev]);
+        newStockTxs.forEach(tx => {
+          saveDocToShop('stock_transactions', tx.id, tx);
+        });
+
+        if (payload.addToDailyCash !== false && grandTotal > 0) {
+          addDailyTransaction({
+            type: 'in',
+            amount: grandTotal,
+            description: `POS Bill #${billId} (${cleanCustomer} · ${paymentLabel}): ${normalizedLines
+              .map(l => `${l.name} x${l.qty}`)
+              .join(', ')}`,
+            transaction_date: filterDate
+          });
+        }
+      }
+    );
+
+    return {
+      success: true,
+      billId,
+      subtotal,
+      discount,
+      grandTotal,
+      cashReceived,
+      changeReturn,
+      createdAt,
+      customerName: cleanCustomer,
+      customerPhone: cleanPhone || undefined,
+      paymentMethod,
+      items: normalizedLines
+    };
   };
 
   // Export / Backup
@@ -10925,6 +11264,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         updateBottleItem,
         deleteBottleItem,
         updateItemStock,
+        completeItemWisePosBill,
         preValidateDeletedEntryRestore,
         restoreDeletedEntry,
         permanentDeleteEntry,

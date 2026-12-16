@@ -40,13 +40,100 @@ import {
 
 export const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 
-export type ReceiptCategory =
+export type BuiltInReceiptCategory =
   | 'sending'
   | 'receiving'
   | 'bill_payment'
   | 'loan_repayment'
   | 'easyload'
   | 'other';
+
+export type ReceiptCategory = BuiltInReceiptCategory | (string & {});
+
+export const BUILT_IN_RECEIPT_CATEGORIES: BuiltInReceiptCategory[] = [
+  'sending',
+  'receiving',
+  'bill_payment',
+  'loan_repayment',
+  'easyload',
+  'other'
+];
+
+const CUSTOM_RECEIPT_CATEGORIES_KEY_PREFIX = 'nh_pos_drive_custom_categories_v1_';
+
+export function sanitizeReceiptCategory(raw?: string | null): ReceiptCategory {
+  const cleaned = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  if (!cleaned) return 'other';
+  const lower = cleaned.toLowerCase();
+  if ((BUILT_IN_RECEIPT_CATEGORIES as string[]).includes(lower)) {
+    return lower as BuiltInReceiptCategory;
+  }
+  return cleaned;
+}
+
+export function loadCustomReceiptCategories(shopId: string): string[] {
+  try {
+    const safeShop = (shopId || 'default_shop').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const raw = localStorage.getItem(`${CUSTOM_RECEIPT_CATEGORIES_KEY_PREFIX}${safeShop}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const result: string[] = [];
+    const seen = new Set<string>(BUILT_IN_RECEIPT_CATEGORIES);
+    for (const item of parsed) {
+      const clean = String(item || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        result.push(clean);
+      }
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+export function addCustomReceiptCategory(
+  shopId: string,
+  rawName: string
+): { categories: string[]; addedCategory: string } {
+  const cleanName = String(rawName || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  const current = loadCustomReceiptCategories(shopId);
+  if (!cleanName) {
+    return { categories: current, addedCategory: '' };
+  }
+  const lower = cleanName.toLowerCase();
+  if ((BUILT_IN_RECEIPT_CATEGORIES as string[]).includes(lower)) {
+    return { categories: current, addedCategory: lower };
+  }
+  const existing = current.find(c => c.toLowerCase() === lower);
+  if (existing) {
+    return { categories: current, addedCategory: existing };
+  }
+  const next = [...current, cleanName];
+  try {
+    const safeShop = (shopId || 'default_shop').replace(/[^a-zA-Z0-9_-]/g, '_');
+    localStorage.setItem(
+      `${CUSTOM_RECEIPT_CATEGORIES_KEY_PREFIX}${safeShop}`,
+      JSON.stringify(next)
+    );
+  } catch {}
+  return { categories: next, addedCategory: cleanName };
+}
+
+export function removeCustomReceiptCategory(shopId: string, categoryName: string): string[] {
+  const target = String(categoryName || '').trim().toLowerCase();
+  const current = loadCustomReceiptCategories(shopId);
+  const next = current.filter(c => c.toLowerCase() !== target);
+  try {
+    const safeShop = (shopId || 'default_shop').replace(/[^a-zA-Z0-9_-]/g, '_');
+    localStorage.setItem(
+      `${CUSTOM_RECEIPT_CATEGORIES_KEY_PREFIX}${safeShop}`,
+      JSON.stringify(next)
+    );
+  } catch {}
+  return next;
+}
 
 export const DEFAULT_LOAN_REPAYMENT_BANKS = ['Akhuwat', 'Kashf', 'Halan'] as const;
 
@@ -98,6 +185,120 @@ export function addCustomLoanRepaymentBank(
   return { banks: next, addedName: cleanName };
 }
 
+const CUSTOM_SUBCATEGORIES_KEY_PREFIX = 'nh_pos_drive_subcategories_v1_';
+
+function normalizeSubCategoryKey(category: ReceiptCategory): string {
+  return String(category || 'other').trim().toLowerCase() || 'other';
+}
+
+export function loadAllSubCategoriesMap(shopId: string): Record<string, string[]> {
+  const result: Record<string, string[]> = {
+    loan_repayment: loadLoanRepaymentBanks(shopId)
+  };
+  try {
+    const safeShop = (shopId || 'default_shop').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const raw = localStorage.getItem(`${CUSTOM_SUBCATEGORIES_KEY_PREFIX}${safeShop}`);
+    if (!raw) return result;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return result;
+    for (const [rawKey, rawList] of Object.entries(parsed)) {
+      if (!Array.isArray(rawList)) continue;
+      const key = normalizeSubCategoryKey(rawKey);
+      const base = result[key] ? [...result[key]] : [];
+      const seen = new Set(base.map(v => v.toLowerCase()));
+      for (const item of rawList) {
+        const clean = String(item || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+        if (clean && !seen.has(clean.toLowerCase())) {
+          seen.add(clean.toLowerCase());
+          base.push(clean);
+        }
+      }
+      if (base.length > 0) {
+        result[key] = base;
+      }
+    }
+  } catch {}
+  return result;
+}
+
+export function addSubCategoryToCategory(
+  shopId: string,
+  category: ReceiptCategory,
+  rawName: string
+): { map: Record<string, string[]>; addedName: string } {
+  const cleanName = String(rawName || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  const key = normalizeSubCategoryKey(category);
+  if (!cleanName) {
+    return { map: loadAllSubCategoriesMap(shopId), addedName: '' };
+  }
+
+  if (key === 'loan_repayment') {
+    addCustomLoanRepaymentBank(shopId, cleanName);
+  }
+
+  const currentMap = loadAllSubCategoriesMap(shopId);
+  const currentList = currentMap[key] || [];
+  const existing = currentList.find(item => item.toLowerCase() === cleanName.toLowerCase());
+  if (existing) {
+    return { map: currentMap, addedName: existing };
+  }
+
+  const nextMap: Record<string, string[]> = {
+    ...currentMap,
+    [key]: [...currentList, cleanName]
+  };
+
+  try {
+    const safeShop = (shopId || 'default_shop').replace(/[^a-zA-Z0-9_-]/g, '_');
+    localStorage.setItem(
+      `${CUSTOM_SUBCATEGORIES_KEY_PREFIX}${safeShop}`,
+      JSON.stringify(nextMap)
+    );
+  } catch {}
+
+  return { map: nextMap, addedName: cleanName };
+}
+
+export function removeSubCategoryFromCategory(
+  shopId: string,
+  category: ReceiptCategory,
+  subName: string
+): Record<string, string[]> {
+  const key = normalizeSubCategoryKey(category);
+  const target = String(subName || '').trim().toLowerCase();
+  const currentMap = loadAllSubCategoriesMap(shopId);
+  const defaultLoanSet = new Set(DEFAULT_LOAN_REPAYMENT_BANKS.map(b => b.toLowerCase()));
+
+  if (key === 'loan_repayment' && defaultLoanSet.has(target)) {
+    return currentMap;
+  }
+
+  const nextList = (currentMap[key] || []).filter(item => item.toLowerCase() !== target);
+  const nextMap: Record<string, string[]> = { ...currentMap };
+  if (nextList.length > 0) {
+    nextMap[key] = nextList;
+  } else {
+    delete nextMap[key];
+  }
+
+  try {
+    const safeShop = (shopId || 'default_shop').replace(/[^a-zA-Z0-9_-]/g, '_');
+    localStorage.setItem(
+      `${CUSTOM_SUBCATEGORIES_KEY_PREFIX}${safeShop}`,
+      JSON.stringify(nextMap)
+    );
+    if (key === 'loan_repayment') {
+      const customBanksOnly = nextList.filter(b => !defaultLoanSet.has(b.toLowerCase()));
+      localStorage.setItem(
+        `${CUSTOM_LOAN_BANKS_KEY_PREFIX}${safeShop}`,
+        JSON.stringify(customBanksOnly)
+      );
+    }
+  } catch {}
+
+  return loadAllSubCategoriesMap(shopId);
+}
+
 export interface DriveStorageQuotaInfo {
   limitBytes: number;
   usageBytes: number;
@@ -128,6 +329,7 @@ export interface PendingDriveUploadItem {
   previewDataUrl: string;
   title: string;
   category: ReceiptCategory;
+  subCategory?: string;
   loanBankName?: string;
   amount: number;
   transactionDate: string;
@@ -168,6 +370,7 @@ export interface DriveReceiptRecord {
   sizeBytes: number;
   title: string;
   category: ReceiptCategory;
+  subCategory?: string;
   loanBankName?: string;
   amount: number;
   transactionDate: string; // YYYY-MM-DD
@@ -239,15 +442,6 @@ const LOCAL_ACCOUNTS_KEY_PREFIX = 'taj_pos_drive_vault_accounts_';
 const DRIVE_BINDING_KEY_PREFIX = 'nh_pos_drive_vault_binding_v2_';
 const DRIVE_REDIRECT_PENDING_KEY = 'nh_pos_drive_redirect_pending_v1';
 const DRIVE_TOKEN_TTL_MS = 55 * 60 * 1000; // Google OAuth access tokens live ~60 min
-
-const VALID_RECEIPT_CATEGORIES: ReceiptCategory[] = [
-  'sending',
-  'receiving',
-  'bill_payment',
-  'loan_repayment',
-  'easyload',
-  'other'
-];
 
 export interface RestoredDriveSession {
   accessToken: string | null; // Null only if >55 min elapsed (binding stays logged in permanently!)
@@ -429,10 +623,7 @@ function normalizeDriveReceiptRecord(
   data: any,
   fallbackShopId: string
 ): DriveReceiptRecord {
-  const rawCategory = String(data?.category || '').toLowerCase() as ReceiptCategory;
-  const safeCategory: ReceiptCategory = VALID_RECEIPT_CATEGORIES.includes(rawCategory)
-    ? rawCategory
-    : 'other';
+  const safeCategory: ReceiptCategory = sanitizeReceiptCategory(data?.category);
   const createdAt = String(data?.createdAt || new Date().toISOString());
   const transactionDate = String(
     data?.transactionDate || (createdAt.length >= 10 ? createdAt.slice(0, 10) : new Date().toISOString().slice(0, 10))
@@ -448,6 +639,9 @@ function normalizeDriveReceiptRecord(
     sizeBytes: Number(data?.sizeBytes) || 0,
     title: String(data?.title || data?.fileName || 'Receipt Screenshot'),
     category: safeCategory,
+    ...((data?.subCategory || data?.loanBankName)
+      ? { subCategory: String(data?.subCategory || data?.loanBankName).trim().slice(0, 60) }
+      : {}),
     ...(data?.loanBankName ? { loanBankName: String(data.loanBankName).trim().slice(0, 60) } : {}),
     amount: Number(data?.amount) || 0,
     transactionDate,
@@ -1084,6 +1278,7 @@ export async function uploadReceiptToGoogleDrive(params: {
   file: File;
   title: string;
   category: ReceiptCategory;
+  subCategory?: string;
   loanBankName?: string;
   amount: number;
   transactionDate: string;
@@ -1107,16 +1302,17 @@ export async function uploadReceiptToGoogleDrive(params: {
   const folderId = await ensureDriveVaultFolder(params.shopName, token);
 
   // 3. Build clean descriptive filename in Google Drive
-  const safeCategory = VALID_RECEIPT_CATEGORIES.includes(params.category) ? params.category : 'other';
+  const safeCategory = sanitizeReceiptCategory(params.category);
+  const cleanSubCategory = String(params.subCategory || params.loanBankName || '').trim().slice(0, 60);
   const cleanLoanBank =
-    safeCategory === 'loan_repayment' && params.loanBankName
-      ? params.loanBankName.trim().slice(0, 60)
-      : '';
-  const safeBankSlug = cleanLoanBank
-    ? `_${cleanLoanBank.replace(/[^a-zA-Z0-9_\-\u0600-\u06FF ]/g, '').trim()}`
+    safeCategory === 'loan_repayment' && cleanSubCategory ? cleanSubCategory : '';
+  const safeSubSlug = cleanSubCategory
+    ? `_${cleanSubCategory.replace(/[^a-zA-Z0-9_\-\u0600-\u06FF ]/g, '').trim()}`
     : '';
+  const safeCategorySlug =
+    safeCategory.replace(/[^a-zA-Z0-9_\-\u0600-\u06FF ]/g, '').trim().replace(/\s+/g, '_').slice(0, 32) || 'OTHER';
   const safeTitle = (params.title || 'Receipt').replace(/[^a-zA-Z0-9_\-\u0600-\u06FF ]/g, '').trim() || 'Receipt';
-  const cleanFileName = `${params.transactionDate}_${safeCategory.toUpperCase()}${safeBankSlug}_${safeTitle}_Rs${params.amount || 0}_${params.uploadedByUsername || 'admin'}.jpg`;
+  const cleanFileName = `${params.transactionDate}_${safeCategorySlug.toUpperCase()}${safeSubSlug}_${safeTitle}_Rs${params.amount || 0}_${params.uploadedByUsername || 'admin'}.jpg`;
 
   const metadata = {
     name: cleanFileName,
@@ -1126,6 +1322,7 @@ export async function uploadReceiptToGoogleDrive(params: {
       shopId: params.shopId,
       title: params.title,
       category: safeCategory,
+      ...(cleanSubCategory ? { subCategory: cleanSubCategory } : {}),
       ...(cleanLoanBank ? { loanBankName: cleanLoanBank } : {}),
       amount: params.amount,
       transactionDate: params.transactionDate,
@@ -1217,6 +1414,7 @@ export async function uploadReceiptToGoogleDrive(params: {
     sizeBytes: Number(driveFile.size) || uploadBlob.size || params.file.size,
     title: params.title.trim() || 'Receipt Screenshot',
     category: safeCategory,
+    ...(cleanSubCategory ? { subCategory: cleanSubCategory } : {}),
     ...(cleanLoanBank ? { loanBankName: cleanLoanBank } : {}),
     amount: Number(params.amount) || 0,
     transactionDate: params.transactionDate,
@@ -1559,6 +1757,7 @@ export async function enqueueOfflineDriveUpload(params: {
   file: File;
   title: string;
   category: ReceiptCategory;
+  subCategory?: string;
   loanBankName?: string;
   amount: number;
   transactionDate: string;
@@ -1570,16 +1769,17 @@ export async function enqueueOfflineDriveUpload(params: {
   storeOwnerEmail?: string | null;
 }): Promise<PendingDriveUploadItem> {
   const { uploadBlob, previewDataUrl } = await prepareReceiptImageForVault(params.file);
-  const safeCategory = VALID_RECEIPT_CATEGORIES.includes(params.category) ? params.category : 'other';
+  const safeCategory = sanitizeReceiptCategory(params.category);
+  const cleanSubCategory = String(params.subCategory || params.loanBankName || '').trim().slice(0, 60);
   const cleanLoanBank =
-    safeCategory === 'loan_repayment' && params.loanBankName
-      ? params.loanBankName.trim().slice(0, 60)
-      : '';
-  const safeBankSlug = cleanLoanBank
-    ? `_${cleanLoanBank.replace(/[^a-zA-Z0-9_\-\u0600-\u06FF ]/g, '').trim()}`
+    safeCategory === 'loan_repayment' && cleanSubCategory ? cleanSubCategory : '';
+  const safeSubSlug = cleanSubCategory
+    ? `_${cleanSubCategory.replace(/[^a-zA-Z0-9_\-\u0600-\u06FF ]/g, '').trim()}`
     : '';
+  const safeCategorySlug =
+    safeCategory.replace(/[^a-zA-Z0-9_\-\u0600-\u06FF ]/g, '').trim().replace(/\s+/g, '_').slice(0, 32) || 'OTHER';
   const safeTitle = (params.title || 'Receipt').replace(/[^a-zA-Z0-9_\-\u0600-\u06FF ]/g, '').trim() || 'Receipt';
-  const cleanFileName = `${params.transactionDate}_${safeCategory.toUpperCase()}${safeBankSlug}_${safeTitle}_Rs${params.amount || 0}_${params.uploadedByUsername || 'admin'}.jpg`;
+  const cleanFileName = `${params.transactionDate}_${safeCategorySlug.toUpperCase()}${safeSubSlug}_${safeTitle}_Rs${params.amount || 0}_${params.uploadedByUsername || 'admin'}.jpg`;
 
   const item: PendingDriveUploadItem = {
     id: `pending_drv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -1593,6 +1793,7 @@ export async function enqueueOfflineDriveUpload(params: {
     previewDataUrl,
     title: params.title.trim() || 'Receipt Screenshot',
     category: safeCategory,
+    ...(cleanSubCategory ? { subCategory: cleanSubCategory } : {}),
     ...(cleanLoanBank ? { loanBankName: cleanLoanBank } : {}),
     amount: Number(params.amount) || 0,
     transactionDate: params.transactionDate,
@@ -1628,11 +1829,10 @@ async function uploadPreparedPendingItemToGoogleDrive(
   accessToken: string
 ): Promise<DriveReceiptRecord> {
   const folderId = await ensureDriveVaultFolder(item.shopName, accessToken);
-  const safeCategory = VALID_RECEIPT_CATEGORIES.includes(item.category) ? item.category : 'other';
+  const safeCategory = sanitizeReceiptCategory(item.category);
+  const cleanSubCategory = String(item.subCategory || item.loanBankName || '').trim().slice(0, 60);
   const cleanLoanBank =
-    safeCategory === 'loan_repayment' && item.loanBankName
-      ? item.loanBankName.trim().slice(0, 60)
-      : '';
+    safeCategory === 'loan_repayment' && cleanSubCategory ? cleanSubCategory : '';
 
   const metadata = {
     name: item.fileName,
@@ -1642,6 +1842,7 @@ async function uploadPreparedPendingItemToGoogleDrive(
       shopId: item.shopId,
       title: item.title,
       category: safeCategory,
+      ...(cleanSubCategory ? { subCategory: cleanSubCategory } : {}),
       ...(cleanLoanBank ? { loanBankName: cleanLoanBank } : {}),
       amount: item.amount,
       transactionDate: item.transactionDate,
@@ -1730,6 +1931,7 @@ async function uploadPreparedPendingItemToGoogleDrive(
     sizeBytes: Number(driveFile.size) || item.sizeBytes,
     title: item.title,
     category: safeCategory,
+    ...(cleanSubCategory ? { subCategory: cleanSubCategory } : {}),
     ...(cleanLoanBank ? { loanBankName: cleanLoanBank } : {}),
     amount: Number(item.amount) || 0,
     transactionDate: item.transactionDate,

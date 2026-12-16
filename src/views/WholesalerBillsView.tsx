@@ -407,7 +407,7 @@ export const WholesalerBillsView: React.FC = () => {
       </div>
 
       {/* Search Input with Instant Auto-Suggest Dropdown */}
-      <div className="relative z-30">
+      <div className="relative z-10">
         <Search className="w-4 h-4 text-blue-500 absolute left-3.5 top-3.5 pointer-events-none" />
         <input
           type="text"
@@ -444,7 +444,7 @@ export const WholesalerBillsView: React.FC = () => {
 
         {/* Auto-Suggest Dropdown directly under Search Bar */}
         {showSuggestions && search.trim().length > 0 && (
-          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border-2 border-blue-500/90 rounded-2xl shadow-xl max-h-64 overflow-y-auto divide-y divide-slate-100 z-40 animate-in fade-in zoom-in-95 duration-150">
+          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border-2 border-blue-500/90 rounded-2xl shadow-xl max-h-64 overflow-y-auto divide-y divide-slate-100 z-20 animate-in fade-in zoom-in-95 duration-150">
             <div className="px-3 py-1.5 bg-blue-50/80 text-[10px] font-black uppercase tracking-wider text-blue-700 flex items-center justify-between">
               <span>Auto-Suggest Accounts ({suggestionMatches.length})</span>
               <span>Click to Open</span>

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Eye,
   EyeOff,
@@ -15,12 +15,20 @@ import {
   Radio,
   Calendar,
   Sparkles,
-  Lock
+  Lock,
+  Boxes
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { DateNavigator } from '../components/DateNavigator';
 import { superAdminService } from '../superadmin/superAdminService';
 import { ControllableModuleId } from '../superadmin/types';
+import { DashboardMode } from '../types/pos';
+import {
+  DASHBOARD_MODE_UPDATED_EVENT,
+  computeInventoryDashboardMetrics,
+  resolveDashboardMode
+} from '../core/inventoryDashboardEngine';
+import { InventoryDashboardView } from './InventoryDashboardView';
 
 export const DashboardView: React.FC = () => {
   const {
@@ -41,9 +49,41 @@ export const DashboardView: React.FC = () => {
     getTotalPendingMarketBalance,
     dailyTransactions,
     easyloadRecords,
+    bottleItems,
+    stockTransactions,
+    customers,
+    wholesalers,
     currentUser,
     currentShop
   } = usePOS();
+
+  const [dashboardMode, setDashboardMode] = useState<DashboardMode>(() =>
+    resolveDashboardMode(currentShop?.dashboard_mode, currentShop?.id)
+  );
+
+  useEffect(() => {
+    setDashboardMode(resolveDashboardMode(currentShop?.dashboard_mode, currentShop?.id));
+  }, [currentShop?.dashboard_mode, currentShop?.id]);
+
+  useEffect(() => {
+    const onModeChange = () => {
+      setDashboardMode(resolveDashboardMode(currentShop?.dashboard_mode, currentShop?.id));
+    };
+    window.addEventListener(DASHBOARD_MODE_UPDATED_EVENT, onModeChange);
+    return () => window.removeEventListener(DASHBOARD_MODE_UPDATED_EVENT, onModeChange);
+  }, [currentShop?.dashboard_mode, currentShop?.id]);
+
+  const inventoryMetrics = useMemo(
+    () =>
+      computeInventoryDashboardMetrics(
+        bottleItems,
+        stockTransactions,
+        customers,
+        wholesalers,
+        filterDate
+      ),
+    [bottleItems, stockTransactions, customers, wholesalers, filterDate]
+  );
 
   const [, setPermTick] = useState(0);
   useEffect(() => {
@@ -160,6 +200,10 @@ export const DashboardView: React.FC = () => {
       year: 'numeric'
     });
   })();
+
+  if (dashboardMode === 'inventory') {
+    return <InventoryDashboardView />;
+  }
 
   return (
     <div className="space-y-3.5 sm:space-y-4 pb-24 sm:pb-12">
@@ -561,10 +605,67 @@ export const DashboardView: React.FC = () => {
           </div>
 
           <div className="flex items-center justify-between gap-2 text-sm sm:text-base border-t border-dashed border-white/30 pt-2.5 mt-2">
-            <span className="font-bold">Total Net Profit:</span>
-            <b className="text-[#f1c40f] font-mono text-lg font-black drop-shadow-xs whitespace-nowrap shrink-0">
+            <span className="font-bold">Total Net Profit (Load / Cash):</span>
+            <b className="text-[#f1c40f] font-mono tabular-nums text-lg font-black drop-shadow-xs whitespace-nowrap shrink-0">
               Rs. {Math.round(bachat.totalNetBachat).toLocaleString()}
             </b>
+          </div>
+
+          {/* Cross-Dashboard Income: POS Inventory Sales & Net Profit */}
+          <div className="mt-3 pt-3 border-t border-white/25 space-y-1.5 bg-black/15 rounded-xl p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-amber-200 flex items-center gap-1.5">
+                <Boxes className="w-3.5 h-3.5 shrink-0" />
+                <span>POS Inventory Income ({formattedDate})</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveView('bottle_stock')}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-white hover:text-amber-200 underline underline-offset-2 cursor-pointer whitespace-nowrap"
+              >
+                <span>POS Stock</span>
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-white/90">
+                Inventory POS Sale ({inventoryMetrics.daily.billsCount} Bills):
+              </span>
+              <b className="font-mono tabular-nums whitespace-nowrap shrink-0">
+                Rs. {Math.round(inventoryMetrics.daily.netSales).toLocaleString()}
+              </b>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-white/90">
+                Inventory Net Profit ({inventoryMetrics.daily.profitMarginPct}% of Rs. {Math.round(inventoryMetrics.daily.netSales).toLocaleString()}):
+              </span>
+              <b className="font-mono tabular-nums text-emerald-200 whitespace-nowrap shrink-0">
+                Rs. {Math.round(inventoryMetrics.daily.netProfit).toLocaleString()}
+              </b>
+            </div>
+
+            {(inventoryMetrics.expiredItems.length > 0 ||
+              inventoryMetrics.nearExpiryItems.length > 0) && (
+              <div className="flex items-center justify-between gap-2 text-[11px] text-amber-200 pt-0.5">
+                <span>Expiry / Near Expiry Alerts:</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('bottle_stock')}
+                  className="font-mono tabular-nums font-bold underline cursor-pointer"
+                >
+                  {inventoryMetrics.expiredItems.length} Exp ·{' '}
+                  {inventoryMetrics.nearExpiryItems.length} Near
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 text-xs sm:text-sm border-t border-white/20 pt-2 mt-1">
+              <span className="font-bold text-white">Combined Total Business Profit:</span>
+              <b className="text-[#f1c40f] font-mono tabular-nums text-base font-black whitespace-nowrap shrink-0">
+                Rs. {Math.round(bachat.totalNetBachat + inventoryMetrics.daily.netProfit).toLocaleString()}
+              </b>
+            </div>
           </div>
 
           <button

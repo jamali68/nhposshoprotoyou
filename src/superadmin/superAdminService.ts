@@ -16,7 +16,15 @@ import {
 } from '../services/videoGuideService';
 import {
   CustomSimNetwork,
-  sanitizeCustomSimNetworks
+  CustomSimOption,
+  sanitizeCustomSimNetworks,
+  sanitizeCustomSimCategories,
+  sanitizeCustomSimRegions,
+  sanitizeCustomSimValidities,
+  sanitizeCustomSimSocialApps,
+  sanitizeCustomSimGamingApps,
+  sanitizeCustomSimPackageFields,
+  sanitizeSimPackageShareLinks
 } from '../services/simPackagesService';
 
 /**
@@ -545,6 +553,13 @@ export const DEFAULT_MODULE_CONTROL_CONFIG: PlatformModuleControlConfig = {
   showVideoGuidePublicStats: false,
   allowShopAdminsAddSimPackages: false,
   customSimNetworks: [],
+  customSimCategories: [],
+  customSimRegions: [],
+  customSimValidities: [],
+  customSimSocialApps: [],
+  customSimGamingApps: [],
+  customSimPackageFields: [],
+  simPackageShareLinks: [],
   updatedAt: new Date().toISOString(),
   updatedBy: MASTER_EMAIL
 };
@@ -744,7 +759,14 @@ export const superAdminService = {
             : [],
           showVideoGuidePublicStats: Boolean(parsed.showVideoGuidePublicStats),
           allowShopAdminsAddSimPackages: Boolean(parsed.allowShopAdminsAddSimPackages),
-          customSimNetworks: sanitizeCustomSimNetworks(parsed.customSimNetworks)
+          customSimNetworks: sanitizeCustomSimNetworks(parsed.customSimNetworks),
+          customSimCategories: sanitizeCustomSimCategories(parsed.customSimCategories),
+          customSimRegions: sanitizeCustomSimRegions(parsed.customSimRegions),
+          customSimValidities: sanitizeCustomSimValidities(parsed.customSimValidities),
+          customSimSocialApps: sanitizeCustomSimSocialApps(parsed.customSimSocialApps),
+          customSimGamingApps: sanitizeCustomSimGamingApps(parsed.customSimGamingApps),
+          customSimPackageFields: sanitizeCustomSimPackageFields(parsed.customSimPackageFields),
+          simPackageShareLinks: sanitizeSimPackageShareLinks(parsed.simPackageShareLinks)
         };
       }
     } catch {}
@@ -810,7 +832,28 @@ export const superAdminService = {
           : Boolean(localCurrent.allowShopAdminsAddSimPackages),
       customSimNetworks: Array.isArray(cloudData.customSimNetworks)
         ? sanitizeCustomSimNetworks(cloudData.customSimNetworks)
-        : sanitizeCustomSimNetworks(localCurrent.customSimNetworks)
+        : sanitizeCustomSimNetworks(localCurrent.customSimNetworks),
+      customSimCategories: Array.isArray(cloudData.customSimCategories)
+        ? sanitizeCustomSimCategories(cloudData.customSimCategories)
+        : sanitizeCustomSimCategories(localCurrent.customSimCategories),
+      customSimRegions: Array.isArray(cloudData.customSimRegions)
+        ? sanitizeCustomSimRegions(cloudData.customSimRegions)
+        : sanitizeCustomSimRegions(localCurrent.customSimRegions),
+      customSimValidities: Array.isArray(cloudData.customSimValidities)
+        ? sanitizeCustomSimValidities(cloudData.customSimValidities)
+        : sanitizeCustomSimValidities(localCurrent.customSimValidities),
+      customSimSocialApps: Array.isArray(cloudData.customSimSocialApps)
+        ? sanitizeCustomSimSocialApps(cloudData.customSimSocialApps)
+        : sanitizeCustomSimSocialApps(localCurrent.customSimSocialApps),
+      customSimGamingApps: Array.isArray(cloudData.customSimGamingApps)
+        ? sanitizeCustomSimGamingApps(cloudData.customSimGamingApps)
+        : sanitizeCustomSimGamingApps(localCurrent.customSimGamingApps),
+      customSimPackageFields: Array.isArray(cloudData.customSimPackageFields)
+        ? sanitizeCustomSimPackageFields(cloudData.customSimPackageFields)
+        : sanitizeCustomSimPackageFields(localCurrent.customSimPackageFields),
+      simPackageShareLinks: Array.isArray(cloudData.simPackageShareLinks)
+        ? sanitizeSimPackageShareLinks(cloudData.simPackageShareLinks)
+        : sanitizeSimPackageShareLinks(localCurrent.simPackageShareLinks)
     };
     try {
       const prevRaw = localStorage.getItem(MODULE_CONTROL_STORAGE_KEY);
@@ -953,6 +996,93 @@ export const superAdminService = {
       });
     } catch (err) {
       console.error('Error saving customSimNetworks to Firestore:', err);
+      return false;
+    }
+  },
+
+  /**
+   * Save Super Admin managed website link(s) for SIM Package Share Cards to local cache & Firestore (platform_settings/module_control)
+   */
+  async saveSimPackageShareLinks(links: string[]): Promise<boolean> {
+    const sanitized = sanitizeSimPackageShareLinks(links);
+    const current = this.getModuleControlConfig();
+    const nextConfig: PlatformModuleControlConfig = {
+      ...current,
+      simPackageShareLinks: sanitized,
+      updatedAt: new Date().toISOString()
+    };
+    try {
+      localStorage.setItem(MODULE_CONTROL_STORAGE_KEY, JSON.stringify(nextConfig));
+      window.dispatchEvent(new CustomEvent('taj_module_control_updated', { detail: nextConfig }));
+    } catch {}
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return false;
+    }
+    try {
+      return await writeAdminDocResilient('platform_settings', 'module_control', {
+        simPackageShareLinks: sanitized,
+        updatedAt: nextConfig.updatedAt
+      });
+    } catch (err) {
+      console.error('Error saving simPackageShareLinks to Firestore:', err);
+      return false;
+    }
+  },
+
+  /**
+   * Save Super Admin custom SIM option list (Categories / Regions / Validities / Social Apps / Gaming Apps / Custom Fields) to local cache & Firestore
+   */
+  async saveCustomSimOptions(
+    kind: 'categories' | 'regions' | 'validities' | 'social_apps' | 'gaming_apps' | 'custom_fields',
+    items: CustomSimOption[]
+  ): Promise<boolean> {
+    const fieldKey =
+      kind === 'categories'
+        ? 'customSimCategories'
+        : kind === 'regions'
+        ? 'customSimRegions'
+        : kind === 'validities'
+        ? 'customSimValidities'
+        : kind === 'social_apps'
+        ? 'customSimSocialApps'
+        : kind === 'gaming_apps'
+        ? 'customSimGamingApps'
+        : 'customSimPackageFields';
+    const sanitized =
+      kind === 'categories'
+        ? sanitizeCustomSimCategories(items)
+        : kind === 'regions'
+        ? sanitizeCustomSimRegions(items)
+        : kind === 'validities'
+        ? sanitizeCustomSimValidities(items)
+        : kind === 'social_apps'
+        ? sanitizeCustomSimSocialApps(items)
+        : kind === 'gaming_apps'
+        ? sanitizeCustomSimGamingApps(items)
+        : sanitizeCustomSimPackageFields(items);
+
+    const current = this.getModuleControlConfig();
+    const nextConfig: PlatformModuleControlConfig = {
+      ...current,
+      [fieldKey]: sanitized,
+      updatedAt: new Date().toISOString()
+    };
+    try {
+      localStorage.setItem(MODULE_CONTROL_STORAGE_KEY, JSON.stringify(nextConfig));
+      window.dispatchEvent(new CustomEvent('taj_module_control_updated', { detail: nextConfig }));
+    } catch {}
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return false;
+    }
+    try {
+      return await writeAdminDocResilient('platform_settings', 'module_control', {
+        [fieldKey]: sanitized,
+        updatedAt: nextConfig.updatedAt
+      });
+    } catch (err) {
+      console.error(`Error saving ${fieldKey} to Firestore:`, err);
       return false;
     }
   },

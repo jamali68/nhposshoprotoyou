@@ -56,10 +56,16 @@ import { usePOS } from '../context/POSContext';
 import { superAdminService } from '../superadmin/superAdminService';
 import {
   DriveReceiptRecord,
+  BuiltInReceiptCategory,
   ReceiptCategory,
+  BUILT_IN_RECEIPT_CATEGORIES,
+  loadCustomReceiptCategories,
+  addCustomReceiptCategory,
+  removeCustomReceiptCategory,
   DEFAULT_LOAN_REPAYMENT_BANKS,
-  loadLoanRepaymentBanks,
-  addCustomLoanRepaymentBank,
+  loadAllSubCategoriesMap,
+  addSubCategoryToCategory,
+  removeSubCategoryFromCategory,
   DriveStorageQuotaInfo,
   ConnectedStaffDriveAccount,
   initDriveVaultAuth,
@@ -94,47 +100,88 @@ type VaultViewMode = 'grid_2' | 'grid_1' | 'grid_3' | 'list';
 
 const VIEW_MODE_STORAGE_KEY = 'taj_pos_drive_vault_view_mode';
 
-const CATEGORY_META: Record<
-  ReceiptCategory,
-  { label: string; urduLabel: string; badgeClass: string; dotClass: string }
-> = {
+interface CategoryDisplayMeta {
+  label: string;
+  urduOnly: string;
+  urduLabel: string;
+  badgeClass: string;
+  dotClass: string;
+  isCustom?: boolean;
+}
+
+const CATEGORY_META: Record<BuiltInReceiptCategory, CategoryDisplayMeta> = {
   sending: {
-    label: 'Sending Payment',
+    label: 'Sending',
+    urduOnly: 'پیمنٹ بھیجی',
     urduLabel: 'پیمنٹ بھیجی (Sending)',
     badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     dotClass: 'bg-emerald-500'
   },
   receiving: {
-    label: 'Receiving Payment',
+    label: 'Receiving',
+    urduOnly: 'پیمنٹ وصول',
     urduLabel: 'پیمنٹ وصول (Receiving)',
     badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
     dotClass: 'bg-blue-500'
   },
   bill_payment: {
-    label: 'Wholesaler / Bill',
+    label: 'Bill Payment',
+    urduOnly: 'بل ادائیگی',
     urduLabel: 'بل ادائیگی (Bill Payment)',
     badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
     dotClass: 'bg-indigo-500'
   },
   loan_repayment: {
     label: 'Loan Repayment',
+    urduOnly: 'قرض ادائیگی',
     urduLabel: 'قرض ادائیگی (Loan Repayment)',
     badgeClass: 'bg-violet-50 text-violet-700 border-violet-200',
     dotClass: 'bg-violet-500'
   },
   easyload: {
-    label: 'EasyLoad / Mobile',
+    label: 'EasyLoad / Wallet',
+    urduOnly: 'لوڈ / موبائل والٹ',
     urduLabel: 'ایزی لوڈ / موبائل والٹ',
     badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
     dotClass: 'bg-amber-500'
   },
   other: {
     label: 'Other Receipt',
+    urduOnly: 'دیگر رسید',
     urduLabel: 'دیگر رسید (Other)',
     badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
     dotClass: 'bg-slate-500'
   }
 };
+
+const CUSTOM_CATEGORY_PALETTE = [
+  { badgeClass: 'bg-teal-50 text-teal-700 border-teal-200', dotClass: 'bg-teal-500' },
+  { badgeClass: 'bg-rose-50 text-rose-700 border-rose-200', dotClass: 'bg-rose-500' },
+  { badgeClass: 'bg-cyan-50 text-cyan-700 border-cyan-200', dotClass: 'bg-cyan-500' },
+  { badgeClass: 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200', dotClass: 'bg-fuchsia-500' },
+  { badgeClass: 'bg-orange-50 text-orange-700 border-orange-200', dotClass: 'bg-orange-500' }
+];
+
+function getCategoryMeta(catKey: ReceiptCategory): CategoryDisplayMeta {
+  const lower = String(catKey || 'other').trim().toLowerCase() as BuiltInReceiptCategory;
+  if (CATEGORY_META[lower]) {
+    return CATEGORY_META[lower];
+  }
+  const cleanLabel = String(catKey || 'Other').trim() || 'Other';
+  let hash = 0;
+  for (let i = 0; i < cleanLabel.length; i += 1) {
+    hash = (hash * 31 + cleanLabel.charCodeAt(i)) >>> 0;
+  }
+  const style = CUSTOM_CATEGORY_PALETTE[hash % CUSTOM_CATEGORY_PALETTE.length];
+  return {
+    label: cleanLabel,
+    urduOnly: '',
+    urduLabel: cleanLabel,
+    badgeClass: style.badgeClass,
+    dotClass: style.dotClass,
+    isCustom: true
+  };
+}
 
 function formatBytesToGB(bytes?: number): string {
   if (!bytes || bytes <= 0) return '0.00 GB';
@@ -153,6 +200,38 @@ function formatBytesToKB(bytes?: number): string {
     return `${(kb / 1024).toFixed(2)} MB`;
   }
   return `${Math.round(kb)} KB`;
+}
+
+function getTodayLocalIsoDate(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function formatVaultDisplayDate(isoDate?: string): string {
+  const raw = String(isoDate || '').trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (!match) return raw || getTodayLocalIsoDate();
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec'
+  ];
+  const monthLabel = months[monthIdx] || match[2];
+  return `${String(day).padStart(2, '0')} ${monthLabel} ${year}`;
 }
 
 export const GoogleDriveVaultView: React.FC = () => {
@@ -231,27 +310,141 @@ export const GoogleDriveVaultView: React.FC = () => {
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'all' | ReceiptCategory>('all');
-  const [selectedLoanBankFilter, setSelectedLoanBankFilter] = useState<string>('all');
+  const [selectedSubCategoryFilter, setSelectedSubCategoryFilter] = useState<string>('all');
   const [selectedStaffFilter, setSelectedStaffFilter] = useState<string>('all');
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>('');
 
-  // Loan Repayment Banks (Defaults: Akhuwat, Kashf, Halan + Shop Custom Banks)
-  const [loanBanks, setLoanBanks] = useState<string[]>(() => loadLoanRepaymentBanks(shopId));
-  const [selectedLoanBank, setSelectedLoanBank] = useState<string>(DEFAULT_LOAN_REPAYMENT_BANKS[0]);
-  const [showAddLoanBankInput, setShowAddLoanBankInput] = useState(false);
-  const [newLoanBankInput, setNewLoanBankInput] = useState('');
+  // Custom Receipt Categories & Per-Category Sub-Categories (Defaults + Shop Custom)
+  const [customCategories, setCustomCategories] = useState<string[]>(() =>
+    loadCustomReceiptCategories(shopId)
+  );
+  const [subCategoriesMap, setSubCategoriesMap] = useState<Record<string, string[]>>(() =>
+    loadAllSubCategoriesMap(shopId)
+  );
+
+  // Unified Add Category / Sub-Category state (Upload Modal)
+  const [showAddCategoryInput, setShowAddCategoryInput] = useState(false);
+  const [addCategoryMode, setAddCategoryMode] = useState<'main' | 'sub'>('main');
+  const [newCategoryInput, setNewCategoryInput] = useState('');
+  const [targetParentCategory, setTargetParentCategory] = useState<ReceiptCategory>('sending');
+
+  // Unified Add Category / Sub-Category state (Main Filter Bar)
+  const [showFilterAddCategoryInput, setShowFilterAddCategoryInput] = useState(false);
+  const [filterAddCategoryMode, setFilterAddCategoryMode] = useState<'main' | 'sub'>('main');
+  const [newFilterCategoryInput, setNewFilterCategoryInput] = useState('');
+  const [filterTargetParentCategory, setFilterTargetParentCategory] =
+    useState<ReceiptCategory>('loan_repayment');
+
+  // Selected Sub-Category in Upload Modal (works for loan_repayment banks & any other category!)
+  const [selectedUploadSubCategory, setSelectedUploadSubCategory] = useState<string>('');
 
   useEffect(() => {
-    setLoanBanks(loadLoanRepaymentBanks(shopId));
+    setCustomCategories(loadCustomReceiptCategories(shopId));
+    setSubCategoriesMap(loadAllSubCategoriesMap(shopId));
   }, [shopId]);
 
-  const handleAddCustomLoanBank = () => {
-    const { banks, addedName } = addCustomLoanRepaymentBank(shopId, newLoanBankInput);
-    if (!addedName) return;
-    setLoanBanks(banks);
-    setSelectedLoanBank(addedName);
-    setNewLoanBankInput('');
-    setShowAddLoanBankInput(false);
+  const allCategoryKeys = useMemo<ReceiptCategory[]>(() => {
+    const list: ReceiptCategory[] = [...BUILT_IN_RECEIPT_CATEGORIES];
+    const seen = new Set<string>(list.map(c => c.toLowerCase()));
+    for (const c of customCategories) {
+      const clean = String(c || '').trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        list.push(clean);
+      }
+    }
+    for (const r of receipts) {
+      const clean = String(r.category || '').trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        list.push(clean);
+      }
+    }
+    return list;
+  }, [customCategories, receipts]);
+
+  const getSubCategoriesFor = (catKey: ReceiptCategory): string[] => {
+    const normalizedKey = String(catKey || 'other').trim().toLowerCase();
+    const saved = subCategoriesMap[normalizedKey] || [];
+    const seen = new Set<string>(saved.map(s => s.toLowerCase()));
+    const merged = [...saved];
+    for (const r of receipts) {
+      if (String(r.category || '').trim().toLowerCase() !== normalizedKey) continue;
+      const sub = String(r.subCategory || r.loanBankName || '').trim();
+      if (sub && !seen.has(sub.toLowerCase())) {
+        seen.add(sub.toLowerCase());
+        merged.push(sub);
+      }
+    }
+    return merged;
+  };
+
+  const handleSaveCategoryOrSubInModal = () => {
+    const raw = newCategoryInput.trim();
+    if (!raw) return;
+    if (addCategoryMode === 'main') {
+      const { categories, addedCategory } = addCustomReceiptCategory(shopId, raw);
+      if (!addedCategory) return;
+      setCustomCategories(categories);
+      setUploadCategory(addedCategory);
+      setSelectedUploadSubCategory('');
+    } else {
+      const parentCat = targetParentCategory || uploadCategory || 'sending';
+      const { map, addedName } = addSubCategoryToCategory(shopId, parentCat, raw);
+      if (!addedName) return;
+      setSubCategoriesMap(map);
+      setUploadCategory(parentCat);
+      setSelectedUploadSubCategory(addedName);
+    }
+    setNewCategoryInput('');
+    setShowAddCategoryInput(false);
+  };
+
+  const handleSaveCategoryOrSubFromFilter = () => {
+    const raw = newFilterCategoryInput.trim();
+    if (!raw) return;
+    if (filterAddCategoryMode === 'main') {
+      const { categories, addedCategory } = addCustomReceiptCategory(shopId, raw);
+      if (!addedCategory) return;
+      setCustomCategories(categories);
+      setSelectedCategory(addedCategory);
+      setSelectedSubCategoryFilter('all');
+    } else {
+      const parentCat =
+        filterTargetParentCategory ||
+        (selectedCategory !== 'all' ? selectedCategory : 'loan_repayment');
+      const { map, addedName } = addSubCategoryToCategory(shopId, parentCat, raw);
+      if (!addedName) return;
+      setSubCategoriesMap(map);
+      setSelectedCategory(parentCat);
+      setSelectedSubCategoryFilter(addedName);
+    }
+    setNewFilterCategoryInput('');
+    setShowFilterAddCategoryInput(false);
+  };
+
+  const handleRemoveCustomCategory = (catName: string) => {
+    const next = removeCustomReceiptCategory(shopId, catName);
+    setCustomCategories(next);
+    if (uploadCategory.toLowerCase() === catName.toLowerCase()) {
+      setUploadCategory('sending');
+      setSelectedUploadSubCategory('');
+    }
+    if (selectedCategory.toLowerCase() === catName.toLowerCase()) {
+      setSelectedCategory('all');
+      setSelectedSubCategoryFilter('all');
+    }
+  };
+
+  const handleRemoveSubCategory = (parentCat: ReceiptCategory, subName: string) => {
+    const nextMap = removeSubCategoryFromCategory(shopId, parentCat, subName);
+    setSubCategoriesMap(nextMap);
+    if (selectedUploadSubCategory.toLowerCase() === subName.toLowerCase()) {
+      setSelectedUploadSubCategory('');
+    }
+    if (selectedSubCategoryFilter.toLowerCase() === subName.toLowerCase()) {
+      setSelectedSubCategoryFilter('all');
+    }
   };
 
   // Upload Form / Modal State
@@ -774,10 +967,12 @@ export const GoogleDriveVaultView: React.FC = () => {
     let activeToken = accessToken || (await getDriveAccessToken(shopId, currentUsername));
     let activeDriveEmail = connectedEmail || getConnectedDriveEmailInMemory(shopId, currentUsername);
 
+    const resolvedSubCategory =
+      selectedUploadSubCategory.trim() ||
+      (uploadCategory === 'loan_repayment' ? DEFAULT_LOAN_REPAYMENT_BANKS[0] : '') ||
+      undefined;
     const resolvedLoanBank =
-      uploadCategory === 'loan_repayment'
-        ? (selectedLoanBank || DEFAULT_LOAN_REPAYMENT_BANKS[0]).trim()
-        : undefined;
+      uploadCategory === 'loan_repayment' ? resolvedSubCategory : undefined;
 
     const queueForOfflineAutoSync = async () => {
       const queuedItem = await enqueueOfflineDriveUpload({
@@ -787,6 +982,7 @@ export const GoogleDriveVaultView: React.FC = () => {
         file: selectedFile,
         title: uploadTitle.trim() || 'Payment Receipt Screenshot',
         category: uploadCategory,
+        subCategory: resolvedSubCategory,
         loanBankName: resolvedLoanBank,
         amount: Number(uploadAmount) || 0,
         transactionDate: uploadDate || new Date().toISOString().slice(0, 10),
@@ -881,6 +1077,7 @@ export const GoogleDriveVaultView: React.FC = () => {
           file: selectedFile,
           title: uploadTitle.trim() || 'Payment Receipt Screenshot',
           category: uploadCategory,
+          subCategory: resolvedSubCategory,
           loanBankName: resolvedLoanBank,
           amount: Number(uploadAmount) || 0,
           transactionDate: uploadDate || new Date().toISOString().slice(0, 10),
@@ -1080,15 +1277,19 @@ export const GoogleDriveVaultView: React.FC = () => {
       }
 
       // Category filter
-      if (selectedCategory !== 'all' && r.category !== selectedCategory) {
+      if (
+        selectedCategory !== 'all' &&
+        String(r.category || '').toLowerCase() !== String(selectedCategory).toLowerCase()
+      ) {
         return false;
       }
 
-      // Loan Repayment bank sub-filter
+      // Sub-Category filter (works for loan_repayment banks & any other category!)
       if (
-        selectedCategory === 'loan_repayment' &&
-        selectedLoanBankFilter !== 'all' &&
-        (r.loanBankName || '').toLowerCase() !== selectedLoanBankFilter.toLowerCase()
+        selectedCategory !== 'all' &&
+        selectedSubCategoryFilter !== 'all' &&
+        String(r.subCategory || r.loanBankName || '').toLowerCase() !==
+          selectedSubCategoryFilter.toLowerCase()
       ) {
         return false;
       }
@@ -1098,17 +1299,30 @@ export const GoogleDriveVaultView: React.FC = () => {
         return false;
       }
 
-      // Search query (Title, Bank Name, TID/Reference, Staff Name, Gmail, Amount)
+      // Search query (Title, Category, Sub-Category / Bank Name, TID/Reference, Staff Name, Gmail, Amount)
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
+        const catMeta = getCategoryMeta(r.category);
         const matchTitle = (r.title || '').toLowerCase().includes(q);
-        const matchBank = (r.loanBankName || '').toLowerCase().includes(q);
+        const matchCategory =
+          String(r.category || '').toLowerCase().includes(q) ||
+          catMeta.label.toLowerCase().includes(q) ||
+          catMeta.urduLabel.toLowerCase().includes(q);
+        const matchSub = String(r.subCategory || r.loanBankName || '').toLowerCase().includes(q);
         const matchRef = (r.referenceNote || '').toLowerCase().includes(q);
         const matchUser = (r.uploadedByName || '').toLowerCase().includes(q) ||
           (r.uploadedByUsername || '').toLowerCase().includes(q);
         const matchEmail = (r.uploaderDriveEmail || '').toLowerCase().includes(q);
         const matchAmount = String(r.amount || '').includes(q);
-        if (!matchTitle && !matchBank && !matchRef && !matchUser && !matchEmail && !matchAmount) {
+        if (
+          !matchTitle &&
+          !matchCategory &&
+          !matchSub &&
+          !matchRef &&
+          !matchUser &&
+          !matchEmail &&
+          !matchAmount
+        ) {
           return false;
         }
       }
@@ -1119,7 +1333,7 @@ export const GoogleDriveVaultView: React.FC = () => {
     receipts,
     selectedStaffFilter,
     selectedCategory,
-    selectedLoanBankFilter,
+    selectedSubCategoryFilter,
     selectedDateFilter,
     searchQuery,
     currentUsername
@@ -1783,12 +1997,39 @@ export const GoogleDriveVaultView: React.FC = () => {
 
               {/* Date Filter */}
               <div className="flex items-center gap-2">
-                <div className="relative">
+                <div
+                  className={`relative inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold transition-colors select-none ${
+                    selectedDateFilter
+                      ? 'bg-indigo-50/80 border-indigo-300 text-indigo-800'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <Calendar
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      selectedDateFilter ? 'text-indigo-600' : 'text-slate-500'
+                    }`}
+                  />
+                  <span className="whitespace-nowrap">
+                    {formatVaultDisplayDate(selectedDateFilter || getTodayLocalIsoDate())}
+                  </span>
+                  {!selectedDateFilter && (
+                    <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-slate-200/80 text-slate-600">
+                      All
+                    </span>
+                  )}
                   <input
                     type="date"
+                    aria-label="Filter receipts by date"
                     value={selectedDateFilter}
                     onChange={e => setSelectedDateFilter(e.target.value)}
-                    className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:border-indigo-500"
+                    onClick={e => {
+                      try {
+                        (
+                          e.currentTarget as HTMLInputElement & { showPicker?: () => void }
+                        ).showPicker?.();
+                      } catch {}
+                    }}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                   />
                 </div>
                 {selectedDateFilter && (
@@ -1875,7 +2116,10 @@ export const GoogleDriveVaultView: React.FC = () => {
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
                 <button
                   type="button"
-                  onClick={() => setSelectedCategory('all')}
+                  onClick={() => {
+                    setSelectedCategory('all');
+                    setSelectedSubCategoryFilter('all');
+                  }}
                   className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all shrink-0 cursor-pointer ${
                     selectedCategory === 'all'
                       ? 'bg-slate-900 text-white border-slate-900'
@@ -1885,9 +2129,10 @@ export const GoogleDriveVaultView: React.FC = () => {
                   All Categories ({receipts.length})
                 </button>
 
-                {(Object.keys(CATEGORY_META) as ReceiptCategory[]).map(catKey => {
-                  const meta = CATEGORY_META[catKey];
-                  const isSelected = selectedCategory === catKey;
+                {allCategoryKeys.map(catKey => {
+                  const meta = getCategoryMeta(catKey);
+                  const isSelected =
+                    String(selectedCategory).toLowerCase() === String(catKey).toLowerCase();
                   return (
                     <button
                       key={catKey}
@@ -1895,18 +2140,16 @@ export const GoogleDriveVaultView: React.FC = () => {
                       onClick={() => {
                         const nextCat = isSelected ? 'all' : catKey;
                         setSelectedCategory(nextCat);
-                        if (nextCat !== 'loan_repayment') {
-                          setSelectedLoanBankFilter('all');
-                        }
+                        setSelectedSubCategoryFilter('all');
                       }}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all shrink-0 cursor-pointer flex items-center gap-1.5 ${
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all shrink-0 cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                         isSelected
                           ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
                           : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
                       <span
-                        className={`w-2 h-2 rounded-full ${
+                        className={`w-2 h-2 rounded-full shrink-0 ${
                           isSelected ? 'bg-white' : meta.dotClass
                         }`}
                       />
@@ -1914,51 +2157,164 @@ export const GoogleDriveVaultView: React.FC = () => {
                     </button>
                   );
                 })}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!showFilterAddCategoryInput && selectedCategory !== 'all') {
+                      setFilterTargetParentCategory(selectedCategory);
+                    }
+                    setShowFilterAddCategoryInput(prev => !prev);
+                  }}
+                  className="px-3 py-1.5 rounded-xl text-[11px] font-bold border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition-colors shrink-0 cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Plus className="w-3 h-3 shrink-0" />
+                  <span>Add Category / Sub</span>
+                </button>
               </div>
 
-              {selectedCategory === 'loan_repayment' && (
-                <div className="w-full flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-                  <span className="text-[10px] font-black text-violet-700 uppercase shrink-0 flex items-center gap-1">
-                    <Building2 className="w-3 h-3" />
-                    Bank:
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedLoanBankFilter('all')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border shrink-0 cursor-pointer transition-colors ${
-                      selectedLoanBankFilter === 'all'
-                        ? 'bg-violet-600 text-white border-violet-600'
-                        : 'bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100'
-                    }`}
-                  >
-                    All Banks
-                  </button>
-                  {Array.from(
-                    new Set([
-                      ...loanBanks,
-                      ...receipts
-                        .filter(r => r.category === 'loan_repayment' && r.loanBankName)
-                        .map(r => r.loanBankName as string)
-                    ])
-                  ).map(bank => {
-                    const activeBank = selectedLoanBankFilter.toLowerCase() === bank.toLowerCase();
-                    return (
+              {showFilterAddCategoryInput && (
+                <div className="w-full p-2.5 rounded-xl bg-indigo-50/90 border border-indigo-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="inline-flex items-center p-0.5 bg-white rounded-lg border border-indigo-200">
                       <button
-                        key={bank}
                         type="button"
-                        onClick={() => setSelectedLoanBankFilter(activeBank ? 'all' : bank)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border shrink-0 cursor-pointer transition-colors ${
-                          activeBank
-                            ? 'bg-violet-600 text-white border-violet-600'
-                            : 'bg-white text-violet-700 border-violet-200 hover:bg-violet-50'
+                        onClick={() => setFilterAddCategoryMode('main')}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                          filterAddCategoryMode === 'main'
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        {bank}
+                        Main Category
                       </button>
-                    );
-                  })}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilterAddCategoryMode('sub');
+                          if (selectedCategory !== 'all') {
+                            setFilterTargetParentCategory(selectedCategory);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                          filterAddCategoryMode === 'sub'
+                            ? 'bg-violet-600 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Sub-Category
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowFilterAddCategoryInput(false);
+                        setNewFilterCategoryInput('');
+                      }}
+                      className="p-1 rounded-lg text-slate-500 hover:bg-indigo-100 cursor-pointer shrink-0"
+                      aria-label="Close add category"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {filterAddCategoryMode === 'sub' && (
+                    <div>
+                      <label className="block text-[10px] font-bold text-indigo-900 mb-1">
+                        Select Parent Category (مین کیٹیگری منتخب کریں)
+                      </label>
+                      <select
+                        value={filterTargetParentCategory}
+                        onChange={e => setFilterTargetParentCategory(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-white border border-indigo-300 rounded-lg text-xs font-semibold text-slate-900 focus:outline-none focus:border-indigo-600"
+                      >
+                        {allCategoryKeys.map(catKey => {
+                          const meta = getCategoryMeta(catKey);
+                          return (
+                            <option key={catKey} value={catKey}>
+                              {meta.urduLabel}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={newFilterCategoryInput}
+                      onChange={e => setNewFilterCategoryInput(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveCategoryOrSubFromFilter();
+                        }
+                      }}
+                      placeholder={
+                        filterAddCategoryMode === 'main'
+                          ? 'New main category (e.g. Electricity Bill, Shop Rent)...'
+                          : 'New sub-category (e.g. NRSP Bank, WAPDA, JazzCash)...'
+                      }
+                      className="flex-1 min-w-0 px-3 py-1.5 bg-white border border-indigo-300 rounded-lg text-xs font-semibold text-slate-900 focus:outline-none focus:border-indigo-600"
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveCategoryOrSubFromFilter}
+                      disabled={!newFilterCategoryInput.trim()}
+                      className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
+                    >
+                      Add
+                    </button>
+                  </div>
                 </div>
               )}
+
+              {selectedCategory !== 'all' &&
+                (() => {
+                  const subList = getSubCategoriesFor(selectedCategory);
+                  if (subList.length === 0) return null;
+                  return (
+                    <div className="w-full flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                      <span className="text-[10px] font-black text-violet-700 uppercase shrink-0 flex items-center gap-1">
+                        <Building2 className="w-3 h-3" />
+                        {selectedCategory === 'loan_repayment' ? 'Bank:' : 'Sub:'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSubCategoryFilter('all')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border shrink-0 cursor-pointer transition-colors ${
+                          selectedSubCategoryFilter === 'all'
+                            ? 'bg-violet-600 text-white border-violet-600'
+                            : 'bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100'
+                        }`}
+                      >
+                        All
+                      </button>
+                      {subList.map(subName => {
+                        const activeSub =
+                          selectedSubCategoryFilter.toLowerCase() === subName.toLowerCase();
+                        return (
+                          <button
+                            key={subName}
+                            type="button"
+                            onClick={() =>
+                              setSelectedSubCategoryFilter(activeSub ? 'all' : subName)
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border shrink-0 cursor-pointer transition-colors whitespace-nowrap ${
+                              activeSub
+                                ? 'bg-violet-600 text-white border-violet-600'
+                                : 'bg-white text-violet-700 border-violet-200 hover:bg-violet-50'
+                            }`}
+                          >
+                            {subName}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
 
               <div className="flex items-center gap-3 text-[11px] font-bold text-slate-600">
                 <span>
@@ -2003,7 +2359,7 @@ export const GoogleDriveVaultView: React.FC = () => {
         /* ==================== LIST VIEW (فہرست ویو) ==================== */
         <div className="space-y-2.5">
           {filteredReceipts.map(receipt => {
-            const catMeta = CATEGORY_META[receipt.category] || CATEGORY_META.other;
+            const catMeta = getCategoryMeta(receipt.category);
             const imgSrc = receipt.previewDataUrl || receipt.thumbnailLink || receipt.webContentLink;
             return (
               <div
@@ -2040,10 +2396,10 @@ export const GoogleDriveVaultView: React.FC = () => {
                       >
                         {catMeta.urduLabel}
                       </span>
-                      {receipt.category === 'loan_repayment' && receipt.loanBankName && (
+                      {(receipt.subCategory || receipt.loanBankName) && (
                         <span className="text-[10px] px-2 py-0.5 rounded-md border border-violet-300 bg-violet-100 text-violet-800 font-extrabold inline-flex items-center gap-1">
                           <Building2 className="w-3 h-3" />
-                          {receipt.loanBankName}
+                          {receipt.subCategory || receipt.loanBankName}
                         </span>
                       )}
                       <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
@@ -2129,7 +2485,7 @@ export const GoogleDriveVaultView: React.FC = () => {
         /* ==================== ADJUSTABLE GRID VIEWS (1x Large, 2x Standard, 3x Compact) ==================== */
         <div className={gridContainerClass}>
           {filteredReceipts.map(receipt => {
-            const catMeta = CATEGORY_META[receipt.category] || CATEGORY_META.other;
+            const catMeta = getCategoryMeta(receipt.category);
             const imgSrc = receipt.previewDataUrl || receipt.thumbnailLink || receipt.webContentLink;
             const isCompact3x = viewMode === 'grid_3';
             const isLarge1x = viewMode === 'grid_1';
@@ -2168,7 +2524,7 @@ export const GoogleDriveVaultView: React.FC = () => {
                     <span
                       className={`text-[9px] sm:text-[10px] px-2 py-0.5 rounded-md border font-black shadow-sm backdrop-blur-md bg-white/90 text-slate-800`}
                     >
-                      {isCompact3x ? String(receipt.category || 'other').toUpperCase() : catMeta.urduLabel}
+                      {isCompact3x ? catMeta.label.toUpperCase() : catMeta.urduLabel}
                     </span>
                     {!isCompact3x && (
                       <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-900/80 text-white font-bold backdrop-blur-sm">
@@ -2200,10 +2556,10 @@ export const GoogleDriveVaultView: React.FC = () => {
                       {receipt.title}
                     </h3>
 
-                    {receipt.category === 'loan_repayment' && receipt.loanBankName && (
+                    {(receipt.subCategory || receipt.loanBankName) && (
                       <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-50 border border-violet-200 text-violet-800 text-[10px] font-extrabold max-w-full truncate">
                         <Building2 className="w-3 h-3 shrink-0" />
-                        <span className="truncate">{receipt.loanBankName}</span>
+                        <span className="truncate">{receipt.subCategory || receipt.loanBankName}</span>
                       </div>
                     )}
 
@@ -2332,115 +2688,284 @@ export const GoogleDriveVaultView: React.FC = () => {
                       سکرین شاٹ یا بل کی تصویر منتخب کریں (Gallery / Camera)
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      EasyPaisa, JazzCash, Bank Transfer, या Wholesaler Bill Screenshot
+                      EasyPaisa, JazzCash, Bank Transfer, ya Wholesaler Bill Screenshot
                     </div>
                   </button>
                 )}
               </div>
 
-              {/* Category Selection */}
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  کیٹیگری (Receipt Type)
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {(Object.keys(CATEGORY_META) as ReceiptCategory[]).map(catKey => {
-                    const meta = CATEGORY_META[catKey];
-                    const active = uploadCategory === catKey;
-                    return (
+              {/* Category Selection + Unified Add New Category / Sub-Category Button */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-800 flex items-baseline gap-1.5 flex-wrap">
+                    <span>Receipt Category</span>
+                    <span dir="rtl" className="text-[11px] font-semibold text-slate-500">
+                      کیٹیگری
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!showAddCategoryInput) {
+                        setTargetParentCategory(uploadCategory || 'sending');
+                      }
+                      setShowAddCategoryInput(prev => !prev);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span>Add Category / Sub</span>
+                  </button>
+                </div>
+
+                {showAddCategoryInput && (
+                  <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex items-center p-0.5 bg-white rounded-lg border border-indigo-200">
+                        <button
+                          type="button"
+                          onClick={() => setAddCategoryMode('main')}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                            addCategoryMode === 'main'
+                              ? 'bg-indigo-600 text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Main Category
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddCategoryMode('sub');
+                            setTargetParentCategory(uploadCategory || 'loan_repayment');
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                            addCategoryMode === 'sub'
+                              ? 'bg-violet-600 text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Sub-Category
+                        </button>
+                      </div>
                       <button
-                        key={catKey}
                         type="button"
                         onClick={() => {
-                          setUploadCategory(catKey);
-                          if (catKey === 'loan_repayment' && !selectedLoanBank) {
-                            setSelectedLoanBank(loanBanks[0] || DEFAULT_LOAN_REPAYMENT_BANKS[0]);
+                          setShowAddCategoryInput(false);
+                          setNewCategoryInput('');
+                        }}
+                        className="p-1 rounded-lg text-slate-500 hover:bg-indigo-100 cursor-pointer shrink-0"
+                        aria-label="Close"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {addCategoryMode === 'sub' && (
+                      <div>
+                        <label className="block text-[10px] font-bold text-indigo-900 mb-1">
+                          Parent Category (کس کیٹیگری کے اندر بنانی ہے؟)
+                        </label>
+                        <select
+                          value={targetParentCategory}
+                          onChange={e => setTargetParentCategory(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-white border border-indigo-300 rounded-lg text-xs font-semibold text-slate-900 focus:outline-none focus:border-indigo-600"
+                        >
+                          {allCategoryKeys.map(catKey => {
+                            const meta = getCategoryMeta(catKey);
+                            return (
+                              <option key={catKey} value={catKey}>
+                                {meta.urduLabel}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={newCategoryInput}
+                        onChange={e => setNewCategoryInput(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSaveCategoryOrSubInModal();
                           }
                         }}
-                        className={`px-2.5 py-2 rounded-xl text-[11px] font-bold border text-left transition-all cursor-pointer flex items-center gap-1.5 ${
-                          active
-                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                        }`}
+                        placeholder={
+                          addCategoryMode === 'main'
+                            ? 'New main category (e.g. Electricity Bill, Shop Rent)...'
+                            : 'New sub-category (e.g. NRSP Bank, Khushhali, WAPDA)...'
+                        }
+                        className="flex-1 min-w-0 px-3 py-1.5 bg-white border border-indigo-300 rounded-lg text-xs font-semibold text-slate-900 focus:outline-none focus:border-indigo-600"
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSaveCategoryOrSubInModal}
+                        disabled={!newCategoryInput.trim()}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
                       >
-                        <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            active ? 'bg-white' : meta.dotClass
-                          }`}
-                        />
-                        <span className="truncate">{meta.urduLabel}</span>
+                        Add
                       </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {allCategoryKeys.map(catKey => {
+                    const meta = getCategoryMeta(catKey);
+                    const active =
+                      String(uploadCategory).toLowerCase() === String(catKey).toLowerCase();
+                    const isDeletableCustom =
+                      Boolean(meta.isCustom) &&
+                      customCategories.some(c => c.toLowerCase() === String(catKey).toLowerCase());
+                    return (
+                      <div key={catKey} className="relative group">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUploadCategory(catKey);
+                            setTargetParentCategory(catKey);
+                            const subs = getSubCategoriesFor(catKey);
+                            if (catKey === 'loan_repayment') {
+                              setSelectedUploadSubCategory(
+                                subs[0] || DEFAULT_LOAN_REPAYMENT_BANKS[0]
+                              );
+                            } else {
+                              setSelectedUploadSubCategory('');
+                            }
+                          }}
+                          className={`w-full px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 min-h-[44px] ${
+                            isDeletableCustom ? 'pr-7' : ''
+                          } ${
+                            active
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                              : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              active ? 'bg-white' : meta.dotClass
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1 flex flex-col leading-tight">
+                            <span className="text-[11px] font-bold truncate">{meta.label}</span>
+                            {meta.urduOnly && (
+                              <span
+                                dir="rtl"
+                                className={`text-[10px] truncate mt-0.5 ${
+                                  active ? 'text-indigo-100' : 'text-slate-500'
+                                }`}
+                              >
+                                {meta.urduOnly}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                        {isDeletableCustom && (
+                          <button
+                            type="button"
+                            onClick={e => {
+                              e.stopPropagation();
+                              handleRemoveCustomCategory(String(catKey));
+                            }}
+                            title="Remove custom category"
+                            className={`absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-md transition-colors cursor-pointer ${
+                              active
+                                ? 'text-indigo-100 hover:bg-white/20 hover:text-white'
+                                : 'text-slate-400 hover:bg-rose-50 hover:text-rose-600'
+                            }`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Loan Repayment Bank / Institution Selector (Akhuwat, Kashf, Halan + Add New) */}
-              {uploadCategory === 'loan_repayment' && (
-                <div className="rounded-2xl border border-violet-200 bg-violet-50/70 p-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-[11px] font-black text-violet-900 flex items-center gap-1.5">
-                      <Building2 className="w-3.5 h-3.5 text-violet-600" />
-                      <span>بینک / ادارے کا نام (Loan Bank / Institution)</span>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setShowAddLoanBankInput(prev => !prev)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-extrabold shadow-xs transition-colors cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Add New</span>
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5">
-                    {loanBanks.map(bankName => {
-                      const isSelected = selectedLoanBank.toLowerCase() === bankName.toLowerCase();
-                      return (
+              {/* Unified Sub-Category Selector (Appears automatically for Loan Repayment banks AND any category with sub-categories) */}
+              {(() => {
+                const activeSubs = getSubCategoriesFor(uploadCategory);
+                if (activeSubs.length === 0) return null;
+                const defaultLoanSet = new Set(
+                  DEFAULT_LOAN_REPAYMENT_BANKS.map(b => b.toLowerCase())
+                );
+                const catMeta = getCategoryMeta(uploadCategory);
+                return (
+                  <div className="rounded-2xl border border-violet-200 bg-violet-50/70 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-black text-violet-900 flex items-center gap-1.5">
+                        <Building2 className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+                        <span>
+                          {uploadCategory === 'loan_repayment'
+                            ? 'Loan Bank / Sub-Category (بینک / ادارہ)'
+                            : `${catMeta.label} — Sub-Category`}
+                        </span>
+                      </label>
+                      {uploadCategory !== 'loan_repayment' && selectedUploadSubCategory && (
                         <button
-                          key={bankName}
                           type="button"
-                          onClick={() => setSelectedLoanBank(bankName)}
-                          className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition-all cursor-pointer ${
-                            isSelected
-                              ? 'bg-violet-700 text-white border-violet-700 shadow-sm'
-                              : 'bg-white text-violet-800 border-violet-200 hover:bg-violet-100'
-                          }`}
+                          onClick={() => setSelectedUploadSubCategory('')}
+                          className="text-[10px] font-bold text-violet-700 hover:underline cursor-pointer"
                         >
-                          {bankName}
+                          Clear
                         </button>
-                      );
-                    })}
-                  </div>
-
-                  {showAddLoanBankInput && (
-                    <div className="flex items-center gap-2 pt-1">
-                      <input
-                        type="text"
-                        value={newLoanBankInput}
-                        onChange={e => setNewLoanBankInput(e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleAddCustomLoanBank();
-                          }
-                        }}
-                        placeholder="Enter bank / institution name (e.g. NRSP, Khushhali)"
-                        className="flex-1 px-3 py-1.5 bg-white border border-violet-300 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-violet-600"
-                        autoFocus
-                      />
-                      <button
-                        type="button"
-                        onClick={handleAddCustomLoanBank}
-                        disabled={!newLoanBankInput.trim()}
-                        className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
-                      >
-                        Add
-                      </button>
+                      )}
                     </div>
-                  )}
-                </div>
-              )}
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeSubs.map(subName => {
+                        const isSelected =
+                          selectedUploadSubCategory.toLowerCase() === subName.toLowerCase();
+                        const canDeleteSub = !(
+                          uploadCategory === 'loan_repayment' &&
+                          defaultLoanSet.has(subName.toLowerCase())
+                        );
+                        return (
+                          <div key={subName} className="inline-flex items-center">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedUploadSubCategory(
+                                  isSelected && uploadCategory !== 'loan_repayment' ? '' : subName
+                                )
+                              }
+                              className={`px-3 py-1.5 text-[11px] font-bold border transition-all cursor-pointer ${
+                                canDeleteSub ? 'rounded-l-xl border-r-0' : 'rounded-xl'
+                              } ${
+                                isSelected
+                                  ? 'bg-violet-700 text-white border-violet-700'
+                                  : 'bg-white text-violet-800 border-violet-200 hover:bg-violet-100'
+                              }`}
+                            >
+                              {subName}
+                            </button>
+                            {canDeleteSub && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveSubCategory(uploadCategory, subName)}
+                                title="Remove sub-category"
+                                className={`px-1.5 py-1.5 rounded-r-xl border border-l-0 transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-violet-700 text-violet-200 hover:text-white border-violet-700'
+                                    : 'bg-white text-slate-400 hover:text-rose-600 border-violet-200 hover:bg-rose-50'
+                                }`}
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Title / Party Name & Amount */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2480,12 +3005,26 @@ export const GoogleDriveVaultView: React.FC = () => {
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
                     تاریخ (Date)
                   </label>
-                  <input
-                    type="date"
-                    value={uploadDate}
-                    onChange={e => setUploadDate(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-indigo-500"
-                  />
+                  <div className="relative flex items-center justify-between gap-2 w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus-within:border-indigo-500">
+                    <span className="inline-flex items-center gap-2">
+                      <Calendar className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      <span>{formatVaultDisplayDate(uploadDate || getTodayLocalIsoDate())}</span>
+                    </span>
+                    <input
+                      type="date"
+                      aria-label="Receipt transaction date"
+                      value={uploadDate}
+                      onChange={e => setUploadDate(e.target.value || getTodayLocalIsoDate())}
+                      onClick={e => {
+                        try {
+                          (
+                            e.currentTarget as HTMLInputElement & { showPicker?: () => void }
+                          ).showPicker?.();
+                        } catch {}
+                      }}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -2545,10 +3084,10 @@ export const GoogleDriveVaultView: React.FC = () => {
                 <h3 className="text-sm sm:text-base font-black text-white truncate">
                   {inspectedReceipt.title}
                 </h3>
-                {inspectedReceipt.category === 'loan_repayment' && inspectedReceipt.loanBankName && (
+                {(inspectedReceipt.subCategory || inspectedReceipt.loanBankName) && (
                   <span className="px-2 py-0.5 rounded-md bg-violet-500/25 text-violet-200 border border-violet-400/40 text-xs font-extrabold inline-flex items-center gap-1">
                     <Building2 className="w-3 h-3" />
-                    {inspectedReceipt.loanBankName}
+                    {inspectedReceipt.subCategory || inspectedReceipt.loanBankName}
                   </span>
                 )}
                 <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-xs font-black">

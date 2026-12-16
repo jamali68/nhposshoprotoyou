@@ -5,6 +5,8 @@
 
 export type UserRole = 'super_admin' | 'admin' | 'manager' | 'cashier' | 'salesman' | 'user';
 
+export type DashboardMode = 'jazz_karyana' | 'inventory';
+
 export interface ShopProfile {
   id: string; // Shop ID (matches Owner UID)
   shop_name: string;
@@ -38,8 +40,18 @@ export interface ShopProfile {
     lastBypassedAt?: string;
   };
   easyload_commission_config?: import('../core/easyloadPurchaseEngine').EasyloadCommissionConfig;
+  pos_print_settings?: PosPrintSettings;
+  dashboard_mode?: DashboardMode;
   created_at: string;
   last_login?: string;
+}
+
+export interface PosPrintSettings {
+  defaultPaperSize: '58mm' | '63mm' | '80mm' | 'a4' | 'custom';
+  customWidthMm: number;
+  customMarginMm?: number;
+  customFontSizePx?: number;
+  footerNote?: string;
 }
 
 export interface User {
@@ -225,9 +237,41 @@ export interface BottleItem {
   category: string;
   total_stock: number;
   unit_price: number; // Retail sale price
+  purchase_rate?: number; // Purchase / Cost rate per unit
+  unit?: string; // e.g., Pcs, Pet, Pack, Box, Bottle, Kg
+  sku?: string;
+  barcode?: string;
+  min_stock?: number; // Low stock alert threshold (default 5)
+  supplier_name?: string;
+  expiry_date?: string; // YYYY-MM-DD optional expiry date
+  expiry_alert_days?: number; // Days before expiry to trigger alert (default 15)
   commission_per_unit: number; // Wholesale price
   salesman_price: number;
   extra_fields?: Record<string, any>;
+}
+
+export type StockMovementType =
+  | 'purchase'
+  | 'sale'
+  | 'damage'
+  | 'customer_return'
+  | 'supplier_return';
+
+export type PosBillPaymentMethod = 'cash' | 'jazzcash' | 'easypaisa' | 'bank' | 'udhar';
+
+export interface StockTransactionMeta {
+  movement_type?: StockMovementType;
+  purchase_rate?: number;
+  unit_rate?: number;
+  total_amount?: number;
+  bill_id?: string;
+  customer_name?: string;
+  customer_phone?: string;
+  payment_method?: PosBillPaymentMethod;
+  bill_discount?: number;
+  bill_paid?: number;
+  unit_label?: string;
+  updateItemPurchaseRate?: boolean;
 }
 
 export interface StockTransaction {
@@ -236,9 +280,20 @@ export interface StockTransaction {
   item_name: string;
   user_name: string;
   action_type: 'add' | 'remove' | 'reverse';
+  movement_type?: StockMovementType;
   quantity: number;
   note: string;
   created_at: string;
+  purchase_rate?: number;
+  unit_rate?: number;
+  total_amount?: number;
+  bill_id?: string;
+  customer_name?: string;
+  customer_phone?: string;
+  payment_method?: PosBillPaymentMethod;
+  bill_discount?: number;
+  bill_paid?: number;
+  unit_label?: string;
 }
 
 export interface EditHistoryRecord {

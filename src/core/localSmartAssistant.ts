@@ -10,6 +10,7 @@ import type {
   DailyTransaction,
   EasyloadRecord,
   ShopReminder,
+  StockTransaction,
   WholesalerBill
 } from '../types/pos';
 import {
@@ -30,6 +31,7 @@ import {
   normalizeEasyloadCommissionConfig
 } from './easyloadPurchaseEngine';
 import { buildExpenseIncomeReport } from './expenseReportEngine';
+import { computeInventoryDashboardMetrics } from './inventoryDashboardEngine';
 import {
   AssistantLangMode,
   GUIDED_ONBOARDING_PLAYBOOK,
@@ -45,9 +47,62 @@ import {
   pickTri,
   syncAssistantKnowledgeCache
 } from './smartAssistantDictionary';
+import {
+  SmartAssistantAutocompleteSuggestion,
+  SmartAssistantPendingAction,
+  SmartAssistantWhatsAppReminder,
+  buildDailyBriefingReply,
+  buildWhatsAppReminderPayload,
+  fuzzyTextMatch,
+  getSmartAssistantAutocompleteSuggestions,
+  tryBuildAccountFollowUpReply,
+  tryBuildDateRangeComparisonReply,
+  tryBuildQuickActionProposal,
+  tryBuildSmartItemMarginReply
+} from './smartAssistantAdvanced';
+import {
+  SmartAssistantPinnedQuery,
+  tryBuildBusinessInsightsReply,
+  tryBuildCalculatorReply,
+  tryBuildPaymentActionProposal,
+  tryBuildSmartReorderReply
+} from './smartAssistantPro';
+import {
+  SmartAssistantTaughtQaRule,
+  getCachedTaughtQaRules,
+  matchTaughtQaRule
+} from './smartAssistantLearning';
+import {
+  SUPER_ADMIN_QUICK_CHIPS,
+  SmartAssistantBroadcastQueue,
+  SmartAssistantBroadcastRecipient,
+  SuperAdminBroadcastAudience,
+  buildNonSuperAdminBlockedReply,
+  formatBroadcastMessageForShop,
+  isPlatformSuperAdminQuery,
+  tryBuildSuperAdminReply
+} from './smartAssistantSuperAdmin';
+import type { TenantShopInfo } from '../superadmin/types';
 
-export type { AssistantLangMode };
-export { detectAssistantLanguage, hasUrduScript, syncAssistantKnowledgeCache };
+export type {
+  AssistantLangMode,
+  SmartAssistantAutocompleteSuggestion,
+  SmartAssistantBroadcastQueue,
+  SmartAssistantBroadcastRecipient,
+  SmartAssistantPendingAction,
+  SmartAssistantPinnedQuery,
+  SmartAssistantTaughtQaRule,
+  SmartAssistantWhatsAppReminder,
+  SuperAdminBroadcastAudience
+};
+export {
+  SUPER_ADMIN_QUICK_CHIPS,
+  detectAssistantLanguage,
+  formatBroadcastMessageForShop,
+  getSmartAssistantAutocompleteSuggestions,
+  hasUrduScript,
+  syncAssistantKnowledgeCache
+};
 
 export const SMART_BOT_STORAGE_KEY = 'nh_smart_bot_enabled';
 export const SMART_BOT_TOGGLE_EVENT = 'nh_smart_bot_toggled';
@@ -61,12 +116,32 @@ export interface SmartAssistantRow {
   emphasis?: 'neutral' | 'positive' | 'warning' | 'danger';
 }
 
+export interface SmartAssistantAccountChoice {
+  index: number;
+  accountType: 'customer' | 'wholesaler';
+  displayName: string;
+  phone?: string;
+  billIds: string[];
+  billsCount: number;
+  pendingBillsCount: number;
+  totalBilled: number;
+  totalSettled: number;
+  remainingBalance: number;
+  latestInvoice?: string;
+  latestDate?: string;
+}
+
 export interface SmartAssistantReply {
   intent: string;
   langMode?: AssistantLangMode;
   title: string;
   body: string;
   rows?: SmartAssistantRow[];
+  accountChoices?: SmartAssistantAccountChoice[];
+  activeAccount?: SmartAssistantAccountChoice;
+  whatsappReminder?: SmartAssistantWhatsAppReminder;
+  broadcastQueue?: SmartAssistantBroadcastQueue;
+  pendingAction?: SmartAssistantPendingAction;
   steps?: string[];
   exampleText?: string;
   actionView?: SafeGuideActionView;
@@ -99,6 +174,7 @@ export interface OfflineShopDataSnapshot {
   easyloadRecords?: EasyloadRecord[] | Record<string, EasyloadRecord>;
   easyloadCommissionConfig?: EasyloadCommissionConfig | null;
   bottleItems?: BottleItem[];
+  stockTransactions?: StockTransaction[];
   reminders?: ShopReminder[];
 }
 
@@ -126,6 +202,14 @@ export interface SmartAssistantQueryContext {
   now?: Date;
   bypassRateLimit?: boolean;
   forcedGuideId?: string;
+  forceLangMode?: AssistantLangMode;
+  pendingAccountChoices?: SmartAssistantAccountChoice[];
+  pendingAccountLangMode?: AssistantLangMode;
+  lastViewedAccount?: SmartAssistantAccountChoice;
+  taughtQaRules?: SmartAssistantTaughtQaRule[];
+  superAdminMode?: boolean;
+  superAdminVerifiedEmail?: string;
+  superAdminShops?: TenantShopInfo[];
 }
 
 /* -------------------------------------------------------------------------- */
@@ -372,6 +456,12 @@ function resolveShopData(snapshot: OfflineShopDataSnapshot, now: Date) {
       : readLocalShopArray<BottleItem>(`taj_pos_${shopId}_bottles`)
   ).filter(isActiveRecord);
 
+  const stockTransactions = (
+    snapshot.stockTransactions !== undefined
+      ? snapshot.stockTransactions
+      : readLocalShopArray<StockTransaction>(`taj_pos_${shopId}_stock_tx`)
+  ).filter(isActiveRecord);
+
   const reminders = (
     snapshot.reminders !== undefined
       ? snapshot.reminders
@@ -391,6 +481,7 @@ function resolveShopData(snapshot: OfflineShopDataSnapshot, now: Date) {
     easyloadRecords,
     easyloadCommissionConfig,
     bottleItems,
+    stockTransactions,
     reminders
   };
 }
@@ -526,10 +617,10 @@ function buildOutOfScopeReply(mode: AssistantLangMode, verifiedLabel: string): S
 /* -------------------------------------------------------------------------- */
 
 const GREETING_PREFIX_RE =
-  /^(?:assalam[\s-]*o[\s-]*alaikum|as[\s-]*salam[\s-]*o[\s-]*alaikum|assalamu[\s-]*alaikum|assalam[\s-]*alaikum|salam[\s-]*alaikum|salam|salaam|aoa|hi+|hello+|hey+|good\s+(?:morning|afternoon|evening)|السلام\s*علیکم|اسلام\s*علیکم|سلام|ہیلو|ہائے)[\s,!?.:-]*/i;
+  /^(?:assalam[\s-]*o[\s-]*alaikum|as[\s-]*salam[\s-]*o[\s-]*alaikum|assalamu[\s-]*alaikum|assalam[\s-]*alaikum|salam[\s-]*alaikum|salam|salaam|aoa|hi+|hello+|hey+|good\s+(?:morning|afternoon|evening|night)|subah\s+bakhair|shab\s+bakhair|jummah\s+mubarak|eid\s+mubarak|السلام\s*علیکم|اسلام\s*علیکم|سلام|ہیلو|ہائے|صبح\s*بخیر|شب\s*بخیر)[\s,!?.:-]*/i;
 
 const ISLAMIC_GREETING_RE =
-  /\b(assalam|salam|salaam|aoa)\b|السلام\s*علیکم|اسلام\s*علیکم|سلام/i;
+  /\b(assalam|salam|salaam|aoa|jummah|eid)\b|السلام\s*علیکم|اسلام\s*علیکم|سلام/i;
 
 function stripGreetingPrefix(text: string): {
   hadGreeting: boolean;
@@ -551,12 +642,12 @@ function isWellBeingOrIdentityQuery(q: string): {
   askedWellBeing: boolean;
 } {
   const askedWellBeing =
-    /\b(how\s+are\s+you|how\s+r\s+u|how\s+do\s+you\s+do|kaise\s+ho|kaise\s+hain|kaisa\s+hai|kaisi\s+ho|kya\s+haal|hal\s+chaal|theek\s+ho|sab\s+theek)\b|کیسے\s*ہیں|کیسے\s*ہو|کیا\s*حال|ٹھیک\s*ہیں|خیریت/i.test(
+    /\b(how\s+are\s+you|how\s+r\s+u|how\s+do\s+you\s+do|kaise\s+ho|kaise\s+hain|kaisa\s+hai|kaisi\s+ho|kya\s+haal|hal\s+chaal|theek\s+ho|sab\s+theek|khairiyat|aur\s+sunao|kya\s+chal\s+raha|kya\s+ho\s+raha|what(?:'s|\s+is)\s+up|wassup)\b|کیسے\s*ہیں|کیسے\s*ہو|کیا\s*حال|ٹھیک\s*ہیں|خیریت|کیا\s*چل\s*رہا|کیا\s*ہو\s*رہا/i.test(
       q
     );
 
   const askedIdentity =
-    /\b(who\s+are\s+you|what\s+is\s+your\s+name|what'?s\s+your\s+name|your\s+name|introduce\s+yourself|tell\s+me\s+about\s+yourself|tum\s+kaun\s+ho|aap\s+kaun\s+hain|ap\s+kon\s+ho|tum\s+kon\s+ho|tumhara\s+naam|aapka\s+naam|naam\s+kya\s+hai|kya\s+ho\s+tum|chatgpt|chat\s*gpt|openai|gemini|claude|anthropic|llama|deepseek|are\s+you\s+(a\s+)?(bot|ai|human|real|online|offline)|kya\s+tum\s+(online|offline|ai|bot|insan)|online\s+ho\s+ya\s+offline|offline\s+ho\s+ya\s+online|bina\s+internet|internet\s+ke\s+baghair|do\s+you\s+(work\s+)?(online|offline)|need\s+internet)\b|تم\s*کون\s*ہو|آپ\s*کون\s*ہیں|تمہارا\s*نام|آپ\s*کا\s*نام|تعارف|آن\s*لائن|آف\s*لائن|انٹرنیٹ/i.test(
+    /\b(who\s+are\s+you|what\s+is\s+your\s+name|what'?s\s+your\s+name|your\s+name|introduce\s+yourself|tell\s+me\s+about\s+yourself|who\s+(?:made|created|built)\s+you|tumhe\s+kisne\s+banaya|aapko\s+kisne\s+banaya|kisne\s+banaya|tum\s+kaun\s+ho|aap\s+kaun\s+hain|ap\s+kon\s+ho|tum\s+kon\s+ho|tumhara\s+naam|aapka\s+naam|ap\s+ka\s+naam|naam\s+kya\s+hai|kya\s+ho\s+tum|kahan\s+(?:ho|rehte|se\s+ho)|chatgpt|chat\s*gpt|openai|gemini|claude|anthropic|llama|deepseek|are\s+you\s+(a\s+)?(bot|ai|human|real|online|offline|smart|free|busy)|kya\s+tum\s+(online|offline|ai|bot|insan)|online\s+ho\s+ya\s+offline|offline\s+ho\s+ya\s+online|bina\s+internet|internet\s+ke\s+baghair|do\s+you\s+(work\s+)?(online|offline)|need\s+internet)\b|تم\s*کون\s*ہو|آپ\s*کون\s*ہیں|تمہارا\s*نام|آپ\s*کا\s*نام|کس\s*نے\s*بنایا|تعارف|آن\s*لائن|آف\s*لائن|انٹرنیٹ/i.test(
       q
     );
 
@@ -564,9 +655,180 @@ function isWellBeingOrIdentityQuery(q: string): {
 }
 
 function isGratitudeOrFarewellQuery(q: string): boolean {
-  return /^(?:(?:ok|okay|ji|jee|acha|accha|great|nice|awesome|very\s+good)\s+)?(?:shukriya|thanks|thank\s+you|thank\s+u|jazakallah|meharbani|allah\s+hafiz|khuda\s+hafiz|bye+|goodbye|see\s+you|شکریہ|بہت\s*شکریہ|جزاک\s*اللہ|مہربانی|اللہ\s*حافظ|خدا\s*حافظ|الوداع)[\s!.,?]*$/i.test(
+  return /^(?:(?:ok|okay|ji|jee|acha|accha|great|nice|awesome|very\s+good|bohat\s+acha|zabardast)\s+)?(?:shukriya|thanks|thank\s+you|thank\s+u|thx|jazakallah|meharbani|allah\s+hafiz|khuda\s+hafiz|bye+|goodbye|good\s+night|shab\s+bakhair|see\s+you|شکریہ|بہت\s*شکریہ|جزاک\s*اللہ|مہربانی|اللہ\s*حافظ|خدا\s*حافظ|شب\s*بخیر|الوداع)[\s!.,?]*$/i.test(
     q.trim()
   );
+}
+
+function tryBuildEverydaySmallTalkReply(options: {
+  sanitized: string;
+  activeQuery: string;
+  mode: AssistantLangMode;
+  now: Date;
+  shopName: string;
+  username?: string;
+  roleLabel: string;
+  greetingLead: string;
+  verifiedLabel: string;
+}): SmartAssistantReply | null {
+  const { sanitized, activeQuery, mode, now, shopName, username, roleLabel, greetingLead, verifiedLabel } = options;
+  const combined = `${sanitized} ${activeQuery}`.trim();
+
+  // A. Current Time / Date / Day
+  if (
+    /^(?:aaj\s+(?:kya\s+)?(?:din|tareekh|date|day)|kya\s+(?:time|waqt|tareekh|din)\s+(?:hua|hai)|abhi\s+(?:kya\s+)?time|what\s+(?:time|day|date)\s+is\s+it|today(?:'s)?\s+(?:date|day)|current\s+time|آج\s*(?:کیا\s*)?(?:دن|تاریخ)|ابھی\s*کیا\s*وقت|ٹائم\s*کیا\s*ہوا)/i.test(
+      combined
+    )
+  ) {
+    const daysUr = ['اتوار', 'پیر', 'منگل', 'بدھ', 'جمعرات', 'جمعہ', 'ہفتہ'];
+    const daysRom = ['Itwar', 'Peer', 'Mangal', 'Budh', 'Jumerat', 'Jummah', 'Hafta'];
+    const daysEn = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const dIdx = now.getDay();
+    const dateLabel = now.toLocaleDateString('en-PK', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric'
+    });
+    const timeLabel = formatTimeHHMM(now);
+    const dayText = mode === 'ur' ? daysUr[dIdx] : mode === 'roman_ur' ? `${daysRom[dIdx]} (${daysEn[dIdx]})` : daysEn[dIdx];
+    return {
+      intent: 'everyday_time_date',
+      langMode: mode,
+      title: pickTri(mode, {
+        ur: 'آج کی تاریخ اور وقت',
+        roman_ur: 'Aaj ki Tareekh aur Waqt',
+        en: 'Today’s Date & Time'
+      }),
+      body: `${greetingLead}${pickTri(mode, {
+        ur: `آج ${dayText}، ${dateLabel} ہے اور اس وقت ${timeLabel} بج رہے ہیں۔`,
+        roman_ur: `Aaj ${dayText}, ${dateLabel} hai aur is waqt ${timeLabel} baj rahe hain.`,
+        en: `Today is ${dayText}, ${dateLabel}, and the current time is ${timeLabel}.`
+      })}`,
+      rows: [
+        { label: pickTri(mode, { ur: 'دن', roman_ur: 'Din', en: 'Day' }), value: dayText },
+        { label: pickTri(mode, { ur: 'تاریخ', roman_ur: 'Tareekh', en: 'Date' }), value: dateLabel },
+        { label: pickTri(mode, { ur: 'وقت', roman_ur: 'Waqt', en: 'Time' }), value: timeLabel }
+      ],
+      verifiedLabel
+    };
+  }
+
+  // B. User & Active Shop Info ("Mera naam kya hai", "Meri dukan", "Who am I")
+  if (
+    /\b(who\s+am\s+i|my\s+name|my\s+shop|my\s+role|mera\s+naam|meri\s+dukan|meri\s+shop|main\s+kaun|mera\s+role|mera\s+account)\b|میرا\s*نام|میری\s*دکان|میں\s*کون\s*ہوں/i.test(
+      combined
+    )
+  ) {
+    const cleanName = username?.trim() || 'Shop User';
+    return {
+      intent: 'everyday_user_info',
+      langMode: mode,
+      title: pickTri(mode, {
+        ur: 'آپ کا اکاؤنٹ اور دکان',
+        roman_ur: 'Aap ka Account aur Dukan',
+        en: 'Your Account & Shop Profile'
+      }),
+      body: `${greetingLead}${pickTri(mode, {
+        ur: `آپ اس وقت "${shopName}" میں "${cleanName}" (${roleLabel}) کے طور پر لاگ ان ہیں۔`,
+        roman_ur: `Aap is waqt "${shopName}" mein "${cleanName}" (${roleLabel}) ke taur par login hain.`,
+        en: `You are currently signed in to "${shopName}" as "${cleanName}" (${roleLabel}).`
+      })}`,
+      rows: [
+        { label: pickTri(mode, { ur: 'دکان', roman_ur: 'Dukan / Shop', en: 'Shop' }), value: shopName },
+        { label: pickTri(mode, { ur: 'صارف', roman_ur: 'User Name', en: 'User' }), value: cleanName },
+        { label: pickTri(mode, { ur: 'عہدہ / رول', roman_ur: 'Role', en: 'Role' }), value: roleLabel }
+      ],
+      verifiedLabel
+    };
+  }
+
+  // C. Bot Capabilities / General Help ("Aap kya kya kar sakte hain", "Help", "What can you do")
+  if (
+    /^(?:help|madad|help\s+me|mujhe\s+madad\s+chahiye|what\s+can\s+you\s+do|your\s+features|capabilities)|(?:aap|ap|tum)\s+kya\s+kya\s+kar\s+sakt|(?:kya|kon\s+se)\s+sawal\s+pooch\s+sakt|آپ\s*کیا\s*(?:کیا\s*)?کر\s*سکتے|مدد\s*چاہیے/i.test(
+      combined
+    )
+  ) {
+    return {
+      intent: 'everyday_capabilities',
+      langMode: mode,
+      title: pickTri(mode, {
+        ur: 'NH POS AI اسسٹنٹ — میں کیا مدد کر سکتا ہوں؟',
+        roman_ur: 'NH POS AI — Main Kya Madad Kar Sakta Hoon?',
+        en: 'NH POS AI — How Can I Help?'
+      }),
+      body: `${greetingLead}${pickTri(mode, {
+        ur: 'میں آپ کی دکان کے روزمرہ حساب کتاب، کھاتہ، کیش بک، اسٹاک اور رپورٹس میں آپ کی فوری مدد کر سکتا ہوں:',
+        roman_ur: 'Main aap ki dukan ke rozmarrah hisab kitab, Khata, Cash Book, Stock aur Reports mein aap ki fori madad kar sakta hoon:',
+        en: 'I can help you manage and check your shop’s daily accounts, ledgers, stock, and workflows:'
+      })}`,
+      steps:
+        mode === 'ur'
+          ? [
+              'آج یا کل کی سیل، گلہ بیلنس اور بچت کا مکمل خلاصہ دیکھیں',
+              'کسی بھی کسٹمر یا ہول سیلر کا نام لکھ کر بقایا اور واٹس ایپ یاد دہانی حاصل کریں',
+              'بول کر یا لکھ کر خرچہ (مثلاً: 500 بجلی خرچہ ایڈ) یا ریمائنڈر شامل کریں',
+              'ایزی لوڈ، جاز کیش کمیشن اور کم ہونے والے اسٹاک آئٹمز چیک کریں'
+            ]
+          : mode === 'roman_ur'
+          ? [
+              'Aaj ya kal ki sale, galla balance aur bachat ka mukammal khulasa dekhein',
+              'Kisi bhi Customer ya Wholesaler ka naam bol kar baqaya aur WhatsApp parchi banayein',
+              'Bol kar ya likh kar kharcha (maslan: 500 bijli kharcha add) ya reminder darj karein',
+              'EasyLoad/JazzCash commission aur kam hone walay stock items check karein'
+            ]
+          : [
+              'View daily/yesterday sales, cash drawer balance, and net profit briefings',
+              'Look up any customer or wholesaler balance and generate WhatsApp reminder slips',
+              'Add expenses or scheduled reminders right from chat or voice',
+              'Check EasyLoad/JazzCash commissions, low-stock alerts, and step-by-step guides'
+            ],
+      verifiedLabel
+    };
+  }
+
+  // D. Polite Casual Acknowledgments, Praise & Everyday Small-Talk
+  if (
+    /^(?:ok|okay|k|ji|jee|haan|han|acha|accha|theek|theek\s+hai|sahi\s+hai|samajh\s+gaya|samajh\s+a\s*gaya|great|nice|awesome|cool|good|very\s+good|well\s+done|super|zabardast|kamaal|wah|shabash|mashallah|subhanallah|alhamdulillah|chai\s+pi|khana\s+khaya|kya\s+scene|khush\s+raho|اوکے|جی|ہاں|اچھا|ٹھیک\s*ہے|صحیح\s*ہے|سمجھ\s*گیا|زبردست|کمال|شاباش|ماشاءاللہ|الحمدللہ)[\s!.,?]*$/i.test(
+      activeQuery.trim()
+    )
+  ) {
+    return {
+      intent: 'everyday_chitchat',
+      langMode: mode,
+      title: pickTri(mode, {
+        ur: 'جی بالکل!',
+        roman_ur: 'Ji Bilkul!',
+        en: 'Got It!'
+      }),
+      body: pickTri(mode, {
+        ur: 'بہت خوب! جب بھی دکان کی سیل، کھاتہ، اسٹاک یا کسی فیچر کے بارے میں پوچھنا ہو تو بلا جھجھک بولیں یا لکھیں۔',
+        roman_ur: 'Bohat khoob! Jab bhi dukan ki sale, khata, stock ya kisi feature ke bare mein poochna ho to bila jhijhak bolein ya likhein.',
+        en: 'Awesome! Whenever you want to check sales, khata, stock, or any NH POS feature, just type or speak anytime.'
+      }),
+      verifiedLabel
+    };
+  }
+
+  // E. Polite Off-Topic Redirect (Jokes, Weather, Cricket, Songs, Recipes, Coding, Politics)
+  if (isObviouslyOffTopic(combined.toLowerCase())) {
+    return {
+      intent: 'general_off_topic',
+      langMode: mode,
+      title: pickTri(mode, {
+        ur: 'NH POS Shop دکاندار اسسٹنٹ',
+        roman_ur: 'NH POS Shop Business Assistant',
+        en: 'NH POS Shop Business Assistant'
+      }),
+      body: `${greetingLead}${pickTri(mode, {
+        ur: 'معذرت، میں ChatGPT یا Google جیسا عمومی AI نہیں ہوں اس لیے موسم، کرکٹ، لطیفے یا دیگر بیرونی موضوعات پر جواب نہیں دے سکتا۔ مجھے خاص طور پر NH POS Shop میں آپ کی دکان کے حساب کتاب، کیش بک، کھاتہ، اسٹاک اور رپورٹس کے لیے بنایا گیا ہے۔ بتائیے دکان کے حوالے سے کیا مدد کروں؟',
+        roman_ur: 'Maazrat, main ChatGPT ya Google jaisa general AI nahi hoon is liye mausam, cricket, lateefay ya doosre bahar ke mauzuat par jawab nahi de sakta. Mujhe khas taur par NH POS Shop mein aap ki dukan ke hisab kitab, Cash Book, Khata, Stock aur Reports ke liye banaya gaya hai. Bataiye dukan ke mutalliq kya madad karoon?',
+        en: 'Sorry, I am not a general-purpose AI like ChatGPT or Google, so I cannot answer questions about weather, sports, jokes, or unrelated topics. I am built exclusively for NH POS Shop—ask me about your sales, khata, stock, expenses, or how to use any feature!'
+      })}`,
+      verifiedLabel
+    };
+  }
+
+  return null;
 }
 
 function isOnboardingQuery(q: string): boolean {
@@ -629,6 +891,16 @@ export function getQuickSuggestionChips(options: {
 }): SmartAssistantChip[] {
   const { role, isModuleUnlocked } = options;
   const chips: SmartAssistantChip[] = [];
+
+  chips.push({
+    id: 'daily_briefing',
+    labelRoman: 'Aaj ka Khulasa',
+    labelUr: 'آج کا خلاصہ',
+    labelEn: 'Daily Briefing',
+    queryRoman: 'Aaj ka mukammal khulasa dikhao',
+    queryUr: 'آج کا مکمل خلاصہ دکھائیں',
+    queryEn: 'Show daily shop briefing'
+  });
 
   if (checkModule('customer', isModuleUnlocked).unlocked) {
     chips.push({
@@ -777,6 +1049,517 @@ export function getSidebarHowToItems(options: {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Accurate Customer / Wholesaler Balance & Multi-Account Disambiguation      */
+/* -------------------------------------------------------------------------- */
+
+function normalizeDigitsToAscii(input: string): string {
+  return (input || '')
+    .replace(/[\u06F0-\u06F9]/g, ch => String(ch.charCodeAt(0) - 0x06f0))
+    .replace(/[\u0660-\u0669]/g, ch => String(ch.charCodeAt(0) - 0x0660));
+}
+
+function parseAccountSelectionIndex(rawQuery: string): number | null {
+  const normalized = normalizeDigitsToAscii(rawQuery || '').trim();
+  if (!normalized) return null;
+  const match = normalized.match(
+    /^(?:#|no\.?|num(?:ber)?|option|opt\.?|acc(?:ount)?(?:\s*no\.?)?|select|choice|نمبر|اکاؤنٹ(?:\s*نمبر)?)?\s*(\d{1,3})\s*(?:no\.?|number|نمبر)?$/i
+  );
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function getBillRemainingBalance(bill: CustomerBill | WholesalerBill): number {
+  const rawRem = bill.remaining_balance;
+  if (rawRem !== undefined && rawRem !== null && Number.isFinite(Number(rawRem))) {
+    return Math.max(0, Number(rawRem));
+  }
+  const total = Math.max(0, Number(bill.total_bill) || 0);
+  const settled =
+    'total_paid' in bill
+      ? Math.max(0, Number(bill.total_paid) || 0)
+      : Math.max(0, Number((bill as CustomerBill).total_received) || 0);
+  return Math.max(0, total - settled);
+}
+
+function getBillSettledAmount(bill: CustomerBill | WholesalerBill): number {
+  const total = Math.max(0, Number(bill.total_bill) || 0);
+  const remaining = getBillRemainingBalance(bill);
+  const rawSettled =
+    'total_paid' in bill
+      ? Number(bill.total_paid)
+      : Number((bill as CustomerBill).total_received);
+  if (Number.isFinite(rawSettled) && rawSettled > 0) {
+    return Math.max(0, rawSettled);
+  }
+  return Math.max(0, total - remaining);
+}
+
+const ACCOUNT_GENERIC_TERMS = new Set([
+  'all',
+  'sab',
+  'saare',
+  'sary',
+  'list',
+  'total',
+  'kul',
+  'summary',
+  'report',
+  'top',
+  'kis',
+  'kisko',
+  'kaun',
+  'kon',
+  'kin',
+  'aaj',
+  'today',
+  'kal',
+  'yesterday',
+  'month',
+  'monthly',
+  'mahina',
+  'mahinay',
+  'unpaid',
+  'paid',
+  'clear',
+  'credit',
+  'debit',
+  'dues',
+  'due',
+  'owe',
+  'owes',
+  'paise',
+  'paisay',
+  'raqam',
+  'amount',
+  'money',
+  'ledger',
+  'record',
+  'records',
+  'entry',
+  'entries',
+  'status',
+  'history',
+  'name',
+  'names',
+  'party',
+  'parties'
+]);
+
+function extractAccountSearchInfo(rawQuery: string): {
+  searchTerm: string;
+  onlyCustomer: boolean;
+  onlyWholesaler: boolean;
+  hasSpecificPartyName: boolean;
+} {
+  const normalized = normalizeDigitsToAscii(rawQuery || '').toLowerCase();
+  const mentionsCustomer = /\b(customer|customers|gahak|client|buyer)\b|کسٹمر|گاہک/i.test(normalized);
+  const mentionsWholesaler =
+    /\b(wholesaler|wholesalers|dealer|dealers|supplier|suppliers|agency|distributor)\b|ہول\s*سیلر|ڈیلر|سپلائر/i.test(
+      normalized
+    );
+
+  const cleaned = normalized
+    .replace(
+      /(?:^|[\s,.;:!?()'"-]+)(?:ka|ki|ke|ko|se|say|par|per|mein|main|me|khata|udhar|bill|bills|balance|baqaya|baqi|hisab|batao|bata|batayein|bataein|dikhao|dikha|dikhaiye|show|check|find|search|lookup|customer|customers|gahak|wholesaler|wholesalers|dealer|dealers|supplier|suppliers|agency|distributor|account|accounts|payment|payments|pending|payable|payables|receivable|receivables|remaining|kitna|kitne|kitni|hai|hain|hy|detail|details|info|information|ledger|record|records|dena|dene|denay|lena|lene|lenay|paise|paisay|amount|money|kya|kia|tell|me|about|کا|کی|کے|کو|سے|پر|میں|کھاتہ|ادھار|حساب|بتاؤ|بتائیں|دکھائیں|دکھاؤ|کسٹمر|گاہک|ہول\s*سیلر|ڈیلر|سپلائر|بقایا|باقی|بیلنس|بل|تفصیل|کتنا|کتنے|ہے|ہیں|پیسے|دینے|لینے)(?=$|[\s,.;:!?()'"-]+)/gi,
+      ' '
+    )
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const remainingTokens = cleaned
+    .split(/\s+/)
+    .filter(tok => tok.length > 0 && !ACCOUNT_GENERIC_TERMS.has(tok));
+  const searchTerm = remainingTokens.join(' ').trim();
+
+  return {
+    searchTerm,
+    onlyCustomer: mentionsCustomer && !mentionsWholesaler,
+    onlyWholesaler: mentionsWholesaler && !mentionsCustomer,
+    hasSpecificPartyName: searchTerm.length >= 2
+  };
+}
+
+function billMatchesAccountSearch(
+  name: string,
+  phones: Array<string | undefined>,
+  invoiceNumber: string | undefined,
+  searchTerm: string
+): boolean {
+  const nameNorm = (name || '').toLowerCase().trim().replace(/\s+/g, ' ');
+  const searchNorm = searchTerm.toLowerCase().trim().replace(/\s+/g, ' ');
+  if (!searchNorm) return false;
+
+  if (nameNorm.includes(searchNorm)) return true;
+
+  if (fuzzyTextMatch(nameNorm, searchNorm)) {
+    return true;
+  }
+
+  const tokens = searchNorm.split(/\s+/).filter(Boolean);
+  if (tokens.length >= 2 && tokens.every(tok => nameNorm.includes(tok))) {
+    return true;
+  }
+
+  const cleanDigits = searchNorm.replace(/\D/g, '');
+  if (cleanDigits.length >= 4) {
+    const joinedPhones = phones
+      .map(p => (p || '').replace(/\D/g, ''))
+      .join(' ');
+    if (joinedPhones.includes(cleanDigits)) return true;
+  }
+
+  const invNorm = (invoiceNumber || '').toLowerCase().trim();
+  if (searchNorm.length >= 3 && invNorm && invNorm === searchNorm) {
+    return true;
+  }
+
+  return false;
+}
+
+function collectMatchingAccounts(
+  searchTerm: string,
+  data: ReturnType<typeof resolveShopData>,
+  options: { includeCustomers: boolean; includeWholesalers: boolean }
+): SmartAssistantAccountChoice[] {
+  interface MutableGroup {
+    accountType: 'customer' | 'wholesaler';
+    nameKey: string;
+    displayName: string;
+    phone?: string;
+    billIds: string[];
+    billsCount: number;
+    pendingBillsCount: number;
+    totalBilled: number;
+    totalSettled: number;
+    remainingBalance: number;
+    latestInvoice?: string;
+    latestDate?: string;
+  }
+
+  const groups = new Map<string, MutableGroup>();
+
+  const addBillToGroup = (
+    accountType: 'customer' | 'wholesaler',
+    bill: CustomerBill | WholesalerBill,
+    phoneCandidate?: string
+  ) => {
+    const cleanName = (bill.customer_name || '').trim() || (accountType === 'wholesaler' ? 'Wholesaler' : 'Customer');
+    const nameKey = cleanName.toLowerCase().replace(/\s+/g, ' ');
+    const groupKey = `${accountType}::${nameKey}`;
+
+    const rem = getBillRemainingBalance(bill);
+    const total = Math.max(0, Number(bill.total_bill) || 0);
+    const settled = getBillSettledAmount(bill);
+    const billDate = (bill.created_date || '').slice(0, 10);
+
+    const existing = groups.get(groupKey);
+    if (!existing) {
+      groups.set(groupKey, {
+        accountType,
+        nameKey,
+        displayName: cleanName,
+        phone: phoneCandidate || undefined,
+        billIds: [bill.id],
+        billsCount: 1,
+        pendingBillsCount: rem > 0 ? 1 : 0,
+        totalBilled: total,
+        totalSettled: settled,
+        remainingBalance: rem,
+        latestInvoice: bill.invoice_number || undefined,
+        latestDate: billDate || undefined
+      });
+    } else {
+      existing.billIds.push(bill.id);
+      existing.billsCount += 1;
+      if (rem > 0) existing.pendingBillsCount += 1;
+      existing.totalBilled += total;
+      existing.totalSettled += settled;
+      existing.remainingBalance += rem;
+      if (!existing.phone && phoneCandidate) existing.phone = phoneCandidate;
+      if (billDate && (!existing.latestDate || billDate >= existing.latestDate)) {
+        existing.latestDate = billDate;
+        if (bill.invoice_number) existing.latestInvoice = bill.invoice_number;
+      } else if (!existing.latestInvoice && bill.invoice_number) {
+        existing.latestInvoice = bill.invoice_number;
+      }
+    }
+  };
+
+  if (options.includeCustomers) {
+    for (const bill of data.customerBills) {
+      if (
+        billMatchesAccountSearch(
+          bill.customer_name || '',
+          [bill.phone_number],
+          bill.invoice_number,
+          searchTerm
+        )
+      ) {
+        addBillToGroup('customer', bill, bill.phone_number);
+      }
+    }
+  }
+
+  if (options.includeWholesalers) {
+    for (const bill of data.wholesalerBills) {
+      const phone = bill.agency_dealer_number || bill.supplier_number || undefined;
+      if (
+        billMatchesAccountSearch(
+          bill.customer_name || '',
+          [bill.agency_dealer_number, bill.supplier_number],
+          bill.invoice_number,
+          searchTerm
+        )
+      ) {
+        addBillToGroup('wholesaler', bill, phone);
+      }
+    }
+  }
+
+  const searchNorm = searchTerm.toLowerCase().trim().replace(/\s+/g, ' ');
+  const sorted = Array.from(groups.values()).sort((a, b) => {
+    const aHasBal = a.remainingBalance > 0 ? 1 : 0;
+    const bHasBal = b.remainingBalance > 0 ? 1 : 0;
+    if (aHasBal !== bHasBal) return bHasBal - aHasBal;
+
+    const aExact = a.nameKey === searchNorm ? 1 : 0;
+    const bExact = b.nameKey === searchNorm ? 1 : 0;
+    if (aExact !== bExact) return bExact - aExact;
+
+    if (b.remainingBalance !== a.remainingBalance) {
+      return b.remainingBalance - a.remainingBalance;
+    }
+
+    return a.displayName.localeCompare(b.displayName);
+  });
+
+  return sorted.slice(0, 25).map((item, idx) => ({
+    index: idx + 1,
+    accountType: item.accountType,
+    displayName: item.displayName,
+    phone: item.phone,
+    billIds: item.billIds,
+    billsCount: item.billsCount,
+    pendingBillsCount: item.pendingBillsCount,
+    totalBilled: item.totalBilled,
+    totalSettled: item.totalSettled,
+    remainingBalance: item.remainingBalance,
+    latestInvoice: item.latestInvoice,
+    latestDate: item.latestDate
+  }));
+}
+
+function buildSingleAccountReply(
+  choice: SmartAssistantAccountChoice,
+  data: ReturnType<typeof resolveShopData>,
+  mode: AssistantLangMode,
+  greetingLead: string,
+  verifiedLabel: string,
+  safeAction: (view: SafeGuideActionView) => SafeGuideActionView | undefined
+): SmartAssistantReply {
+  const isWholesaler = choice.accountType === 'wholesaler';
+  const nameKey = choice.displayName.toLowerCase().trim().replace(/\s+/g, ' ');
+  const idSet = new Set(choice.billIds);
+
+  // Re-read live bills from current snapshot so balances are always 100% up to date
+  const liveBills: Array<CustomerBill | WholesalerBill> = isWholesaler
+    ? data.wholesalerBills.filter(
+        b =>
+          idSet.has(b.id) ||
+          (b.customer_name || '').toLowerCase().trim().replace(/\s+/g, ' ') === nameKey
+      )
+    : data.customerBills.filter(
+        b =>
+          idSet.has(b.id) ||
+          (b.customer_name || '').toLowerCase().trim().replace(/\s+/g, ' ') === nameKey
+      );
+
+  const billsCount = liveBills.length > 0 ? liveBills.length : choice.billsCount;
+  const remainingBalance =
+    liveBills.length > 0
+      ? liveBills.reduce((s, b) => s + getBillRemainingBalance(b), 0)
+      : choice.remainingBalance;
+  const totalBilled =
+    liveBills.length > 0
+      ? liveBills.reduce((s, b) => s + Math.max(0, Number(b.total_bill) || 0), 0)
+      : choice.totalBilled;
+  const totalSettled =
+    liveBills.length > 0
+      ? liveBills.reduce((s, b) => s + getBillSettledAmount(b), 0)
+      : choice.totalSettled;
+  const pendingBills = liveBills
+    .filter(b => getBillRemainingBalance(b) > 0)
+    .sort((a, b) => getBillRemainingBalance(b) - getBillRemainingBalance(a));
+  const pendingBillsCount =
+    liveBills.length > 0 ? pendingBills.length : choice.pendingBillsCount;
+
+  const phone =
+    choice.phone ||
+    (isWholesaler
+      ? (liveBills as WholesalerBill[]).find(b => b.agency_dealer_number || b.supplier_number)
+          ?.agency_dealer_number ||
+        (liveBills as WholesalerBill[]).find(b => b.supplier_number)?.supplier_number
+      : (liveBills as CustomerBill[]).find(b => b.phone_number)?.phone_number);
+
+  const rows: SmartAssistantRow[] = [
+    {
+      label: pickTri(mode, {
+        ur: 'اکاؤنٹ کی قسم',
+        roman_ur: 'Account Type',
+        en: 'Account Type'
+      }),
+      value: isWholesaler
+        ? pickTri(mode, { ur: 'ہول سیلر / ڈیلر', roman_ur: 'Wholesaler / Dealer', en: 'Wholesaler / Dealer' })
+        : pickTri(mode, { ur: 'کسٹمر کھاتہ', roman_ur: 'Customer Khata', en: 'Customer Khata' }),
+      emphasis: 'neutral'
+    },
+    {
+      label: isWholesaler
+        ? pickTri(mode, { ur: 'باقی واجب الادا (دینے ہیں)', roman_ur: 'Baqi Payable (Dene Hain)', en: 'Remaining Payable' })
+        : pickTri(mode, { ur: 'باقی ادھار (لینے ہیں)', roman_ur: 'Baqi Udhar (Lene Hain)', en: 'Remaining Balance' }),
+      value: formatPkr(remainingBalance),
+      emphasis: remainingBalance > 0 ? (isWholesaler ? 'warning' : 'danger') : 'positive'
+    },
+    {
+      label: isWholesaler
+        ? pickTri(mode, { ur: 'کل خریداری (بلنگ)', roman_ur: 'Kul Khareedari (Total Bill)', en: 'Total Billed' })
+        : pickTri(mode, { ur: 'کل بلنگ', roman_ur: 'Kul Billing (Total Bill)', en: 'Total Billed' }),
+      value: formatPkr(totalBilled),
+      emphasis: 'neutral'
+    },
+    {
+      label: isWholesaler
+        ? pickTri(mode, { ur: 'کل ادا شدہ رقم', roman_ur: 'Kul Adaiygi (Paid)', en: 'Total Paid' })
+        : pickTri(mode, { ur: 'کل وصول شدہ رقم', roman_ur: 'Kul Wasooli (Received)', en: 'Total Received' }),
+      value: formatPkr(totalSettled),
+      emphasis: 'positive'
+    },
+    {
+      label: pickTri(mode, { ur: 'کل بل / باقی بل', roman_ur: 'Kul Bills / Pending Bills', en: 'Total / Pending Bills' }),
+      value: `${billsCount} / ${pendingBillsCount}`,
+      emphasis: 'neutral'
+    }
+  ];
+
+  if (phone) {
+    rows.push({
+      label: pickTri(mode, { ur: 'فون نمبر', roman_ur: 'Phone Number', en: 'Phone' }),
+      value: phone,
+      emphasis: 'neutral'
+    });
+  }
+
+  // Show up to 3 pending bill breakdowns if this account has pending bills
+  if (pendingBills.length > 0) {
+    pendingBills.slice(0, 3).forEach((b, idx) => {
+      const rem = getBillRemainingBalance(b);
+      const dateStr = (b.created_date || '').slice(0, 10);
+      const refLabel = b.invoice_number
+        ? `#${b.invoice_number}${dateStr ? ` (${dateStr})` : ''}`
+        : dateStr || `Bill ${idx + 1}`;
+      rows.push({
+        label: pickTri(mode, {
+          ur: `باقی بل: ${refLabel}`,
+          roman_ur: `Pending Bill: ${refLabel}`,
+          en: `Pending Bill: ${refLabel}`
+        }),
+        value: formatPkr(rem),
+        emphasis: isWholesaler ? 'warning' : 'danger'
+      });
+    });
+  }
+
+  const whatsappReminder = buildWhatsAppReminderPayload({
+    partyName: choice.displayName,
+    accountType: choice.accountType,
+    remainingBalance,
+    totalBilled,
+    totalSettled,
+    pendingBillsCount,
+    phone,
+    shopName: data.shopName,
+    mode
+  });
+
+  const activeAccount: SmartAssistantAccountChoice = {
+    ...choice,
+    phone,
+    billsCount,
+    pendingBillsCount,
+    totalBilled,
+    totalSettled,
+    remainingBalance
+  };
+
+  return {
+    intent: isWholesaler ? 'specific_wholesaler' : 'specific_customer',
+    langMode: mode,
+    usesRecords: true,
+    title: isWholesaler
+      ? pickTri(mode, {
+          ur: `ہول سیلر کھاتہ: ${choice.displayName}`,
+          roman_ur: `Wholesaler Khata: ${choice.displayName}`,
+          en: `Wholesaler Ledger: ${choice.displayName}`
+        })
+      : pickTri(mode, {
+          ur: `کسٹمر کھاتہ: ${choice.displayName}`,
+          roman_ur: `Customer Khata: ${choice.displayName}`,
+          en: `Customer Khata: ${choice.displayName}`
+        }),
+    body: `${greetingLead}${
+      remainingBalance > 0
+        ? pickTri(mode, {
+            ur: `${choice.displayName} کے کل ${billsCount} بل ملے (${pendingBillsCount} باقی)۔ مکمل تفصیل:`,
+            roman_ur: `${choice.displayName} ke kul ${billsCount} bill milay (${pendingBillsCount} pending). Mukammal tafseel:`,
+            en: `Found ${billsCount} bill(s) for ${choice.displayName} (${pendingBillsCount} pending):`
+          })
+        : pickTri(mode, {
+            ur: `${choice.displayName} کے کل ${billsCount} بل ملے اور اس وقت کھاتہ بالکل کلیئر (Rs. 0) ہے:`,
+            roman_ur: `${choice.displayName} ke kul ${billsCount} bill milay aur is waqt account bilkul clear (Rs. 0) hai:`,
+            en: `Found ${billsCount} bill(s) for ${choice.displayName}. Current balance is clear (Rs. 0):`
+          })
+    }`,
+    rows,
+    activeAccount,
+    whatsappReminder,
+    actionView: safeAction(isWholesaler ? 'wholesaler' : 'customer'),
+    actionLabel: isWholesaler
+      ? pickTri(mode, { ur: 'ہول سیلر کھاتہ کھولیں ←', roman_ur: 'Wholesaler Khata Kholein →', en: 'Open Wholesaler Ledger →' })
+      : pickTri(mode, { ur: 'کسٹمر کھاتہ کھولیں ←', roman_ur: 'Customer Khata Kholein →', en: 'Open Customer Khata →' }),
+    verifiedLabel
+  };
+}
+
+function buildAccountDisambiguationReply(
+  searchTerm: string,
+  choices: SmartAssistantAccountChoice[],
+  mode: AssistantLangMode,
+  greetingLead: string,
+  verifiedLabel: string
+): SmartAssistantReply {
+  const count = choices.length;
+  return {
+    intent: 'account_disambiguation',
+    langMode: mode,
+    usesRecords: true,
+    title: pickTri(mode, {
+      ur: `"${searchTerm}" کے ${count} اکاؤنٹس ملے — نمبر منتخب کریں`,
+      roman_ur: `"${searchTerm}" ke ${count} Accounts Milay — Number Likhein`,
+      en: `${count} Accounts Found for "${searchTerm}" — Select Number`
+    }),
+    body: `${greetingLead}${pickTri(mode, {
+      ur: `آپ کس کسٹمر یا ہول سیلر کی معلومات لینا چاہتے ہیں؟ نیچے 1 سے ${count} تک تمام اکاؤنٹس دیے گئے ہیں — مطلوبہ اکاؤنٹ کا نمبر لکھ کر بھیجیں (مثلاً 2 یا ${Math.min(8, count)}) یا براہ راست کلک کریں:`,
+      roman_ur: `Aap kis Customer ya Wholesaler ki maloomat lena chahte hain? Neeche 1 se ${count} tak tamam accounts diye gaye hain — matlooba account ka number likh kar bhejein (maslan 2 ya ${Math.min(8, count)}) ya direct tap karein:`,
+      en: `Multiple matching Customer/Wholesaler accounts were found. Which account would you like to view? Type its number (1 to ${count}, e.g. 2) or tap an account below:`
+    })}`,
+    accountChoices: choices,
+    verifiedLabel
+  };
+}
+
+/* -------------------------------------------------------------------------- */
 /* Main Tri-Lingual, Identity-Locked Smart Assistant Engine                   */
 /* -------------------------------------------------------------------------- */
 
@@ -790,9 +1573,10 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
   const isOwner = role === 'admin';
   const verifiedLabel = `NH POS AI · ${formatTimeHHMM(now)}`;
 
-  // Detect user's exact script/language for strict Language Mirroring (with Roman Urdu priority)
+  // Detect user's exact script/language for strict Language Mirroring (unless forceLangMode is explicitly passed)
   const sanitized = sanitizeAssistantQuery(ctx.rawQuery);
-  const mode: AssistantLangMode = detectAssistantLanguage(sanitized, preferredLang);
+  const mode: AssistantLangMode =
+    ctx.forceLangMode || detectAssistantLanguage(sanitized, preferredLang);
   const fuzzyFull = normalizeQueryFuzzy(sanitized);
 
   // 1. Rate Limit Guard
@@ -866,6 +1650,29 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
     };
   }
 
+  // 2A. Strict Role-Isolated Super Admin Command Mode vs Regular Shop Barrier
+  // Super Admin platform commands ONLY run when triple-verified Master Super Admin explicitly supplies superAdminMode + verifiedEmail + shops.
+  if (
+    ctx.superAdminMode === true &&
+    ctx.role === 'super_admin' &&
+    ctx.isGoogleUser === true &&
+    ctx.superAdminVerifiedEmail &&
+    Array.isArray(ctx.superAdminShops)
+  ) {
+    const saReply = tryBuildSuperAdminReply({
+      rawQuery: ctx.rawQuery,
+      mode,
+      shops: ctx.superAdminShops,
+      now,
+      verifiedEmail: ctx.superAdminVerifiedEmail
+    });
+    if (saReply) {
+      return saReply;
+    }
+  } else if (isPlatformSuperAdminQuery(ctx.rawQuery)) {
+    return buildNonSuperAdminBlockedReply(mode, verifiedLabel);
+  }
+
   // 2B. RBAC Check for Non-Admin Asking About Admin-Only Features (e.g., 90-day delete archive, staff management)
   const adminFeatureCheck = isAdminOnlyFeatureQuery(`${sanitized} ${fuzzyFull}`);
   if (!isOwner && adminFeatureCheck.matched) {
@@ -888,6 +1695,69 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
       }),
       verifiedLabel
     };
+  }
+
+  // 2C. High-Priority Follow-Up Number Selection for Multi-Account Disambiguation (e.g. "2", "8", "no 2", "۲")
+  if (ctx.pendingAccountChoices && ctx.pendingAccountChoices.length > 0) {
+    const pickedNumber = parseAccountSelectionIndex(ctx.rawQuery);
+    if (pickedNumber !== null) {
+      const selMode: AssistantLangMode = hasUrduScript(ctx.rawQuery)
+        ? 'ur'
+        : ctx.pendingAccountLangMode || mode;
+      const totalOptions = ctx.pendingAccountChoices.length;
+      const safeActionForSelection = (view: SafeGuideActionView): SafeGuideActionView | undefined => {
+        if (!isAllowlistedActionView(view)) return undefined;
+        const modMap: Partial<Record<SafeGuideActionView, string>> = {
+          customer: 'customer',
+          wholesaler: 'wholesaler'
+        };
+        const mapped = modMap[view];
+        if (mapped && !checkModule(mapped, ctx.isModuleUnlocked).unlocked) return undefined;
+        return view;
+      };
+
+      if (pickedNumber >= 1 && pickedNumber <= totalOptions) {
+        const chosen = ctx.pendingAccountChoices[pickedNumber - 1];
+        const modId = chosen.accountType === 'wholesaler' ? 'wholesaler' : 'customer';
+        const mod = checkModule(modId, ctx.isModuleUnlocked);
+        if (!mod.unlocked) {
+          return buildModuleLockedReply(
+            selMode,
+            mod.lockedBy,
+            chosen.accountType === 'wholesaler'
+              ? { ur: 'ہول سیلر کھاتہ', roman_ur: 'Wholesaler Khata', en: 'Wholesaler Ledger' }
+              : { ur: 'کسٹمر کھاتہ', roman_ur: 'Customer Khata', en: 'Customer Khata' }
+          );
+        }
+        const liveData = resolveShopData(ctx.snapshot, now);
+        return buildSingleAccountReply(
+          chosen,
+          liveData,
+          selMode,
+          '',
+          verifiedLabel,
+          safeActionForSelection
+        );
+      }
+
+      return {
+        intent: 'account_disambiguation',
+        langMode: selMode,
+        usesRecords: true,
+        title: pickTri(selMode, {
+          ur: `براہ کرم 1 سے ${totalOptions} کے درمیان نمبر لکھیں`,
+          roman_ur: `Barah-e-Karam 1 se ${totalOptions} ke Darmiyan Number Likhein`,
+          en: `Please Enter a Number Between 1 and ${totalOptions}`
+        }),
+        body: pickTri(selMode, {
+          ur: `نمبر ${pickedNumber} فہرست میں موجود نہیں ہے۔ نیچے دیے گئے اکاؤنٹس میں سے 1 سے ${totalOptions} تک کوئی درست نمبر لکھیں یا براہ راست کلک کریں:`,
+          roman_ur: `Number ${pickedNumber} list mein maujood nahi hai. Neeche diye gaye accounts mein se 1 se ${totalOptions} tak koi durust number likhein ya direct tap karein:`,
+          en: `Number ${pickedNumber} is out of range. Please type a valid number from 1 to ${totalOptions} or tap an account below:`
+        }),
+        accountChoices: ctx.pendingAccountChoices,
+        verifiedLabel
+      };
+    }
   }
 
   // 3. Stage 2 — High-Priority Natural Greetings, Identity, Well-Being & Polite Small-Talk
@@ -978,6 +1848,25 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
       }),
       verifiedLabel
     };
+  }
+
+  // 3D. Everyday Conversational Questions (Time/Date, User/Shop Info, Capabilities, Casual Small-Talk & Polite Off-Topic Boundary)
+  const smallTalkReply = tryBuildEverydaySmallTalkReply({
+    sanitized,
+    activeQuery,
+    mode,
+    now,
+    shopName: ctx.snapshot.shopName || 'NH POS Shop',
+    username: ctx.username,
+    roleLabel:
+      role === 'admin'
+        ? pickTri(mode, { ur: 'شاپ ایڈمن / مالک', roman_ur: 'Shop Admin / Owner', en: 'Shop Admin / Owner' })
+        : pickTri(mode, { ur: 'اسٹاف / کیشیئر', roman_ur: 'Staff / Cashier', en: 'Staff / Cashier' }),
+    greetingLead,
+    verifiedLabel
+  });
+  if (smallTalkReply) {
+    return smallTalkReply;
   }
 
   // 4. Stage 3 — Built-In Tri-Lingual Retail Translation Helper
@@ -1074,6 +1963,351 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
   const data = resolveShopData(ctx.snapshot, now);
 
   if (!explicitHowTo) {
+    // 6-PRO-0. Built-in Retail Calculator & Profit Simulator ("12 x 450", "2500 ka 12%", "180 mein khareeda 210 mein becha")
+    const calcReply = tryBuildCalculatorReply({
+      rawQuery: ctx.rawQuery,
+      mode,
+      greetingLead,
+      verifiedLabel
+    });
+    if (calcReply) {
+      return calcReply;
+    }
+
+    // 6-ADV-1. Confirmed Quick Actions (Add Expense / Schedule Reminder — ALWAYS requires Confirm tap)
+    const quickActionProposal = tryBuildQuickActionProposal({
+      rawQuery: ctx.rawQuery,
+      query,
+      now,
+      todayDate: data.todayDate,
+      yesterdayDate: data.yesterdayDate,
+      mode,
+      greetingLead,
+      verifiedLabel,
+      unlocked: {
+        expenses: checkModule('expenses', ctx.isModuleUnlocked).unlocked,
+        dailyCash: checkModule('daily_cash', ctx.isModuleUnlocked).unlocked,
+        backCash: checkModule('back_cash', ctx.isModuleUnlocked).unlocked,
+        reminders: checkModule('reminders', ctx.isModuleUnlocked).unlocked
+      }
+    });
+    if (quickActionProposal) {
+      return quickActionProposal;
+    }
+
+    // 6-PRO-1. Confirmed Customer Recovery & Wholesaler Payment Quick-Actions (ALWAYS requires Confirm tap)
+    const paymentProposal = tryBuildPaymentActionProposal({
+      rawQuery: ctx.rawQuery,
+      query,
+      data,
+      lastViewedAccount: ctx.lastViewedAccount,
+      mode,
+      greetingLead,
+      verifiedLabel,
+      unlocked: {
+        customer: checkModule('customer', ctx.isModuleUnlocked).unlocked,
+        wholesaler: checkModule('wholesaler', ctx.isModuleUnlocked).unlocked
+      }
+    });
+    if (paymentProposal) {
+      return paymentProposal;
+    }
+
+    // 6-ADV-2. Follow-Up Conversation Memory (Active Customer / Wholesaler Context)
+    if (ctx.lastViewedAccount) {
+      const followUpReply = tryBuildAccountFollowUpReply({
+        query,
+        rawQuery: ctx.rawQuery,
+        lastAccount: ctx.lastViewedAccount,
+        data,
+        mode,
+        verifiedLabel,
+        safeAction
+      });
+      if (followUpReply) {
+        return followUpReply;
+      }
+    }
+
+    // 6-PRO-2. Smart Reorder / Purchase List Generator + Ready WhatsApp Order
+    const reorderReply = tryBuildSmartReorderReply({
+      query,
+      rawQuery: ctx.rawQuery,
+      data,
+      mode,
+      isOwner,
+      greetingLead,
+      verifiedLabel,
+      safeAction,
+      stockUnlocked: checkModule('bottle_stock', ctx.isModuleUnlocked).unlocked
+    });
+    if (reorderReply) {
+      return reorderReply;
+    }
+
+    // 6-PRO-3. Business Intelligence Insights (Top Selling, Top Margin, Dead Stock, Oldest Overdue Udhar)
+    const biReply = tryBuildBusinessInsightsReply({
+      query,
+      rawQuery: ctx.rawQuery,
+      data,
+      mode,
+      isOwner,
+      greetingLead,
+      verifiedLabel,
+      safeAction,
+      unlocked: {
+        stock: checkModule('bottle_stock', ctx.isModuleUnlocked).unlocked,
+        customer: checkModule('customer', ctx.isModuleUnlocked).unlocked,
+        wholesaler: checkModule('wholesaler', ctx.isModuleUnlocked).unlocked
+      }
+    });
+    if (biReply) {
+      return biReply;
+    }
+
+    // 6-ADV-3. Proactive Daily Briefing ("Aaj ka Khulasa" / Shop Health Check)
+    if (
+      /\b(aaj\s+ka\s+(?:mukammal\s+)?khulasa|daily\s+briefing|morning\s+briefing|closing\s+briefing|closing\s+summary|shop\s+health|dukan\s+ka\s+haal|health\s+check|today\s+briefing)\b|آج\s*کا\s*(?:مکمل\s*)?خلاصہ|دکان\s*کا\s*حال/i.test(
+        query
+      )
+    ) {
+      return buildDailyBriefingReply({
+        data,
+        mode,
+        isOwner,
+        greetingLead,
+        verifiedLabel,
+        safeAction,
+        unlocked: {
+          dailyCash: checkModule('daily_cash', ctx.isModuleUnlocked).unlocked,
+          customer: checkModule('customer', ctx.isModuleUnlocked).unlocked,
+          wholesaler: checkModule('wholesaler', ctx.isModuleUnlocked).unlocked,
+          stock: checkModule('bottle_stock', ctx.isModuleUnlocked).unlocked,
+          reminders: checkModule('reminders', ctx.isModuleUnlocked).unlocked
+        }
+      });
+    }
+
+    // 6-ADV-4. Smart Date & Range Comparison ("is haftay vs pichlay haftay", "1 se 15 tareekh", "aaj vs kal", "last month")
+    if (checkModule('daily_cash', ctx.isModuleUnlocked).unlocked) {
+      const comparisonReply = tryBuildDateRangeComparisonReply({
+        query,
+        rawQuery: ctx.rawQuery,
+        data,
+        now,
+        mode,
+        isOwner,
+        greetingLead,
+        verifiedLabel,
+        safeAction
+      });
+      if (comparisonReply) {
+        return comparisonReply;
+      }
+    }
+
+    // 6-ADV-5. Item-Specific Rate, Barcode & Profit Margin Lookup (before generic profit/monthly intents)
+    if (
+      checkModule('items_price', ctx.isModuleUnlocked).unlocked &&
+      /\b(rate|price|qeemat|barcode|margin|profit|bachat|stock)\b|ریٹ|قیمت|بارکوڈ|مارجن/i.test(query)
+    ) {
+      const earlyItemReply = tryBuildSmartItemMarginReply({
+        rawSearchTerm: query,
+        rawQuery: ctx.rawQuery,
+        items: data.bottleItems,
+        mode,
+        isOwner,
+        greetingLead,
+        verifiedLabel,
+        safeAction
+      });
+      if (earlyItemReply) {
+        return earlyItemReply;
+      }
+    }
+
+    // 6A-0. Inventory Expired & Near-Expiry Stock Alerts
+    if (
+      /\b(expiry|expired|near\s*expiry|expiring|expire\s+items?|expire\s+stock)\b|ایکسپائر|ایکسپائری/i.test(
+        query
+      )
+    ) {
+      const mod = checkModule('bottle_stock', ctx.isModuleUnlocked);
+      if (!mod.unlocked) {
+        return buildModuleLockedReply(mode, mod.lockedBy, {
+          ur: 'بوتل اور اسٹاک انوینٹری',
+          roman_ur: 'Bottle aur Stock Inventory',
+          en: 'Stock & Inventory'
+        });
+      }
+
+      const metrics = computeInventoryDashboardMetrics(
+        data.bottleItems,
+        data.stockTransactions,
+        data.customerBills,
+        data.wholesalerBills,
+        data.todayDate
+      );
+
+      const totalAlerts = metrics.expiredItems.length + metrics.nearExpiryItems.length;
+      if (totalAlerts === 0) {
+        return {
+          intent: 'inventory_expiry',
+          langMode: mode,
+          usesRecords: true,
+          title: pickTri(mode, {
+            ur: 'کوئی ایکسپائر یا قریب ایکسپائری آئٹم نہیں',
+            roman_ur: 'Koi Expired ya Near-Expiry Item Nahi',
+            en: 'No Expired or Near-Expiry Items'
+          }),
+          body: `${greetingLead}${pickTri(mode, {
+            ur: 'الحمدللہ! اس وقت آپ کے اسٹاک میں کوئی ایکسپائر یا جلد ایکسپائر ہونے والا آئٹم موجود نہیں ہے۔',
+            roman_ur: 'Is waqt aap ke stock mein koi expired ya qareeb-e-expiry item maujood nahi hai.',
+            en: 'All tracked inventory items with expiry dates are currently safe.'
+          })}`,
+          actionView: safeAction('dashboard'),
+          actionLabel: pickTri(mode, {
+            ur: 'انوینٹری ڈیش بورڈ کھولیں ←',
+            roman_ur: 'Inventory Dashboard Kholein →',
+            en: 'Open Inventory Dashboard →'
+          }),
+          verifiedLabel
+        };
+      }
+
+      const rows: SmartAssistantRow[] = [
+        {
+          label: pickTri(mode, { ur: 'ایکسپائر شدہ آئٹمز', roman_ur: 'Expired Items', en: 'Expired Items' }),
+          value: String(metrics.expiredItems.length),
+          emphasis: metrics.expiredItems.length > 0 ? 'danger' : 'positive'
+        },
+        {
+          label: pickTri(mode, { ur: 'جلد ایکسپائر ہونے والے', roman_ur: 'Near-Expiry Items', en: 'Near-Expiry Items' }),
+          value: String(metrics.nearExpiryItems.length),
+          emphasis: metrics.nearExpiryItems.length > 0 ? 'warning' : 'positive'
+        },
+        ...[...metrics.expiredItems, ...metrics.nearExpiryItems].slice(0, 4).map(entry => ({
+          label: entry.item.item_name,
+          value:
+            entry.daysRemaining < 0
+              ? `${entry.expiryDate} (${pickTri(mode, { ur: 'ایکسپائر', roman_ur: 'Expired', en: 'Expired' })})`
+              : `${entry.expiryDate} (${entry.daysRemaining}d)`,
+          emphasis: (entry.daysRemaining < 0 ? 'danger' : 'warning') as 'danger' | 'warning'
+        }))
+      ];
+
+      return {
+        intent: 'inventory_expiry',
+        langMode: mode,
+        usesRecords: true,
+        title: pickTri(mode, {
+          ur: 'اسٹاک ایکسپائری الرٹ',
+          roman_ur: 'Stock Expiry Alert',
+          en: 'Inventory Expiry Alert'
+        }),
+        body: `${greetingLead}${pickTri(mode, {
+          ur: `${metrics.expiredItems.length} آئٹم ایکسپائر اور ${metrics.nearExpiryItems.length} جلد ایکسپائر ہونے والے ہیں:`,
+          roman_ur: `${metrics.expiredItems.length} item expired aur ${metrics.nearExpiryItems.length} near-expiry hain:`,
+          en: `${metrics.expiredItems.length} expired and ${metrics.nearExpiryItems.length} near-expiry item(s):`
+        })}`,
+        rows,
+        actionView: safeAction('dashboard'),
+        actionLabel: pickTri(mode, {
+          ur: 'انوینٹری ڈیش بورڈ کھولیں ←',
+          roman_ur: 'Inventory Dashboard Kholein →',
+          en: 'Open Inventory Dashboard →'
+        }),
+        verifiedLabel
+      };
+    }
+
+    // 6A-1. Inventory Profit & Dynamic Automatic Profit % (Sale − Purchase Difference)
+    if (
+      /\b(inventory\s+(profit|bachat|munafa|sale|sales|margin|percentage|percent|summary|dashboard)|profit\s+percentage|auto\s+profit|margin\s+percentage|daily\s+profit\s+percentage)\b|انوینٹری\s*(منافع|بچت|سیل|ڈیش\s*بورڈ)|منافع\s*فیصد/i.test(
+        query
+      )
+    ) {
+      if (!isOwner) {
+        return buildRbacBlockedReply(mode, {
+          ur: 'انوینٹری منافع اور فیصد تجزیہ',
+          roman_ur: 'Inventory Munafa aur Auto Profit %',
+          en: 'Inventory Profit & Margin analytics'
+        });
+      }
+
+      const metrics = computeInventoryDashboardMetrics(
+        data.bottleItems,
+        data.stockTransactions,
+        data.customerBills,
+        data.wholesalerBills,
+        data.todayDate
+      );
+
+      const todayPct = metrics.daily.profitMarginPct;
+      const monthPct = metrics.monthly.profitMarginPct;
+
+      return {
+        intent: 'inventory_profit_overview',
+        langMode: mode,
+        usesRecords: true,
+        title: pickTri(mode, {
+          ur: 'انوینٹری سیل اور خودکار منافع فیصد (%)',
+          roman_ur: 'Inventory Sale aur Automatic Profit %',
+          en: 'Inventory Sales & Automatic Profit %'
+        }),
+        body: `${greetingLead}${pickTri(mode, {
+          ur: 'انوینٹری منافع کوئی فکس % نہیں بلکہ سیل ریٹ اور پرچیز ریٹ کے اصل فرق سے روزانہ خودکار نکلتا ہے:',
+          roman_ur: 'Inventory profit koi fix % nahi balkay Sale Rate aur Purchase Rate ke asal farq se rozana khud-ba-khud calculate hota hai:',
+          en: 'Inventory profit is dynamically computed from actual Sale Rate − Purchase Rate (never a fixed %):'
+        })}`,
+        rows: [
+          {
+            label: pickTri(mode, {
+              ur: `آج انوینٹری سیل (${data.todayDate})`,
+              roman_ur: `Aaj Inventory Sale (${data.todayDate})`,
+              en: `Today Net Sales (${data.todayDate})`
+            }),
+            value: `${formatPkr(metrics.daily.netSales)} (${metrics.daily.billsCount} bills)`,
+            emphasis: 'neutral'
+          },
+          {
+            label: pickTri(mode, {
+              ur: `آج خودکار منافع (${todayPct}% of ${formatPkr(metrics.daily.netSales)})`,
+              roman_ur: `Aaj Auto Bachat (${todayPct}% of ${formatPkr(metrics.daily.netSales)})`,
+              en: `Today Auto Profit (${todayPct}% margin)`
+            }),
+            value: formatPkr(metrics.daily.netProfit),
+            emphasis: metrics.daily.netProfit >= 0 ? 'positive' : 'danger'
+          },
+          {
+            label: pickTri(mode, {
+              ur: `اس مہینے کی سیل اور منافع (${monthPct}%)`,
+              roman_ur: `Is Mahinay ki Sale / Bachat (${monthPct}%)`,
+              en: `Monthly Sales / Profit (${monthPct}%)`
+            }),
+            value: `${formatPkr(metrics.monthly.netSales)} / ${formatPkr(metrics.monthly.netProfit)}`,
+            emphasis: metrics.monthly.netProfit >= 0 ? 'positive' : 'warning'
+          },
+          {
+            label: pickTri(mode, {
+              ur: 'اسٹاک لاگت / ریٹیل مالیت',
+              roman_ur: 'Stock Cost / Retail Value',
+              en: 'Stock Cost / Retail Value'
+            }),
+            value: `${formatPkr(metrics.totalCostValue)} / ${formatPkr(metrics.totalRetailValue)}`,
+            emphasis: 'neutral'
+          }
+        ],
+        actionView: safeAction('dashboard'),
+        actionLabel: pickTri(mode, {
+          ur: 'انوینٹری ڈیش بورڈ کھولیں ←',
+          roman_ur: 'Inventory Dashboard Kholein →',
+          en: 'Open Inventory Dashboard →'
+        }),
+        verifiedLabel
+      };
+    }
+
     // 6A. Profit / Monthly Bachat (STRICT OWNER-ONLY RBAC)
     if (
       /\b(profit|bachat|munafa|net\s+income|earning|kamai|monthly\s+summary|monthly\s+report)\b|منافع|بچت|کمائی|ماہانہ\s*خلاصہ/i.test(
@@ -1622,8 +2856,19 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
       };
     }
 
-    // 6G. Pending Wholesaler Payables ("kis ko paise dene hain")
+    const partyQueryInfo = extractAccountSearchInfo(query);
+    const custModUnlockedEarly = checkModule('customer', ctx.isModuleUnlocked).unlocked;
+    const wholeModUnlockedEarly = checkModule('wholesaler', ctx.isModuleUnlocked).unlocked;
+    const hasMatchedNamedAccount =
+      partyQueryInfo.hasSpecificPartyName &&
+      collectMatchingAccounts(partyQueryInfo.searchTerm, data, {
+        includeCustomers: custModUnlockedEarly,
+        includeWholesalers: wholeModUnlockedEarly
+      }).length > 0;
+
+    // 6G. Pending Wholesaler Payables ("kis ko paise dene hain") — skip if user named an actual party so 6L handles exact party lookup
     if (
+      !hasMatchedNamedAccount &&
       /\b(wholesaler|wholesalers|dealer|dealers|supplier|suppliers|agency|payable|payables|dene\s+hain|denay\s+hain|kis\s+ko\s+paise)\b|ہول\s*سیلر|ڈیلر|سپلائر|کس\s*کو\s*پیسے|دینے\s*ہیں/i.test(
         query
       )
@@ -1634,10 +2879,10 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
       }
 
       const pending = data.wholesalerBills
-        .filter(b => b.status !== 'paid' && (Number(b.remaining_balance) || 0) > 0)
-        .sort((a, b) => (Number(b.remaining_balance) || 0) - (Number(a.remaining_balance) || 0));
+        .filter(b => getBillRemainingBalance(b) > 0)
+        .sort((a, b) => getBillRemainingBalance(b) - getBillRemainingBalance(a));
 
-      const totalPayable = pending.reduce((s, b) => s + (Number(b.remaining_balance) || 0), 0);
+      const totalPayable = pending.reduce((s, b) => s + getBillRemainingBalance(b), 0);
 
       if (pending.length === 0) {
         return {
@@ -1664,7 +2909,7 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
         },
         ...pending.slice(0, 5).map(b => ({
           label: b.invoice_number ? `${b.customer_name} (#${b.invoice_number})` : b.customer_name,
-          value: formatPkr(b.remaining_balance),
+          value: formatPkr(getBillRemainingBalance(b)),
           emphasis: 'neutral' as const
         }))
       ];
@@ -1686,8 +2931,9 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
       };
     }
 
-    // 6H. Pending Customer Receivables ("kis se paise lene hain" / "pending payments" / "udhar" / "khata")
+    // 6H. Pending Customer Receivables ("kis se paise lene hain" / "pending payments" / "udhar" / "khata") — skip if actual named party matched
     if (
+      !hasMatchedNamedAccount &&
       /\b(pending\s+payment|pending\s+khata|pending\s+udhar|receivable|receivables|kis\s+se\s+paise|kis\s+say\s+paise|lene\s+hain|lenay\s+hain|customer\s+udhar|customer\s+khata|baqaya|udhar\s+list|customers?\s+owe|unpaid\s+bills?|credit\s+ledger)\b|پیسے\s*لینے|باقی\s*ادھار|کسٹمر\s*ادھار|کن\s*گاہکوں|^(?:khata|udhar|کھاتہ|ادھار)$/i.test(
         query
       )
@@ -1698,10 +2944,10 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
       }
 
       const pending = data.customerBills
-        .filter(b => b.status !== 'paid' && (Number(b.remaining_balance) || 0) > 0)
-        .sort((a, b) => (Number(b.remaining_balance) || 0) - (Number(a.remaining_balance) || 0));
+        .filter(b => getBillRemainingBalance(b) > 0)
+        .sort((a, b) => getBillRemainingBalance(b) - getBillRemainingBalance(a));
 
-      const totalReceivable = pending.reduce((s, b) => s + (Number(b.remaining_balance) || 0), 0);
+      const totalReceivable = pending.reduce((s, b) => s + getBillRemainingBalance(b), 0);
 
       if (pending.length === 0) {
         return {
@@ -1728,7 +2974,7 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
         },
         ...pending.slice(0, 5).map(b => ({
           label: b.invoice_number ? `${b.customer_name} (#${b.invoice_number})` : b.customer_name,
-          value: formatPkr(b.remaining_balance),
+          value: formatPkr(getBillRemainingBalance(b)),
           emphasis: 'neutral' as const
         }))
       ];
@@ -1991,140 +3237,62 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
       };
     }
 
-    // 6L. Specific Customer / Wholesaler Lookup by Name or Phone (skip if obviously off-topic)
+    // 6L. Specific Customer / Wholesaler Lookup by Name, Phone, or Invoice (Unified + Multi-Account 1..N Disambiguation)
     if (!isObviouslyOffTopic(query)) {
       const custModUnlocked = checkModule('customer', ctx.isModuleUnlocked).unlocked;
       const wholeModUnlocked = checkModule('wholesaler', ctx.isModuleUnlocked).unlocked;
-      const cleanedSearchName = query
-        .replace(
-          /\b(ka|ki|ke|khata|udhar|bill|bills|balance|hisab|batao|batayein|dikhao|show|check|customer|wholesaler|dealer|account|payment|pending|remaining|kitna|kitne|hai|hain|کا|کی|کھاتہ|ادھار|حساب|بتاؤ|بتائیں|دکھائیں)\b/gi,
-          ' '
-        )
-        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+      const cleanedSearchName = partyQueryInfo.searchTerm;
 
       if (cleanedSearchName.length >= 2) {
-        if (custModUnlocked) {
-          const matchedCust = data.customerBills.filter(b => {
-            const name = (b.customer_name || '').toLowerCase();
-            const phone = (b.phone_number || '').replace(/\D/g, '');
-            const cleanDigits = cleanedSearchName.replace(/\D/g, '');
-            return (
-              name.includes(cleanedSearchName) ||
-              (cleanDigits.length >= 4 && phone.includes(cleanDigits))
-            );
-          });
+        // First search respecting explicit role hint (e.g., "Ali Raza wholesaler"); if none found, broaden to both ledgers
+        let matchedAccounts = collectMatchingAccounts(cleanedSearchName, data, {
+          includeCustomers: custModUnlocked && !partyQueryInfo.onlyWholesaler,
+          includeWholesalers: wholeModUnlocked && !partyQueryInfo.onlyCustomer
+        });
 
-          if (matchedCust.length > 0) {
-            const totalBal = matchedCust
-              .filter(b => b.status !== 'paid')
-              .reduce((s, b) => s + (Number(b.remaining_balance) || 0), 0);
-            const totalBilled = matchedCust.reduce((s, b) => s + (Number(b.total_bill) || 0), 0);
-            const displayName = matchedCust[0].customer_name;
-            return {
-              intent: 'specific_customer',
-              langMode: mode,
-              usesRecords: true,
-              title: pickTri(mode, {
-                ur: `کسٹمر کھاتہ: ${displayName}`,
-                roman_ur: `Customer Khata: ${displayName}`,
-                en: `Customer Khata: ${displayName}`
-              }),
-              body: `${greetingLead}${pickTri(mode, {
-                ur: `${displayName} کے کل ${matchedCust.length} بل ملے:`,
-                roman_ur: `${displayName} ke kul ${matchedCust.length} bill milay:`,
-                en: `Found ${matchedCust.length} bill(s) for ${displayName}:`
-              })}`,
-              rows: [
-                { label: pickTri(mode, { ur: 'باقی ادھار', roman_ur: 'Baqi Udhar', en: 'Pending Balance' }), value: formatPkr(totalBal), emphasis: totalBal > 0 ? 'danger' : 'positive' },
-                { label: pickTri(mode, { ur: 'کل بلنگ', roman_ur: 'Kul Billing', en: 'Total Billed' }), value: formatPkr(totalBilled) },
-                ...(matchedCust[0].phone_number
-                  ? [{ label: pickTri(mode, { ur: 'فون نمبر', roman_ur: 'Phone Number', en: 'Phone' }), value: matchedCust[0].phone_number }]
-                  : [])
-              ],
-              actionView: safeAction('customer'),
-              actionLabel: pickTri(mode, { ur: 'کسٹمر کھاتہ کھولیں ←', roman_ur: 'Customer Khata Kholein →', en: 'Open Customer Khata →' }),
-              verifiedLabel
-            };
-          }
+        if (matchedAccounts.length === 0 && (partyQueryInfo.onlyCustomer || partyQueryInfo.onlyWholesaler)) {
+          matchedAccounts = collectMatchingAccounts(cleanedSearchName, data, {
+            includeCustomers: custModUnlocked,
+            includeWholesalers: wholeModUnlocked
+          });
         }
 
-        if (wholeModUnlocked) {
-          const matchedWhole = data.wholesalerBills.filter(b => {
-            const name = (b.customer_name || '').toLowerCase();
-            const phone = `${b.agency_dealer_number || ''}${b.supplier_number || ''}`.replace(/\D/g, '');
-            const cleanDigits = cleanedSearchName.replace(/\D/g, '');
-            return (
-              name.includes(cleanedSearchName) ||
-              (cleanDigits.length >= 4 && phone.includes(cleanDigits))
-            );
-          });
-
-          if (matchedWhole.length > 0) {
-            const totalBal = matchedWhole
-              .filter(b => b.status !== 'paid')
-              .reduce((s, b) => s + (Number(b.remaining_balance) || 0), 0);
-            const totalBilled = matchedWhole.reduce((s, b) => s + (Number(b.total_bill) || 0), 0);
-            const displayName = matchedWhole[0].customer_name;
-            return {
-              intent: 'specific_wholesaler',
-              langMode: mode,
-              usesRecords: true,
-              title: pickTri(mode, {
-                ur: `ہول سیلر کھاتہ: ${displayName}`,
-                roman_ur: `Wholesaler Khata: ${displayName}`,
-                en: `Wholesaler Ledger: ${displayName}`
-              }),
-              body: `${greetingLead}${pickTri(mode, {
-                ur: `${displayName} کے کل ${matchedWhole.length} بل ملے:`,
-                roman_ur: `${displayName} ke kul ${matchedWhole.length} bill milay:`,
-                en: `Found ${matchedWhole.length} bill(s) for ${displayName}:`
-              })}`,
-              rows: [
-                { label: pickTri(mode, { ur: 'باقی واجب الادا', roman_ur: 'Baqi Payable', en: 'Remaining Payable' }), value: formatPkr(totalBal), emphasis: totalBal > 0 ? 'warning' : 'positive' },
-                { label: pickTri(mode, { ur: 'کل خریداری', roman_ur: 'Kul Khareedari', en: 'Total Billed' }), value: formatPkr(totalBilled) }
-              ],
-              actionView: safeAction('wholesaler'),
-              actionLabel: pickTri(mode, { ur: 'ہول سیلر کھاتہ کھولیں ←', roman_ur: 'Wholesaler Khata Kholein →', en: 'Open Wholesaler Ledger →' }),
-              verifiedLabel
-            };
-          }
+        if (matchedAccounts.length === 1) {
+          return buildSingleAccountReply(
+            matchedAccounts[0],
+            data,
+            mode,
+            greetingLead,
+            verifiedLabel,
+            safeAction
+          );
         }
 
-        // 6M. Specific Item Price & Stock Lookup
+        if (matchedAccounts.length > 1) {
+          return buildAccountDisambiguationReply(
+            cleanedSearchName,
+            matchedAccounts,
+            mode,
+            greetingLead,
+            verifiedLabel
+          );
+        }
+
+        // 6M. Enhanced Fuzzy Item Price, Barcode & Profit Margin Lookup
         const priceModUnlocked = checkModule('items_price', ctx.isModuleUnlocked).unlocked;
         if (priceModUnlocked) {
-          const matchedItems = data.bottleItems.filter(i =>
-            (i.item_name || '').toLowerCase().includes(cleanedSearchName)
-          );
-          if (matchedItems.length > 0) {
-            const top = matchedItems[0];
-            return {
-              intent: 'item_price_lookup',
-              langMode: mode,
-              usesRecords: true,
-              title: pickTri(mode, {
-                ur: `آئٹم ریٹ اور اسٹاک: ${top.item_name}`,
-                roman_ur: `Item Rate aur Stock: ${top.item_name}`,
-                en: `Item Price & Stock: ${top.item_name}`
-              }),
-              body: `${greetingLead}${pickTri(mode, {
-                ur: 'آپ کی پرائس لسٹ سے تازہ ترین تفصیل:',
-                roman_ur: 'Aap ki price list se taza tareen tafseel:',
-                en: 'Latest rate and stock from your shop catalog:'
-              })}`,
-              rows: [
-                { label: pickTri(mode, { ur: 'فروخت قیمت', roman_ur: 'Farokht Qeemat', en: 'Unit Price' }), value: formatPkr(top.unit_price), emphasis: 'positive' },
-                { label: pickTri(mode, { ur: 'موجودہ اسٹاک', roman_ur: 'Maujooda Stock', en: 'Available Stock' }), value: String(top.total_stock), emphasis: top.total_stock <= 5 ? 'warning' : 'neutral' },
-                ...(top.salesman_price
-                  ? [{ label: pickTri(mode, { ur: 'سیلز مین ریٹ', roman_ur: 'Salesman Rate', en: 'Salesman Price' }), value: formatPkr(top.salesman_price) }]
-                  : [])
-              ],
-              actionView: safeAction('items_price'),
-              actionLabel: pickTri(mode, { ur: 'پرائس لسٹ کھولیں ←', roman_ur: 'Price List Kholein →', en: 'Open Items Price List →' }),
-              verifiedLabel
-            };
+          const itemMarginReply = tryBuildSmartItemMarginReply({
+            rawSearchTerm: cleanedSearchName,
+            rawQuery: ctx.rawQuery,
+            items: data.bottleItems,
+            mode,
+            isOwner,
+            greetingLead,
+            verifiedLabel,
+            safeAction
+          });
+          if (itemMarginReply) {
+            return itemMarginReply;
           }
         }
       }
@@ -2236,6 +3404,49 @@ export function processSmartAssistantQuery(ctx: SmartAssistantQueryContext): Sma
         verifiedLabel
       };
     }
+  }
+
+  // 7B. Super Admin Taught Custom Q&A Rules (Works offline from local cache & online via Firestore)
+  const matchedTaughtRule = matchTaughtQaRule(
+    query,
+    sanitized,
+    ctx.taughtQaRules ?? getCachedTaughtQaRules()
+  );
+  if (matchedTaughtRule) {
+    const rawSteps =
+      mode === 'ur'
+        ? matchedTaughtRule.steps_ur || matchedTaughtRule.steps_roman || matchedTaughtRule.steps_en
+        : mode === 'en'
+        ? matchedTaughtRule.steps_en || matchedTaughtRule.steps_roman || matchedTaughtRule.steps_ur
+        : matchedTaughtRule.steps_roman || matchedTaughtRule.steps_en || matchedTaughtRule.steps_ur;
+    const parsedSteps = rawSteps
+      ? rawSteps
+          .split(/\r?\n/)
+          .map(s => s.replace(/^[\d.)\-•*\s]+/, '').trim())
+          .filter(Boolean)
+          .slice(0, 6)
+      : undefined;
+
+    return {
+      intent: 'custom_taught_qa',
+      langMode: mode,
+      title: pickTri(mode, {
+        ur: matchedTaughtRule.title_ur || matchedTaughtRule.title_roman,
+        roman_ur: matchedTaughtRule.title_roman || matchedTaughtRule.title_en,
+        en: matchedTaughtRule.title_en || matchedTaughtRule.title_roman
+      }),
+      body: `${greetingLead}${pickTri(mode, {
+        ur: matchedTaughtRule.answer_ur || matchedTaughtRule.answer_roman,
+        roman_ur: matchedTaughtRule.answer_roman || matchedTaughtRule.answer_en,
+        en: matchedTaughtRule.answer_en || matchedTaughtRule.answer_roman
+      })}`,
+      steps: parsedSteps && parsedSteps.length > 0 ? parsedSteps : undefined,
+      verifiedLabel: pickTri(mode, {
+        ur: 'NH POS AI · ایڈمن ٹرینڈ',
+        roman_ur: 'NH POS AI · Admin Trained',
+        en: 'NH POS AI · Admin Trained'
+      })
+    };
   }
 
   // 8. Stage 7 — Polite Out-of-Scope / Off-Topic Redirect (Never abruptly says "jawab nahi mila")

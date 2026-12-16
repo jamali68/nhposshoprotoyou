@@ -13,6 +13,8 @@ export const SIM_PACKAGES_COLLECTION = 'sim_packages';
 export const SIM_PACKAGES_UPDATED_EVENT = 'taj_sim_packages_updated';
 const LOCAL_SIM_PACKAGES_CACHE_KEY = 'taj_sim_packages_cache_v1';
 const LOCAL_CUSTOM_NETWORKS_KEY = 'taj_custom_sim_networks_local_v1';
+const LOCAL_CUSTOM_SOCIAL_APPS_KEY = 'taj_custom_sim_social_apps_local_v1';
+const LOCAL_CUSTOM_GAMING_APPS_KEY = 'taj_custom_sim_gaming_apps_local_v1';
 const MAX_FETCH_PACKAGES = 250;
 
 export type BuiltInSimNetworkId = 'jazz' | 'zong' | 'telenor' | 'ufone' | 'scom' | 'onic';
@@ -35,21 +37,36 @@ export const CUSTOM_NETWORK_COLOR_PRESETS: Array<{ hex: string; name: string }> 
   { hex: '#334155', name: 'Slate' }
 ];
 
-export type SimPackageCategory =
+export type BuiltInSimPackageCategory =
   | 'hybrid'
   | 'internet'
   | 'call'
   | 'sms'
   | 'social'
-  | 'special';
+  | 'special'
+  | 'new_sim_offers';
+export type SimPackageCategory = BuiltInSimPackageCategory | (string & {});
+
+export interface CustomSimOption {
+  id: string;
+  label: string;
+  isHidden?: boolean;
+}
 
 export type SimPackageContributorRole = 'super_admin' | 'shop_admin';
+
+export interface SimPackageCustomFieldValue {
+  id: string;
+  label: string;
+  value: string;
+}
 
 export interface SimPackageRecord {
   id: string;
   network: SimNetworkId;
   network_label?: string;
   category: SimPackageCategory;
+  category_label?: string;
   package_name: string;
   price_rs: number;
   load_required_rs?: number;
@@ -61,6 +78,11 @@ export interface SimPackageRecord {
   on_net_mins?: string;
   off_net_mins?: string;
   sms_allowance?: string;
+  social_data?: string;
+  social_apps?: string[];
+  gaming_data?: string;
+  gaming_apps?: string[];
+  custom_fields?: SimPackageCustomFieldValue[];
   region?: string;
   details_note?: string;
   is_active: boolean;
@@ -151,13 +173,14 @@ export const SIM_NETWORKS: SimNetworkMeta[] = [
   }
 ];
 
-export const SIM_PACKAGE_CATEGORIES: Array<{ id: SimPackageCategory; label: string }> = [
+export const SIM_PACKAGE_CATEGORIES: Array<{ id: BuiltInSimPackageCategory; label: string }> = [
   { id: 'hybrid', label: 'All-in-One / Hybrid' },
   { id: 'internet', label: 'Internet / Data' },
   { id: 'call', label: 'Call Package' },
   { id: 'sms', label: 'SMS Package' },
   { id: 'social', label: 'Social (WhatsApp/FB/YT)' },
-  { id: 'special', label: 'Sim Lagao / Special' }
+  { id: 'special', label: 'Sim Lagao / Special' },
+  { id: 'new_sim_offers', label: 'New SIM Offers' }
 ];
 
 export const SIM_VALIDITY_PRESETS: string[] = [
@@ -186,6 +209,26 @@ export const SIM_REGION_PRESETS: string[] = [
   'Balochistan',
   'Islamabad / AJK / GB',
   'Selected Cities Only'
+];
+
+export const SIM_SOCIAL_APP_PRESETS: string[] = [
+  'WhatsApp',
+  'Facebook',
+  'YouTube',
+  'TikTok',
+  'Instagram',
+  'IMO',
+  'Snapchat',
+  'SnackVideo'
+];
+
+export const SIM_GAMING_APP_PRESETS: string[] = [
+  'PUBG Mobile',
+  'Free Fire',
+  'Call of Duty',
+  'Ludo Star',
+  'Roblox',
+  'Mobile Legends'
 ];
 
 export function buildCustomNetworkId(rawName: string): string {
@@ -310,8 +353,491 @@ export function getSimNetworkMeta(
   };
 }
 
-export function getSimCategoryLabel(category: string): string {
-  return SIM_PACKAGE_CATEGORIES.find(c => c.id === category)?.label || 'All-in-One / Hybrid';
+export function buildCustomOptionId(rawName: string, prefix = 'opt'): string {
+  const slug = String(rawName || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 30);
+  if (slug.length >= 2) return slug;
+  return `${prefix}_${Date.now().toString(36).slice(-5)}`;
+}
+
+export function sanitizeCustomSimOptions(
+  raw: unknown,
+  builtInIds?: Set<string>,
+  builtInLabelsLower?: Set<string>
+): CustomSimOption[] {
+  if (!Array.isArray(raw)) return [];
+  const seenIds = new Set<string>(builtInIds ? Array.from(builtInIds) : []);
+  const seenLabels = new Set<string>(builtInLabelsLower ? Array.from(builtInLabelsLower) : []);
+  const out: CustomSimOption[] = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const label = String(obj.label || '').trim().slice(0, 60);
+    if (!label) continue;
+    const id = buildCustomOptionId(String(obj.id || label));
+    if (seenIds.has(id) || seenLabels.has(label.toLowerCase())) continue;
+    seenIds.add(id);
+    seenLabels.add(label.toLowerCase());
+    const isHidden = obj.isHidden === true;
+    out.push({ id, label, ...(isHidden ? { isHidden: true } : {}) });
+    if (out.length >= 50) break;
+  }
+  return out;
+}
+
+export function sanitizeCustomSimCategories(raw: unknown): CustomSimOption[] {
+  return sanitizeCustomSimOptions(
+    raw,
+    new Set(SIM_PACKAGE_CATEGORIES.map(c => c.id)),
+    new Set(SIM_PACKAGE_CATEGORIES.map(c => c.label.toLowerCase()))
+  );
+}
+
+export function sanitizeCustomSimRegions(raw: unknown): CustomSimOption[] {
+  return sanitizeCustomSimOptions(
+    raw,
+    undefined,
+    new Set(SIM_REGION_PRESETS.map(r => r.toLowerCase()))
+  );
+}
+
+export function sanitizeCustomSimValidities(raw: unknown): CustomSimOption[] {
+  return sanitizeCustomSimOptions(
+    raw,
+    undefined,
+    new Set(SIM_VALIDITY_PRESETS.map(v => v.toLowerCase()))
+  );
+}
+
+export function sanitizeCustomSimSocialApps(raw: unknown): CustomSimOption[] {
+  return sanitizeCustomSimOptions(
+    raw,
+    undefined,
+    new Set(SIM_SOCIAL_APP_PRESETS.map(s => s.toLowerCase()))
+  );
+}
+
+export function sanitizeCustomSimGamingApps(raw: unknown): CustomSimOption[] {
+  return sanitizeCustomSimOptions(
+    raw,
+    undefined,
+    new Set(SIM_GAMING_APP_PRESETS.map(g => g.toLowerCase()))
+  );
+}
+
+export function sanitizeCustomSimPackageFields(raw: unknown): CustomSimOption[] {
+  return sanitizeCustomSimOptions(raw);
+}
+
+export function sanitizeSimPackageShareLinks(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  for (const entry of raw) {
+    const rawStr = String(entry || '').trim().slice(0, 180);
+    if (!rawStr) continue;
+    const lowered = rawStr.toLowerCase();
+    if (lowered.startsWith('javascript:') || lowered.startsWith('data:') || lowered.startsWith('vbscript:')) {
+      continue;
+    }
+    const normalized = /^https?:\/\//i.test(rawStr) ? rawStr : `https://${rawStr}`;
+    const key = normalized.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(normalized);
+    if (out.length >= 5) break;
+  }
+
+  return out;
+}
+
+function getLocalCustomAppOptions(storageKey: string, builtInPresets: string[]): CustomSimOption[] {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return [];
+    return sanitizeCustomSimOptions(raw ? JSON.parse(raw) : [], undefined, new Set(builtInPresets.map(p => p.toLowerCase())));
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalCustomAppOptions(
+  storageKey: string,
+  list: CustomSimOption[],
+  builtInPresets: string[]
+): void {
+  try {
+    const sanitized = sanitizeCustomSimOptions(
+      list,
+      undefined,
+      new Set(builtInPresets.map(p => p.toLowerCase()))
+    );
+    localStorage.setItem(storageKey, JSON.stringify(sanitized));
+  } catch {}
+}
+
+export function getLocalCustomSocialApps(): CustomSimOption[] {
+  return getLocalCustomAppOptions(LOCAL_CUSTOM_SOCIAL_APPS_KEY, SIM_SOCIAL_APP_PRESETS);
+}
+
+export function saveLocalCustomSocialApps(list: CustomSimOption[]): void {
+  saveLocalCustomAppOptions(LOCAL_CUSTOM_SOCIAL_APPS_KEY, list, SIM_SOCIAL_APP_PRESETS);
+}
+
+export function getLocalCustomGamingApps(): CustomSimOption[] {
+  return getLocalCustomAppOptions(LOCAL_CUSTOM_GAMING_APPS_KEY, SIM_GAMING_APP_PRESETS);
+}
+
+export function saveLocalCustomGamingApps(list: CustomSimOption[]): void {
+  saveLocalCustomAppOptions(LOCAL_CUSTOM_GAMING_APPS_KEY, list, SIM_GAMING_APP_PRESETS);
+}
+
+export function getAllSimCategories(
+  customCategories?: CustomSimOption[],
+  existingPackages?: SimPackageRecord[]
+): Array<{ id: string; label: string; isCustom?: boolean; isHidden?: boolean }> {
+  const merged: Array<{ id: string; label: string; isCustom?: boolean; isHidden?: boolean }> =
+    SIM_PACKAGE_CATEGORIES.map(c => ({ id: c.id, label: c.label }));
+  const seen = new Set<string>(SIM_PACKAGE_CATEGORIES.map(c => c.id));
+
+  sanitizeCustomSimCategories(customCategories || []).forEach(c => {
+    if (seen.has(c.id)) return;
+    seen.add(c.id);
+    merged.push({ id: c.id, label: c.label, isCustom: true, isHidden: Boolean(c.isHidden) });
+  });
+
+  (existingPackages || []).forEach(pkg => {
+    const id = String(pkg.category || '').trim().toLowerCase();
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const label =
+      (pkg.category_label || '').trim() ||
+      id.replace(/[_-]+/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
+    merged.push({ id, label: label.slice(0, 60), isCustom: true });
+  });
+
+  return merged;
+}
+
+export function getAllSimRegions(
+  customRegions?: CustomSimOption[],
+  existingPackages?: SimPackageRecord[]
+): Array<{ id: string; label: string; isCustom?: boolean; isHidden?: boolean }> {
+  const merged: Array<{ id: string; label: string; isCustom?: boolean; isHidden?: boolean }> =
+    SIM_REGION_PRESETS.map(r => ({ id: buildCustomOptionId(r, 'reg'), label: r }));
+  const seenLabels = new Set<string>(SIM_REGION_PRESETS.map(r => r.toLowerCase()));
+
+  sanitizeCustomSimRegions(customRegions || []).forEach(r => {
+    if (seenLabels.has(r.label.toLowerCase())) return;
+    seenLabels.add(r.label.toLowerCase());
+    merged.push({ id: r.id, label: r.label, isCustom: true, isHidden: Boolean(r.isHidden) });
+  });
+
+  (existingPackages || []).forEach(pkg => {
+    const label = String(pkg.region || '').trim();
+    if (!label || seenLabels.has(label.toLowerCase())) return;
+    seenLabels.add(label.toLowerCase());
+    merged.push({ id: buildCustomOptionId(label, 'reg'), label: label.slice(0, 60), isCustom: true });
+  });
+
+  return merged;
+}
+
+export function getAllSimValidities(
+  customValidities?: CustomSimOption[]
+): Array<{ id: string; label: string; isCustom?: boolean; isHidden?: boolean }> {
+  const merged: Array<{ id: string; label: string; isCustom?: boolean; isHidden?: boolean }> =
+    SIM_VALIDITY_PRESETS.map(v => ({ id: buildCustomOptionId(v, 'val'), label: v }));
+  const seenLabels = new Set<string>(SIM_VALIDITY_PRESETS.map(v => v.toLowerCase()));
+
+  sanitizeCustomSimValidities(customValidities || []).forEach(v => {
+    if (seenLabels.has(v.label.toLowerCase())) return;
+    seenLabels.add(v.label.toLowerCase());
+    merged.push({ id: v.id, label: v.label, isCustom: true, isHidden: Boolean(v.isHidden) });
+  });
+
+  return merged;
+}
+
+export function getAllSimSocialApps(
+  cloudCustomApps?: CustomSimOption[],
+  localCustomApps?: CustomSimOption[],
+  existingPackages?: SimPackageRecord[]
+): Array<{ id: string; label: string; isCustom?: boolean; isHidden?: boolean }> {
+  const merged: Array<{ id: string; label: string; isCustom?: boolean; isHidden?: boolean }> =
+    SIM_SOCIAL_APP_PRESETS.map(s => ({ id: buildCustomOptionId(s, 'soc'), label: s }));
+  const seenLabels = new Set<string>(SIM_SOCIAL_APP_PRESETS.map(s => s.toLowerCase()));
+
+  const appendOption = (opt: CustomSimOption) => {
+    const key = opt.label.trim().toLowerCase();
+    if (!key || seenLabels.has(key)) return;
+    seenLabels.add(key);
+    merged.push({ id: opt.id, label: opt.label, isCustom: true, isHidden: Boolean(opt.isHidden) });
+  };
+
+  sanitizeCustomSimSocialApps(cloudCustomApps || []).forEach(appendOption);
+  sanitizeCustomSimSocialApps(localCustomApps || []).forEach(appendOption);
+
+  (existingPackages || []).forEach(pkg => {
+    (pkg.social_apps || []).forEach(appName => {
+      const clean = String(appName || '').trim().slice(0, 48);
+      if (!clean || seenLabels.has(clean.toLowerCase())) return;
+      seenLabels.add(clean.toLowerCase());
+      merged.push({ id: buildCustomOptionId(clean, 'soc'), label: clean, isCustom: true });
+    });
+  });
+
+  return merged;
+}
+
+export function getAllSimGamingApps(
+  cloudCustomApps?: CustomSimOption[],
+  localCustomApps?: CustomSimOption[],
+  existingPackages?: SimPackageRecord[]
+): Array<{ id: string; label: string; isCustom?: boolean; isHidden?: boolean }> {
+  const merged: Array<{ id: string; label: string; isCustom?: boolean; isHidden?: boolean }> =
+    SIM_GAMING_APP_PRESETS.map(g => ({ id: buildCustomOptionId(g, 'gam'), label: g }));
+  const seenLabels = new Set<string>(SIM_GAMING_APP_PRESETS.map(g => g.toLowerCase()));
+
+  const appendOption = (opt: CustomSimOption) => {
+    const key = opt.label.trim().toLowerCase();
+    if (!key || seenLabels.has(key)) return;
+    seenLabels.add(key);
+    merged.push({ id: opt.id, label: opt.label, isCustom: true, isHidden: Boolean(opt.isHidden) });
+  };
+
+  sanitizeCustomSimGamingApps(cloudCustomApps || []).forEach(appendOption);
+  sanitizeCustomSimGamingApps(localCustomApps || []).forEach(appendOption);
+
+  (existingPackages || []).forEach(pkg => {
+    (pkg.gaming_apps || []).forEach(gameName => {
+      const clean = String(gameName || '').trim().slice(0, 48);
+      if (!clean || seenLabels.has(clean.toLowerCase())) return;
+      seenLabels.add(clean.toLowerCase());
+      merged.push({ id: buildCustomOptionId(clean, 'gam'), label: clean, isCustom: true });
+    });
+  });
+
+  return merged;
+}
+
+export function getAllSimPackageFields(
+  cloudCustomFields?: CustomSimOption[]
+): Array<{ id: string; label: string; isCustom: true; isHidden?: boolean }> {
+  return sanitizeCustomSimPackageFields(cloudCustomFields || []).map(f => ({
+    id: f.id,
+    label: f.label,
+    isCustom: true,
+    isHidden: Boolean(f.isHidden)
+  }));
+}
+
+export function getSimCategoryLabel(
+  category: string,
+  allCategories?: Array<{ id: string; label: string }>,
+  fallbackLabel?: string
+): string {
+  const id = String(category || '').trim().toLowerCase();
+  const pool = allCategories && allCategories.length > 0 ? allCategories : SIM_PACKAGE_CATEGORIES;
+  const found = pool.find(c => c.id === id);
+  if (found) return found.label;
+  if (fallbackLabel && fallbackLabel.trim()) return fallbackLabel.trim();
+  if (!id) return 'All-in-One / Hybrid';
+  return id.replace(/[_-]+/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
+}
+
+export interface SimPackageAllowanceSpec {
+  key: string;
+  label: string;
+  shortLabel: string;
+  value: string;
+}
+
+/**
+ * Returns standardized labeled allowance specs for any SIM package so every
+ * card/grid/table/print template clearly displays what each value means
+ * (even when the author entered plain numbers like 22, 120, 50, 560),
+ * including Social Data + checked Social Media apps, Gaming + checked Games,
+ * and any Super Admin custom fields.
+ */
+export function getSimPackageAllowanceSpecs(item: SimPackageRecord): SimPackageAllowanceSpec[] {
+  const specs: SimPackageAllowanceSpec[] = [];
+  if (item.data_allowance && item.data_allowance.trim()) {
+    specs.push({
+      key: 'data',
+      label: 'Internet / Data',
+      shortLabel: 'Internet',
+      value: item.data_allowance.trim()
+    });
+  }
+  if (item.on_net_mins && item.on_net_mins.trim()) {
+    specs.push({
+      key: 'on_net',
+      label: 'On-Net Minutes',
+      shortLabel: 'On-Net Mins',
+      value: item.on_net_mins.trim()
+    });
+  }
+  if (item.off_net_mins && item.off_net_mins.trim()) {
+    specs.push({
+      key: 'off_net',
+      label: 'Other Net Minutes',
+      shortLabel: 'Other Net',
+      value: item.off_net_mins.trim()
+    });
+  }
+  if (item.sms_allowance && item.sms_allowance.trim()) {
+    specs.push({
+      key: 'sms',
+      label: 'SMS',
+      shortLabel: 'SMS',
+      value: item.sms_allowance.trim()
+    });
+  }
+
+  const socialDataVal = (item.social_data || '').trim();
+  const socialAppsList = Array.isArray(item.social_apps)
+    ? item.social_apps.map(s => String(s || '').trim()).filter(Boolean)
+    : [];
+  if (socialDataVal || socialAppsList.length > 0) {
+    const appsJoined = socialAppsList.join(', ');
+    const combinedSocial =
+      socialDataVal && appsJoined
+        ? `${socialDataVal} (${appsJoined})`
+        : socialDataVal || appsJoined;
+    specs.push({
+      key: 'social',
+      label: 'Social Data',
+      shortLabel: 'Social Data',
+      value: combinedSocial
+    });
+  }
+
+  const gamingDataVal = (item.gaming_data || '').trim();
+  const gamingAppsList = Array.isArray(item.gaming_apps)
+    ? item.gaming_apps.map(g => String(g || '').trim()).filter(Boolean)
+    : [];
+  if (gamingDataVal || gamingAppsList.length > 0) {
+    const gamesJoined = gamingAppsList.join(', ');
+    const combinedGaming =
+      gamingDataVal && gamesJoined
+        ? `${gamingDataVal} (${gamesJoined})`
+        : gamingDataVal || gamesJoined;
+    specs.push({
+      key: 'gaming',
+      label: 'Gaming',
+      shortLabel: 'Gaming',
+      value: combinedGaming
+    });
+  }
+
+  if (Array.isArray(item.custom_fields)) {
+    for (const cf of item.custom_fields) {
+      if (!cf || !cf.label || !cf.value) continue;
+      const cleanLabel = String(cf.label).trim();
+      const cleanValue = String(cf.value).trim();
+      if (!cleanLabel || !cleanValue) continue;
+      specs.push({
+        key: `custom_${cf.id || cleanLabel}`,
+        label: cleanLabel,
+        shortLabel: cleanLabel,
+        value: cleanValue
+      });
+    }
+  }
+
+  return specs;
+}
+
+function getValiditySearchAliases(validityLabel: string): string {
+  const v = (validityLabel || '').toLowerCase();
+  const aliases: string[] = [];
+  if (
+    /\b\d+\s*h(?:ours?|rs?)?\b|hour|1 day|24\s*h|daily|night|day/.test(v) &&
+    !/3 day|7 day|10 day|15 day|30 day|90 day|100 day|180 day|365 day|week|month|year/.test(v)
+  ) {
+    aliases.push('daily hourly 1 day rozana');
+  }
+  if (/3 day|7 day|week|hafta/.test(v)) {
+    aliases.push('weekly hafta 7 days');
+  }
+  if (/10 day|15 day|30 day|month|mahina/.test(v)) {
+    aliases.push('monthly mahina 30 days');
+  }
+  if (/90 day|100 day|180 day|365 day|3 month|6 month|year/.test(v)) {
+    aliases.push('long term yearly salana');
+  }
+  return aliases.join(' ');
+}
+
+/**
+ * Comprehensive multi-token search across package name, network, category,
+ * dial/status/unsub codes (with or without * and #), minutes, internet MB/GB,
+ * SMS, social data & apps, gaming & games, custom fields, validity, price, load, region, notes, and shop.
+ */
+export function matchesSimPackageSearch(
+  item: SimPackageRecord,
+  queryText: string,
+  allNetworks?: SimNetworkMeta[],
+  allCategories?: Array<{ id: string; label: string }>
+): boolean {
+  const rawQuery = String(queryText || '').trim().toLowerCase();
+  if (!rawQuery) return true;
+
+  const netMeta = getSimNetworkMeta(item.network, allNetworks, item.network_label);
+  const catLabel = getSimCategoryLabel(item.category, allCategories, item.category_label);
+  const specsText = getSimPackageAllowanceSpecs(item)
+    .map(s => `${s.label} ${s.shortLabel} ${s.value}`)
+    .join(' ');
+
+  const rawParts = [
+    item.package_name,
+    netMeta.label,
+    netMeta.shortLabel,
+    item.network,
+    item.network_label || '',
+    catLabel,
+    item.category,
+    item.validity_label,
+    getValiditySearchAliases(item.validity_label),
+    item.activation_code,
+    item.status_code || '',
+    item.unsubscribe_code || '',
+    item.data_allowance ? `internet data mb gb ${item.data_allowance}` : '',
+    item.on_net_mins ? `minutes mins onnet on-net ${netMeta.shortLabel} ${item.on_net_mins}` : '',
+    item.off_net_mins ? `other net offnet off-net allnet all-net minutes mins ${item.off_net_mins}` : '',
+    item.sms_allowance ? `sms messages ${item.sms_allowance}` : '',
+    item.social_data || (item.social_apps && item.social_apps.length > 0)
+      ? `social data media ${item.social_data || ''} ${(item.social_apps || []).join(' ')}`
+      : '',
+    item.gaming_data || (item.gaming_apps && item.gaming_apps.length > 0)
+      ? `gaming games ${item.gaming_data || ''} ${(item.gaming_apps || []).join(' ')}`
+      : '',
+    specsText,
+    `rs ${item.price_rs} ${item.price_rs}`,
+    item.load_required_rs !== undefined ? `load ${item.load_required_rs}` : '',
+    item.region || '',
+    item.details_note || '',
+    item.added_by_shop_name,
+    item.added_by_name,
+    item.added_by_city || ''
+  ];
+
+  const haystack = rawParts.join(' ').toLowerCase();
+  const compactHaystack = haystack.replace(/[*#\-\s]+/g, '');
+
+  const tokens = rawQuery.split(/\s+/).filter(Boolean);
+  return tokens.every(token => {
+    if (haystack.includes(token)) return true;
+    const compactToken = token.replace(/[*#\-\s]+/g, '');
+    return compactToken.length > 0 && compactHaystack.includes(compactToken);
+  });
 }
 
 /**
@@ -411,12 +937,14 @@ export function normalizeSimPackageRecord(raw: unknown): SimPackageRecord | null
   const network: SimNetworkId = rawNetwork.length >= 2 ? rawNetwork : 'jazz';
   const network_label = sanitizeOptionalString(obj.network_label, 60);
 
-  const rawCategory = String(obj.category || 'hybrid').trim().toLowerCase();
-  const category: SimPackageCategory = ['hybrid', 'internet', 'call', 'sms', 'social', 'special'].includes(
-    rawCategory
-  )
-    ? (rawCategory as SimPackageCategory)
-    : 'hybrid';
+  const rawCategory = String(obj.category || 'hybrid')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 32);
+  const category: SimPackageCategory = rawCategory.length >= 2 ? rawCategory : 'hybrid';
+  const category_label = sanitizeOptionalString(obj.category_label, 60);
 
   const priceNum = Number(obj.price_rs);
   const price_rs = Number.isFinite(priceNum) && priceNum >= 0 ? Math.min(1_000_000, Math.round(priceNum * 100) / 100) : 0;
@@ -451,6 +979,7 @@ export function normalizeSimPackageRecord(raw: unknown): SimPackageRecord | null
     network,
     ...(network_label ? { network_label } : {}),
     category,
+    ...(category_label ? { category_label } : {}),
     package_name: packageName,
     price_rs,
     validity_label: validityLabel,
@@ -477,6 +1006,54 @@ export function normalizeSimPackageRecord(raw: unknown): SimPackageRecord | null
   if (off_net_mins) record.off_net_mins = off_net_mins;
   const sms_allowance = sanitizeOptionalString(obj.sms_allowance, 80);
   if (sms_allowance) record.sms_allowance = sms_allowance;
+  const social_data = sanitizeOptionalString(obj.social_data, 100);
+  if (social_data) record.social_data = social_data;
+  if (Array.isArray(obj.social_apps)) {
+    const seenSocial = new Set<string>();
+    const cleanSocial: string[] = [];
+    for (const rawApp of obj.social_apps) {
+      const app = sanitizeOptionalString(rawApp, 48);
+      if (!app) continue;
+      const lower = app.toLowerCase();
+      if (seenSocial.has(lower)) continue;
+      seenSocial.add(lower);
+      cleanSocial.push(app);
+      if (cleanSocial.length >= 30) break;
+    }
+    if (cleanSocial.length > 0) record.social_apps = cleanSocial;
+  }
+  const gaming_data = sanitizeOptionalString(obj.gaming_data, 100);
+  if (gaming_data) record.gaming_data = gaming_data;
+  if (Array.isArray(obj.gaming_apps)) {
+    const seenGaming = new Set<string>();
+    const cleanGaming: string[] = [];
+    for (const rawGame of obj.gaming_apps) {
+      const game = sanitizeOptionalString(rawGame, 48);
+      if (!game) continue;
+      const lower = game.toLowerCase();
+      if (seenGaming.has(lower)) continue;
+      seenGaming.add(lower);
+      cleanGaming.push(game);
+      if (cleanGaming.length >= 30) break;
+    }
+    if (cleanGaming.length > 0) record.gaming_apps = cleanGaming;
+  }
+  if (Array.isArray(obj.custom_fields)) {
+    const seenFieldIds = new Set<string>();
+    const cleanFields: SimPackageCustomFieldValue[] = [];
+    for (const rawField of obj.custom_fields) {
+      if (!rawField || typeof rawField !== 'object') continue;
+      const f = rawField as Record<string, unknown>;
+      const fid = sanitizeOptionalString(f.id, 64);
+      const flabel = sanitizeOptionalString(f.label, 60);
+      const fval = sanitizeOptionalString(f.value, 120);
+      if (!fid || !flabel || !fval || seenFieldIds.has(fid)) continue;
+      seenFieldIds.add(fid);
+      cleanFields.push({ id: fid, label: flabel, value: fval });
+      if (cleanFields.length >= 15) break;
+    }
+    if (cleanFields.length > 0) record.custom_fields = cleanFields;
+  }
   const region = sanitizeOptionalString(obj.region, 80);
   if (region) record.region = region;
   const details_note = sanitizeOptionalString(obj.details_note, 600);

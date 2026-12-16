@@ -488,7 +488,7 @@ service cloud.firestore {
     }
 
     function isValidSimPackageData(data) {
-      return isValidPayload(27)
+      return isValidPayload(36)
         && hasNoEscalatedRole(data)
         && data.keys().hasAll([
           'id',
@@ -511,6 +511,7 @@ service cloud.firestore {
           'network',
           'network_label',
           'category',
+          'category_label',
           'package_name',
           'price_rs',
           'load_required_rs',
@@ -522,6 +523,11 @@ service cloud.firestore {
           'on_net_mins',
           'off_net_mins',
           'sms_allowance',
+          'social_data',
+          'social_apps',
+          'gaming_data',
+          'gaming_apps',
+          'custom_fields',
           'region',
           'details_note',
           'is_active',
@@ -537,7 +543,8 @@ service cloud.firestore {
         && (data.id is string && isValidId(data.id))
         && (data.network is string && data.network.size() >= 2 && data.network.size() <= 32 && data.network.matches('^[a-z0-9_-]+$'))
         && isOptionalBoundedString(data, 'network_label', 60)
-        && (data.category in ['hybrid', 'internet', 'call', 'sms', 'social', 'special'])
+        && (data.category is string && data.category.size() >= 2 && data.category.size() <= 32 && data.category.matches('^[a-z0-9_-]+$'))
+        && isOptionalBoundedString(data, 'category_label', 60)
         && (data.package_name is string && data.package_name.size() >= 1 && data.package_name.size() <= 140)
         && (data.price_rs is number && data.price_rs >= 0 && data.price_rs <= 1000000)
         && (!('load_required_rs' in data) || data.load_required_rs == null || (data.load_required_rs is number && data.load_required_rs >= 0 && data.load_required_rs <= 1000000))
@@ -549,6 +556,11 @@ service cloud.firestore {
         && isOptionalBoundedString(data, 'on_net_mins', 80)
         && isOptionalBoundedString(data, 'off_net_mins', 80)
         && isOptionalBoundedString(data, 'sms_allowance', 80)
+        && isOptionalBoundedString(data, 'social_data', 100)
+        && (!('social_apps' in data) || data.social_apps == null || (data.social_apps is list && data.social_apps.size() <= 30 && (data.social_apps.size() == 0 || (data.social_apps[0] is string && data.social_apps[0].size() >= 1 && data.social_apps[0].size() <= 48))))
+        && isOptionalBoundedString(data, 'gaming_data', 100)
+        && (!('gaming_apps' in data) || data.gaming_apps == null || (data.gaming_apps is list && data.gaming_apps.size() <= 30 && (data.gaming_apps.size() == 0 || (data.gaming_apps[0] is string && data.gaming_apps[0].size() >= 1 && data.gaming_apps[0].size() <= 48))))
+        && (!('custom_fields' in data) || data.custom_fields == null || (data.custom_fields is list && data.custom_fields.size() <= 15 && (data.custom_fields.size() == 0 || (data.custom_fields[0] is map && data.custom_fields[0].keys().hasOnly(['id', 'label', 'value']) && data.custom_fields[0].keys().hasAll(['id', 'label', 'value']) && data.custom_fields[0].id is string && data.custom_fields[0].id.size() >= 1 && data.custom_fields[0].id.size() <= 64 && data.custom_fields[0].label is string && data.custom_fields[0].label.size() >= 1 && data.custom_fields[0].label.size() <= 60 && data.custom_fields[0].value is string && data.custom_fields[0].value.size() >= 1 && data.custom_fields[0].value.size() <= 120))))
         && isOptionalBoundedString(data, 'region', 80)
         && isOptionalBoundedString(data, 'details_note', 600)
         && (data.is_active is bool)
@@ -560,6 +572,199 @@ service cloud.firestore {
         && isOptionalBoundedString(data, 'added_by_city', 80)
         && (data.created_at is string && data.created_at.size() >= 1 && data.created_at.size() <= 64)
         && (data.updated_at is string && data.updated_at.size() >= 1 && data.updated_at.size() <= 64);
+    }
+
+    function isValidAiBotFeedbackData(data) {
+      return isValidPayload(18)
+        && hasNoEscalatedRole(data)
+        && data.keys().hasAll([
+          'id',
+          'normalized_key',
+          'masked_query',
+          'kind',
+          'priority',
+          'status',
+          'ask_count',
+          'lang_mode',
+          'shop_id',
+          'shop_name',
+          'user_role',
+          'created_at',
+          'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'normalized_key',
+          'masked_query',
+          'kind',
+          'priority',
+          'status',
+          'ask_count',
+          'lang_mode',
+          'shop_id',
+          'shop_name',
+          'user_role',
+          'user_note',
+          'bot_reply_title',
+          'created_at',
+          'updated_at'
+        ])
+        && (data.id is string && isValidId(data.id))
+        && (data.normalized_key is string && data.normalized_key.size() >= 1 && data.normalized_key.size() <= 96)
+        && (data.masked_query is string && data.masked_query.size() >= 1 && data.masked_query.size() <= 480)
+        && (data.kind in ['unanswered', 'thumbs_down', 'pain_point', 'frustration'])
+        && (data.priority in ['normal', 'high'])
+        && (data.status in ['open', 'taught', 'resolved'])
+        && (data.ask_count is number && data.ask_count >= 1 && data.ask_count <= 500)
+        && (data.lang_mode in ['roman_ur', 'ur', 'en'])
+        && (data.shop_id is string && isValidId(data.shop_id))
+        && (data.shop_name is string && data.shop_name.size() >= 1 && data.shop_name.size() <= 180)
+        && (data.user_role is string && data.user_role.size() >= 1 && data.user_role.size() <= 40)
+        && isOptionalBoundedString(data, 'user_note', 800)
+        && isOptionalBoundedString(data, 'bot_reply_title', 200)
+        && (data.created_at is string && data.created_at.size() >= 1 && data.created_at.size() <= 64)
+        && (data.updated_at is string && data.updated_at.size() >= 1 && data.updated_at.size() <= 64);
+    }
+
+    function isValidAiBotCustomQaData(data) {
+      return isValidPayload(20)
+        && hasNoEscalatedRole(data)
+        && data.keys().hasAll([
+          'id',
+          'keywords',
+          'sample_question',
+          'title_roman',
+          'title_ur',
+          'title_en',
+          'answer_roman',
+          'answer_ur',
+          'answer_en',
+          'is_active',
+          'created_by',
+          'created_at',
+          'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'keywords',
+          'sample_question',
+          'title_roman',
+          'title_ur',
+          'title_en',
+          'answer_roman',
+          'answer_ur',
+          'answer_en',
+          'steps_roman',
+          'steps_ur',
+          'steps_en',
+          'is_active',
+          'source_feedback_id',
+          'created_by',
+          'created_at',
+          'updated_at'
+        ])
+        && (data.id is string && isValidId(data.id))
+        && (data.keywords is list && data.keywords.size() >= 1 && data.keywords.size() <= 20 && data.keywords[0] is string && data.keywords[0].size() >= 1 && data.keywords[0].size() <= 80)
+        && (data.sample_question is string && data.sample_question.size() >= 1 && data.sample_question.size() <= 300)
+        && (data.title_roman is string && data.title_roman.size() >= 1 && data.title_roman.size() <= 160)
+        && (data.title_ur is string && data.title_ur.size() >= 1 && data.title_ur.size() <= 160)
+        && (data.title_en is string && data.title_en.size() >= 1 && data.title_en.size() <= 160)
+        && (data.answer_roman is string && data.answer_roman.size() >= 1 && data.answer_roman.size() <= 2000)
+        && (data.answer_ur is string && data.answer_ur.size() >= 1 && data.answer_ur.size() <= 2000)
+        && (data.answer_en is string && data.answer_en.size() >= 1 && data.answer_en.size() <= 2000)
+        && isOptionalBoundedString(data, 'steps_roman', 1500)
+        && isOptionalBoundedString(data, 'steps_ur', 1500)
+        && isOptionalBoundedString(data, 'steps_en', 1500)
+        && (data.is_active is bool)
+        && isOptionalBoundedString(data, 'source_feedback_id', 128)
+        && (data.created_by is string && data.created_by.size() >= 1 && data.created_by.size() <= 160)
+        && (data.created_at is string && data.created_at.size() >= 1 && data.created_at.size() <= 64)
+        && (data.updated_at is string && data.updated_at.size() >= 1 && data.updated_at.size() <= 64);
+    }
+
+    function isValidSaSubscriptionPaymentData(data) {
+      return isValidPayload(18)
+        && hasNoEscalatedRole(data)
+        && data.keys().hasAll([
+          'id',
+          'receipt_no',
+          'shop_id',
+          'shop_name',
+          'owner_name',
+          'package_type',
+          'amount_pkr',
+          'payment_method',
+          'duration_label',
+          'paid_date',
+          'created_by',
+          'created_at'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'receipt_no',
+          'shop_id',
+          'shop_name',
+          'owner_name',
+          'phone',
+          'package_type',
+          'amount_pkr',
+          'payment_method',
+          'reference_no',
+          'duration_label',
+          'paid_date',
+          'valid_until',
+          'note',
+          'created_by',
+          'created_at'
+        ])
+        && (data.id is string && isValidId(data.id))
+        && (data.receipt_no is string && data.receipt_no.size() >= 3 && data.receipt_no.size() <= 64)
+        && (data.shop_id is string && isValidId(data.shop_id))
+        && (data.shop_name is string && data.shop_name.size() >= 1 && data.shop_name.size() <= 200)
+        && (data.owner_name is string && data.owner_name.size() >= 1 && data.owner_name.size() <= 160)
+        && isOptionalBoundedString(data, 'phone', 48)
+        && (data.package_type in ['free', 'basic', 'pro'])
+        && (data.amount_pkr is number && data.amount_pkr >= 0 && data.amount_pkr <= 10000000)
+        && (data.payment_method in ['jazzcash', 'easypaisa', 'bank', 'cash'])
+        && isOptionalBoundedString(data, 'reference_no', 80)
+        && (data.duration_label is string && data.duration_label.size() >= 1 && data.duration_label.size() <= 60)
+        && (data.paid_date is string && data.paid_date.size() >= 8 && data.paid_date.size() <= 32)
+        && isOptionalBoundedString(data, 'valid_until', 32)
+        && isOptionalBoundedString(data, 'note', 400)
+        && (data.created_by is string && data.created_by.size() >= 1 && data.created_by.size() <= 160)
+        && (data.created_at is string && data.created_at.size() >= 1 && data.created_at.size() <= 64);
+    }
+
+    function isValidSaStoreNoteData(data) {
+      return isValidPayload(10)
+        && hasNoEscalatedRole(data)
+        && data.keys().hasAll([
+          'id',
+          'shop_id',
+          'shop_name',
+          'tag',
+          'note_text',
+          'created_by',
+          'created_at'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'shop_id',
+          'shop_name',
+          'tag',
+          'note_text',
+          'follow_up_date',
+          'created_by',
+          'created_at'
+        ])
+        && (data.id is string && isValidId(data.id))
+        && (data.shop_id is string && isValidId(data.shop_id))
+        && (data.shop_name is string && data.shop_name.size() >= 1 && data.shop_name.size() <= 200)
+        && (data.tag in ['follow_up', 'called', 'payment_promised', 'vip', 'issue'])
+        && (data.note_text is string && data.note_text.size() >= 1 && data.note_text.size() <= 600)
+        && isOptionalBoundedString(data, 'follow_up_date', 32)
+        && (data.created_by is string && data.created_by.size() >= 1 && data.created_by.size() <= 160)
+        && (data.created_at is string && data.created_at.size() >= 1 && data.created_at.size() <= 64);
     }
 
     // =========================================================================
@@ -878,6 +1083,70 @@ service cloud.firestore {
         );
       // Packages are never deleted — only renamed/edited or shown/hidden via is_active so work is never lost
       allow delete: if false;
+    }
+
+    // AI Bot Learning Inbox — Privacy-masked unanswered queries, frustration alerts & user pain points
+    // Append-only create for shops; strictly Super Admin for read, list, update & delete
+    match /ai_bot_feedback/{entryId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isValidId(entryId)
+        && isValidAiBotFeedbackData(incoming())
+        && incoming().id == entryId
+        && incoming().status == 'open'
+        && incoming().ask_count <= 50
+        && (!isSignedIn() || isVerifiedGoogleUser());
+      allow update: if isSuperAdmin()
+        && isValidId(entryId)
+        && isValidAiBotFeedbackData(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at;
+      allow delete: if isSuperAdmin() && isValidId(entryId);
+    }
+
+    // AI Bot Custom Taught Q&A Rules — Active rules readable by all shops, writable strictly by Super Admin
+    match /ai_bot_custom_qa/{ruleId} {
+      allow get: if isValidId(ruleId) && (isSuperAdmin() || existing().is_active == true);
+      allow list: if isSuperAdmin() || existing().is_active == true;
+      allow create: if isSuperAdmin()
+        && isValidId(ruleId)
+        && isValidAiBotCustomQaData(incoming())
+        && incoming().id == ruleId;
+      allow update: if isSuperAdmin()
+        && isValidId(ruleId)
+        && isValidAiBotCustomQaData(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at;
+      allow delete: if isSuperAdmin() && isValidId(ruleId);
+    }
+
+    // Super Admin Subscription Payment Ledger — Strictly Super-Admin-Only
+    match /sa_subscription_payments/{paymentId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isSuperAdmin()
+        && isValidId(paymentId)
+        && isValidSaSubscriptionPaymentData(incoming())
+        && incoming().id == paymentId;
+      allow update: if isSuperAdmin()
+        && isValidId(paymentId)
+        && isValidSaSubscriptionPaymentData(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at;
+      allow delete: if isSuperAdmin() && isValidId(paymentId);
+    }
+
+    // Super Admin Private Store CRM Notes & Call Follow-Up Log — Strictly Super-Admin-Only
+    match /sa_store_notes/{noteId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isSuperAdmin()
+        && isValidId(noteId)
+        && isValidSaStoreNoteData(incoming())
+        && incoming().id == noteId;
+      allow update: if isSuperAdmin()
+        && isValidId(noteId)
+        && isValidSaStoreNoteData(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at;
+      allow delete: if isSuperAdmin() && isValidId(noteId);
     }
 
     // =========================================================================

@@ -24,7 +24,12 @@ import {
   Tag,
   Clock,
   RefreshCw,
-  Users
+  Users,
+  Printer,
+  LayoutDashboard,
+  Boxes,
+  Radio,
+  ArrowLeftRight
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { TajLogo } from './TajLogo';
@@ -35,7 +40,20 @@ import {
   DEFAULT_PACKAGE_POLICIES
 } from '../superadmin/superAdminService';
 import { ShopPackageType } from '../superadmin/types';
+import { DashboardMode } from '../types/pos';
 import { isBannedDefaultPassword } from '../services/authApi';
+import {
+  resolveDashboardMode,
+  saveLocalDashboardMode
+} from '../core/inventoryDashboardEngine';
+import {
+  ThermalPaperSize,
+  clampCustomPaperConfig,
+  printThermalPosReceipt,
+  resolveShopPrintSettings,
+  saveCustomPaperConfig,
+  saveThermalPaperSize
+} from '../utils/posThermalPrint';
 
 interface AdminProfileModalProps {
   isOpen: boolean;
@@ -54,6 +72,12 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
   const [district, setDistrict] = useState<string>('');
   const [city, setCity] = useState<string>('');
   const [address, setAddress] = useState<string>('');
+  const [defaultPaperSize, setDefaultPaperSize] = useState<ThermalPaperSize>('58mm');
+  const [customWidthMm, setCustomWidthMm] = useState<string>('76');
+  const [customMarginMm, setCustomMarginMm] = useState<string>('2');
+  const [customFontSizePx, setCustomFontSizePx] = useState<string>('10.5');
+  const [receiptFooterNote, setReceiptFooterNote] = useState<string>('');
+  const [dashboardMode, setDashboardMode] = useState<DashboardMode>('jazz_karyana');
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [successMessage, setSuccessMessage] = useState<string>('');
   const [error, setError] = useState<string>('');
@@ -138,6 +162,13 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
       setDistrict(currentShop.district || '');
       setCity(currentShop.city || '');
       setAddress(currentShop.address || '');
+      const printCfg = resolveShopPrintSettings(currentShop.pos_print_settings);
+      setDefaultPaperSize(printCfg.paperSize);
+      setCustomWidthMm(String(printCfg.customConfig.widthMm));
+      setCustomMarginMm(String(printCfg.customConfig.marginMm));
+      setCustomFontSizePx(String(printCfg.customConfig.fontSizePx));
+      setReceiptFooterNote(printCfg.customConfig.footerNote || '');
+      setDashboardMode(resolveDashboardMode(currentShop.dashboard_mode, currentShop.id));
       setSuccessMessage('');
       setError('');
       setOfflinePasswordAlert(false);
@@ -178,8 +209,27 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
       }
     }
 
+    const normalizedCustomPaper = clampCustomPaperConfig({
+      widthMm: Number(customWidthMm),
+      marginMm: Number(customMarginMm),
+      fontSizePx: Number(customFontSizePx),
+      footerNote: receiptFooterNote
+    });
+
+    const nextPrintSettings = {
+      defaultPaperSize,
+      customWidthMm: normalizedCustomPaper.widthMm,
+      customMarginMm: normalizedCustomPaper.marginMm,
+      customFontSizePx: normalizedCustomPaper.fontSizePx,
+      footerNote: normalizedCustomPaper.footerNote
+    };
+
     setIsSaving(true);
     try {
+      saveThermalPaperSize(defaultPaperSize);
+      saveCustomPaperConfig(normalizedCustomPaper);
+      saveLocalDashboardMode(dashboardMode, currentShop?.id);
+
       await updateShopProfile({
         shop_name: shopName.trim(),
         owner_name: ownerName.trim(),
@@ -188,7 +238,9 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
         province: province.trim(),
         district: district.trim(),
         city: city.trim(),
-        address: address.trim()
+        address: address.trim(),
+        pos_print_settings: nextPrintSettings,
+        dashboard_mode: dashboardMode
       });
 
       setSuccessMessage(
@@ -525,6 +577,251 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({ isOpen, on
                 />
               </div>
             </div>
+          </div>
+
+          {/* Dashboard Selection & Switch Dashboard Settings */}
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0">
+                  <LayoutDashboard className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-bold text-slate-900">
+                    Dashboard Mode &amp; Switch Dashboard
+                  </h4>
+                  <p className="text-[10px] text-slate-600">
+                    Apni shop ke kaam ke mutabiq default dashboard muntakhib karein (dono par doosre ki income show hogi)
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next: DashboardMode =
+                    dashboardMode === 'jazz_karyana' ? 'inventory' : 'jazz_karyana';
+                  setDashboardMode(next);
+                  saveLocalDashboardMode(next, currentShop?.id);
+                }}
+                className="inline-flex items-center gap-1 min-h-[34px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title="Switch Dashboard Mode Now"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+                <span>Switch Dashboard</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setDashboardMode('jazz_karyana');
+                  saveLocalDashboardMode('jazz_karyana', currentShop?.id);
+                }}
+                className={`text-left p-3 rounded-xl border transition-colors cursor-pointer space-y-1 ${
+                  dashboardMode === 'jazz_karyana'
+                    ? 'bg-white border-emerald-600 ring-1 ring-emerald-600'
+                    : 'bg-white/80 border-slate-200 hover:border-slate-400'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <Radio className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>JazzCash / Karyana</span>
+                  </span>
+                  <span className="text-[10px] font-bold text-emerald-700">
+                    {dashboardMode === 'jazz_karyana' ? 'Active · Default' : 'Default'}
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-500 leading-relaxed">
+                  EasyLoad Ledger, Back Cash, Shop Cash, Sending/Receiving Profit + Inventory Income summary.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setDashboardMode('inventory');
+                  saveLocalDashboardMode('inventory', currentShop?.id);
+                }}
+                className={`text-left p-3 rounded-xl border transition-colors cursor-pointer space-y-1 ${
+                  dashboardMode === 'inventory'
+                    ? 'bg-white border-emerald-600 ring-1 ring-emerald-600'
+                    : 'bg-white/80 border-slate-200 hover:border-slate-400'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <Boxes className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span>Inventory Management</span>
+                  </span>
+                  <span className="text-[10px] font-bold text-emerald-700">
+                    {dashboardMode === 'inventory' ? 'Active' : 'POS Stock'}
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-500 leading-relaxed">
+                  Total Sale, Profit, Pending Recovery, Expiry / Near Expiry, Stock Value + JazzCash/Load Profit Rates.
+                </p>
+              </button>
+            </div>
+          </div>
+
+          {/* POS Thermal Print & Custom Paper Size Settings */}
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                  <Printer className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-bold text-slate-900">
+                    POS Print &amp; Custom Paper Size
+                  </h4>
+                  <p className="text-[10px] text-slate-500">
+                    58mm, 63mm, 80mm, A4 ya apna Custom mm paper size set karein
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const cfg = clampCustomPaperConfig({
+                    widthMm: Number(customWidthMm),
+                    marginMm: Number(customMarginMm),
+                    fontSizePx: Number(customFontSizePx),
+                    footerNote: receiptFooterNote
+                  });
+                  printThermalPosReceipt(
+                    {
+                      shopName: shopName.trim() || currentShop?.shop_name || 'NH POS Shop',
+                      shopCity: city.trim() || currentShop?.city,
+                      shopPhone: phone.trim() || currentShop?.phone,
+                      billId: 'TEST-001',
+                      customerName: 'Test Customer',
+                      cashierName: ownerName.trim() || currentUser?.name || 'Admin',
+                      paymentMethod: 'cash',
+                      createdAt: new Date().toISOString(),
+                      items: [
+                        { name: 'Pepsi 1.5L Bottle', unitLabel: 'Pcs', qty: 2, unitRate: 180, lineTotal: 360 },
+                        { name: 'Sugar Fine 1Kg', unitLabel: 'Kg', qty: 1, unitRate: 150, lineTotal: 150 }
+                      ],
+                      subtotal: 510,
+                      discount: 10,
+                      grandTotal: 500,
+                      cashReceived: 500,
+                      changeReturn: 0,
+                      footerNote: cfg.footerNote || undefined
+                    },
+                    defaultPaperSize,
+                    cfg
+                  );
+                }}
+                className="inline-flex items-center gap-1 min-h-[34px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Test Print</span>
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1.5">
+                Default Paper Size
+              </label>
+              <div className="grid grid-cols-5 gap-1.5">
+                {(
+                  [
+                    { id: '58mm', label: '58mm' },
+                    { id: '63mm', label: '63mm' },
+                    { id: '80mm', label: '80mm' },
+                    { id: 'a4', label: 'A4' },
+                    { id: 'custom', label: 'Custom' }
+                  ] as Array<{ id: ThermalPaperSize; label: string }>
+                ).map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setDefaultPaperSize(opt.id)}
+                    className={`min-h-[36px] px-2 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                      defaultPaperSize === opt.id
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                  Custom Width (mm)
+                </label>
+                <input
+                  type="number"
+                  min="40"
+                  max="210"
+                  step="1"
+                  value={customWidthMm}
+                  onChange={e => setCustomWidthMm(e.target.value)}
+                  placeholder="76"
+                  className="w-full min-h-[38px] px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-900 text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                  Margin (mm)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="15"
+                  step="0.5"
+                  value={customMarginMm}
+                  onChange={e => setCustomMarginMm(e.target.value)}
+                  placeholder="2"
+                  className="w-full min-h-[38px] px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-900 text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                  Font Size (px)
+                </label>
+                <input
+                  type="number"
+                  min="8"
+                  max="16"
+                  step="0.5"
+                  value={customFontSizePx}
+                  onChange={e => setCustomFontSizePx(e.target.value)}
+                  placeholder="10.5"
+                  className="w-full min-h-[38px] px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-900 text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                Receipt Footer Note <span className="font-normal text-slate-400">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                maxLength={160}
+                value={receiptFooterNote}
+                onChange={e => setReceiptFooterNote(e.target.value)}
+                placeholder="Shukriya! Dobara tashreef laayein."
+                className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-900 text-slate-900"
+              />
+            </div>
+
+            <p className="text-[10px] text-slate-500">
+              * Custom Width 40mm se 210mm tak (jaise 57mm, 63mm, 72mm, 76mm, 80mm, 110mm) set kar sakte hain — Save Changes par POS Billing mein auto-apply ho jayega.
+            </p>
           </div>
 
           {/* ===================================================================== */}

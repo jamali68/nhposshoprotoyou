@@ -419,6 +419,16 @@ export const DailyCashView: React.FC = () => {
     tx.type.toLowerCase() === 'in' &&
     !/^sale:\s*bill\s*#/i.test((tx.description || '').trim());
 
+  // Expenses (from the Expenses module / AI Bot) deduct from Shop Cash balance,
+  // but must NEVER be added back into Shift Sale or Profit (whether logged before or after closing).
+  const isExpenseOutTx = (tx: DailyTransaction) =>
+    tx.type.toLowerCase() === 'out' &&
+    tx.extra_fields?.is_expense === true &&
+    tx.extra_fields?.shop_out_category !== 'purchase_items';
+
+  const isShiftSaleOutTx = (tx: DailyTransaction) =>
+    tx.type.toLowerCase() === 'out' && !isExpenseOutTx(tx);
+
   // Derive yesterday's counted drawer cash from Shift Closing entries (if any) so today's opening fallback never uses a negative balance
   const yesterdayShiftClosingCash = useMemo(() => {
     const yShiftTxs = dailyTransactions
@@ -463,7 +473,13 @@ export const DailyCashView: React.FC = () => {
       : yesterdayShiftClosingCash !== null
       ? yesterdayShiftClosingCash
       : Math.max(0, yesterdayBal);
-  const totalOutPurchases = stats.cashOut;
+  const totalOutPurchases = useMemo(
+    () =>
+      dailyTransactions
+        .filter(t => t.transaction_date === filterDate && isShiftSaleOutTx(t))
+        .reduce((sum, t) => sum + (Number(t.amount) || 0), 0),
+    [dailyTransactions, filterDate]
+  );
 
   // Shop Admin/Owner default name (always default selection for missed closing popup)
   const shopAdminDefaultName = useMemo(() => {
@@ -805,7 +821,7 @@ export const DailyCashView: React.FC = () => {
   const shiftClosingAnalysis = useMemo(() => {
     const dayTxs = dailyTransactions.filter(t => t.transaction_date === filterDate);
     const dayShiftTxs = dayTxs.filter(t => t.type.toLowerCase() === 'shift_closing');
-    const dayOutTxs = dayTxs.filter(t => t.type.toLowerCase() === 'out');
+    const dayOutTxs = dayTxs.filter(isShiftSaleOutTx);
     const dayNonSaleInTxs = dayTxs.filter(isNonSaleCashInTx);
     return computeShiftClosing(dayShiftTxs, dayOutTxs, dayNonSaleInTxs, effectiveOpening, shiftClosingMode);
   }, [dailyTransactions, filterDate, effectiveOpening, shiftClosingMode]);
@@ -863,7 +879,7 @@ export const DailyCashView: React.FC = () => {
       const nowTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
       const dayTxs = dailyTransactions.filter(t => t.transaction_date === filterDate);
       const dayShiftTxs = dayTxs.filter(t => t.type.toLowerCase() === 'shift_closing');
-      const dayOutTxs = dayTxs.filter(t => t.type.toLowerCase() === 'out');
+      const dayOutTxs = dayTxs.filter(isShiftSaleOutTx);
       const dayNonSaleInTxs = dayTxs.filter(isNonSaleCashInTx);
       const simEntry: DailyTransaction = {
         id: `dt-${Date.now()}-sim`,
@@ -961,9 +977,9 @@ export const DailyCashView: React.FC = () => {
     const yOpening = yStats.opening > 0 ? yStats.opening : Math.max(0, getYesterdayClosingCash(yesterdayDate));
     const yTxs = dailyTransactions.filter(t => t.transaction_date === yesterdayDate);
     const yExistingShifts = yTxs.filter(t => t.type.toLowerCase() === 'shift_closing');
-    const yOutTxs = yTxs.filter(t => t.type.toLowerCase() === 'out');
+    const yOutTxs = yTxs.filter(isShiftSaleOutTx);
     const yNonSaleInTxs = yTxs.filter(isNonSaleCashInTx);
-    const yOut = yStats.cashOut;
+    const yOut = yOutTxs.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
     const yNonSaleIn = yNonSaleInTxs.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
     // Attribution: use selected Admin/Staff user from dropdown (defaults to Shop Admin)
@@ -1917,7 +1933,7 @@ export const DailyCashView: React.FC = () => {
             const uName = currentUser?.name || currentUser?.username || (currentUser?.role === 'admin' ? 'Admin' : 'Staff');
             const dayTxs = dailyTransactions.filter(t => t.transaction_date === filterDate);
             const dayShiftTxs = dayTxs.filter(t => t.type.toLowerCase() === 'shift_closing');
-            const dayOutTxs = dayTxs.filter(t => t.type.toLowerCase() === 'out');
+            const dayOutTxs = dayTxs.filter(isShiftSaleOutTx);
             const dayNonSaleInTxs = dayTxs.filter(isNonSaleCashInTx);
 
             const previewAnalysis =
@@ -2616,8 +2632,8 @@ export const DailyCashView: React.FC = () => {
             {(() => {
               const yStats = getShopCashStats(yesterdayDate);
               const yOpening = yStats.opening > 0 ? yStats.opening : Math.max(0, getYesterdayClosingCash(yesterdayDate));
-              const yOut = yStats.cashOut;
               const yTxs = dailyTransactions.filter(t => t.transaction_date === yesterdayDate);
+              const yOut = yTxs.filter(isShiftSaleOutTx).reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
               const yNonSaleCashIn = yTxs
                 .filter(isNonSaleCashInTx)
                 .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
