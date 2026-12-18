@@ -926,7 +926,7 @@ export const SimPackageEditorPanel: React.FC<SimPackageEditorPanelProps> = ({
       return;
     }
     if (!cleanCode) {
-      setFeedback({ ok: false, text: 'Activation / Dial Code darj karein (maslan *706# ya Retailer App).' });
+      setFeedback({ ok: false, text: 'Subscribe Code darj karein (maslan *706# ya Retailer App).' });
       return;
     }
     if (!contributor.isSuperAdmin && !contributor.shopId) {
@@ -1936,7 +1936,7 @@ export const SimPackageEditorPanel: React.FC<SimPackageEditorPanelProps> = ({
           <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Activation / Dial Code <span className="text-rose-600">*</span>
+                Subscribe Code <span className="text-rose-600">*</span>
               </label>
               <input
                 type="text"
@@ -2926,7 +2926,7 @@ export const SimPackageEditorPanel: React.FC<SimPackageEditorPanelProps> = ({
                 {/* High-contrast Dial Code Strip */}
                 <div className="rounded-xl bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between gap-2">
                   <span className="text-[11px] uppercase tracking-wider text-slate-300 font-bold">
-                    Dial Code
+                    Subscribe Code
                   </span>
                   <span className="font-mono text-sm font-extrabold flex items-center gap-1">
                     <Hash className="w-3.5 h-3.5 text-amber-400" />

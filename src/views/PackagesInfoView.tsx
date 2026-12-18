@@ -203,7 +203,7 @@ function printPackagesRateChart(
         <th style="text-align:center;">Validity</th>
         <th>Data / Minutes / SMS</th>
         <th style="text-align:right;">Price</th>
-        <th style="text-align:center;">Dial Code</th>
+        <th style="text-align:center;">Subscribe Code</th>
       </tr>
     </thead>
     <tbody>${rowsHtml}</tbody>
@@ -1561,7 +1561,7 @@ export const PackagesInfoView: React.FC = () => {
                   <div className="rounded-xl bg-slate-900 text-white px-3 py-2 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <span className="text-[9px] uppercase tracking-widest text-slate-400 font-bold block">
-                        DIAL CODE
+                        SUBSCRIBE CODE
                       </span>
                       <span className="font-mono text-sm font-black text-amber-300 truncate block">
                         {item.activation_code}
@@ -1574,11 +1574,11 @@ export const PackagesInfoView: React.FC = () => {
                           void handleCopyText(
                             codeCopyKey,
                             item.activation_code,
-                            `Dial code "${item.activation_code}" copy ho gaya!`
+                            `Subscribe code "${item.activation_code}" copy ho gaya!`
                           )
                         }
                         className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
-                        title="Copy Dial Code"
+                        title="Copy Subscribe Code"
                       >
                         {copiedId === codeCopyKey ? (
                           <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -1716,11 +1716,11 @@ export const PackagesInfoView: React.FC = () => {
                         void handleCopyText(
                           codeCopyKey,
                           item.activation_code,
-                          `Dial code "${item.activation_code}" copy ho gaya!`
+                          `Subscribe code "${item.activation_code}" copy ho gaya!`
                         )
                       }
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-300 font-mono text-xs font-extrabold cursor-pointer"
-                      title="Click to Copy Dial Code"
+                      title="Click to Copy Subscribe Code"
                     >
                       {copiedId === codeCopyKey ? (
                         <Check className="w-3 h-3 text-emerald-400" />
@@ -1786,7 +1786,7 @@ export const PackagesInfoView: React.FC = () => {
                 {chartHeading}
               </h2>
               <p className="text-[11px] opacity-90">
-                Saste se mehngay aur latest bundles · Qeemat aur dial code ek hi chart mein
+                Saste se mehngay aur latest bundles · Qeemat aur subscribe code ek hi chart mein
               </p>
             </div>
             <span className="text-xs font-mono font-bold bg-black/20 px-3 py-1 rounded-lg self-start sm:self-auto">
@@ -1802,7 +1802,7 @@ export const PackagesInfoView: React.FC = () => {
                   <th className="px-3 py-2.5 border-b border-amber-500/40 text-center">Validity</th>
                   <th className="px-3 py-2.5 border-b border-amber-500/40">Data / Minutes / SMS</th>
                   <th className="px-3 py-2.5 border-b border-amber-500/40 text-right">Price (Rs.)</th>
-                  <th className="px-3 py-2.5 border-b border-amber-500/40 text-center">Dial Code</th>
+                  <th className="px-3 py-2.5 border-b border-amber-500/40 text-center">Subscribe Code</th>
                   <th className="px-3 py-2.5 border-b border-amber-500/40 text-right">Actions</th>
                 </tr>
               </thead>
@@ -1896,11 +1896,11 @@ export const PackagesInfoView: React.FC = () => {
                             void handleCopyText(
                               codeCopyKey,
                               item.activation_code,
-                              `Dial code "${item.activation_code}" copy ho gaya!`
+                              `Subscribe code "${item.activation_code}" copy ho gaya!`
                             )
                           }
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-300 font-mono text-xs font-extrabold cursor-pointer"
-                          title="Click to Copy Dial Code"
+                          title="Click to Copy Subscribe Code"
                         >
                           {copiedId === codeCopyKey ? (
                             <Check className="w-3 h-3 text-emerald-400" />

@@ -108,20 +108,20 @@ function wrapTextLines(
  */
 function renderLedgerToCanvas(data: LedgerExportPayload): HTMLCanvasElement {
   const scale = 2;
-  const logicalWidth = 760;
-  const padX = 40;
+  const logicalWidth = 820;
+  const padX = 36;
   const contentWidth = logicalWidth - padX * 2;
   const entries = data.entries.length > 0 ? data.entries : [];
-  const rowHeight = 68;
+  const rowHeight = 64;
   const headerHeight = 148;
   const metaExtraHeight =
-    data.partyPhone || data.invoiceNumber || data.address || data.extraMeta ? 34 : 0;
-  const summaryHeight = 112;
-  const listHeaderHeight = 42;
-  const listBodyHeight = Math.max(1, entries.length) * rowHeight + 16;
-  const footerHeight = 64;
+    data.partyPhone || data.invoiceNumber || data.address || data.extraMeta ? 36 : 0;
+  const summaryHeight = 108;
+  const listHeaderHeight = 46;
+  const listBodyHeight = Math.max(1, entries.length) * rowHeight + 14;
+  const footerHeight = 78;
   const logicalHeight =
-    headerHeight + metaExtraHeight + summaryHeight + listHeaderHeight + listBodyHeight + footerHeight + 36;
+    headerHeight + metaExtraHeight + summaryHeight + listHeaderHeight + listBodyHeight + footerHeight + 32;
 
   const canvas = document.createElement('canvas');
   canvas.width = logicalWidth * scale;
@@ -148,12 +148,18 @@ function renderLedgerToCanvas(data: LedgerExportPayload): HTMLCanvasElement {
 
   // Shop Name & Title
   ctx.fillStyle = '#ffffff';
-  ctx.font = '800 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.font = '800 26px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(data.shopName || 'NH POS Shop', padX, 48);
+  ctx.fillText(data.shopName || 'NH POS Shop', padX, 46);
+
+  if (data.shopPhone) {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '600 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(`Tel: ${data.shopPhone}`, padX, 66);
+  }
 
   ctx.fillStyle = '#94a3b8';
-  ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.font = '600 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   const generatedStr = new Date().toLocaleString('en-PK', {
     day: '2-digit',
     month: 'short',
@@ -162,31 +168,37 @@ function renderLedgerToCanvas(data: LedgerExportPayload): HTMLCanvasElement {
     minute: '2-digit'
   });
   ctx.textAlign = 'right';
-  ctx.fillText(`Generated: ${generatedStr}`, logicalWidth - padX, 44);
+  ctx.fillText(`Date: ${generatedStr}`, logicalWidth - padX, 42);
+
+  if (data.invoiceNumber) {
+    ctx.fillStyle = '#6ee7b7';
+    ctx.font = '800 13.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+    ctx.fillText(`Invoice: ${data.invoiceNumber}`, logicalWidth - padX, 64);
+  }
 
   // Party Name Banner inside Header
   ctx.textAlign = 'left';
   ctx.fillStyle = '#34d399';
-  ctx.font = '700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`${data.partyTypeLabel.toUpperCase()} HISTORY LEDGER`, padX, 86);
+  ctx.font = '800 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText(`${data.partyTypeLabel.toUpperCase()} ACCOUNT LEDGER`, padX, 94);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '800 26px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(data.partyName, padX, 120);
+  ctx.fillText(data.partyName, padX, 126);
 
-  let y = headerHeight + 20;
+  let y = headerHeight + 18;
 
   // Optional Party Meta Row (Phone / Invoice / Address / Schedule)
   if (metaExtraHeight > 0) {
     const metaParts: string[] = [];
+    if (data.invoiceNumber) metaParts.push(`Invoice: ${data.invoiceNumber}`);
     if (data.partyPhone) metaParts.push(`Phone: ${data.partyPhone}`);
-    if (data.invoiceNumber) metaParts.push(`Inv: ${data.invoiceNumber}`);
     if (data.address) metaParts.push(`Address: ${data.address}`);
     if (data.extraMeta) metaParts.push(data.extraMeta);
-    ctx.fillStyle = '#475569';
-    ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#334155';
+    ctx.font = '700 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(metaParts.join('   |   ').slice(0, 95), padX, y + 12);
+    ctx.fillText(metaParts.join('   |   ').slice(0, 105), padX, y + 14);
     y += metaExtraHeight;
   }
 
@@ -227,25 +239,22 @@ function renderLedgerToCanvas(data: LedgerExportPayload): HTMLCanvasElement {
 
   y += summaryHeight;
 
-  // Ledger Section Heading
+  // Ledger Table Header Bar
+  drawRoundedRect(ctx, padX, y, contentWidth, 34, 8);
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fill();
+
   ctx.textAlign = 'left';
   ctx.fillStyle = '#0f172a';
-  ctx.font = '800 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`TRANSACTION HISTORY (${entries.length})`, padX, y + 14);
+  ctx.font = '800 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText(`SR#   DETAILS & DATE (${entries.length} ENTRIES)`, padX + 12, y + 21);
 
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#64748b';
-  ctx.font = '700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('AMOUNT', logicalWidth - padX, y + 14);
+  ctx.fillStyle = '#334155';
+  ctx.font = '800 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText('AMOUNT', logicalWidth - padX - 12, y + 21);
 
-  y += 26;
-  ctx.beginPath();
-  ctx.moveTo(padX, y);
-  ctx.lineTo(logicalWidth - padX, y);
-  ctx.strokeStyle = '#cbd5e1';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  y += 12;
+  y += 42;
 
   // Transaction Rows
   if (entries.length === 0) {
@@ -262,21 +271,25 @@ function renderLedgerToCanvas(data: LedgerExportPayload): HTMLCanvasElement {
         ctx.fill();
       }
 
-      // Description (wrapped cleanly)
+      // Serial # + Description (wrapped cleanly)
       ctx.textAlign = 'left';
+      ctx.fillStyle = '#64748b';
+      ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+      ctx.fillText(`${idx + 1}.`, padX + 6, y + 22);
+
       ctx.fillStyle = '#0f172a';
       ctx.font = '700 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      const descLines = wrapTextLines(ctx, entry.description, contentWidth - 205, 2);
-      ctx.fillText(descLines[0], padX, y + 23);
+      const descLines = wrapTextLines(ctx, entry.description, contentWidth - 235, 2);
+      ctx.fillText(descLines[0], padX + 34, y + 22);
       if (descLines[1]) {
-        ctx.fillText(descLines[1], padX, y + 40);
+        ctx.fillText(descLines[1], padX + 34, y + 39);
       }
 
       // Date & Created By
       ctx.fillStyle = '#64748b';
       ctx.font = '600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       const metaText = entry.by ? `${entry.date}  |  By: ${entry.by}` : entry.date;
-      ctx.fillText(metaText, padX, descLines[1] ? y + 57 : y + 45);
+      ctx.fillText(metaText, padX + 34, descLines[1] ? y + 55 : y + 43);
 
       // Amount Pill / Label on Right
       ctx.textAlign = 'right';
@@ -321,18 +334,22 @@ function renderLedgerToCanvas(data: LedgerExportPayload): HTMLCanvasElement {
   }
 
   // Footer
-  y += 18;
+  y += 14;
   ctx.beginPath();
   ctx.moveTo(padX, y);
   ctx.lineTo(logicalWidth - padX, y);
-  ctx.strokeStyle = '#e2e8f0';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 1.2;
   ctx.stroke();
 
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#94a3b8';
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '800 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText('Powered by NH POS Shop', logicalWidth / 2, y + 26);
+
+  ctx.fillStyle = '#475569';
   ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`${data.shopName || 'NH POS Shop'} • Digital Khata Statement`, logicalWidth / 2, y + 26);
+  ctx.fillText('Thanks for Visiting and Purchasing', logicalWidth / 2, y + 46);
 
   return canvas;
 }
@@ -440,10 +457,10 @@ function buildSinglePagePdfFromJpeg(
 
 export function downloadLedgerAsJpg(data: LedgerExportPayload): void {
   const canvas = renderLedgerToCanvas(data);
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.94);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.96);
   const bytes = dataUrlToUint8Array(dataUrl);
   const blob = new Blob([bytes], { type: 'image/jpeg' });
-  const filename = `${data.partyTypeLabel}_History_${sanitizeFilePart(data.partyName)}_${getTodayTag()}.jpg`;
+  const filename = `${data.partyTypeLabel}_Ledger_${sanitizeFilePart(data.partyName)}_${getTodayTag()}.jpg`;
   triggerBlobDownload(blob, filename);
 }
 
@@ -497,6 +514,10 @@ export function buildLedgerWhatsAppText(data: LedgerExportPayload): string {
     }
   }
 
+  lines.push('------------------------');
+  lines.push('Powered by *NH POS Shop*');
+  lines.push('Thanks for Visiting and Purchasing');
+
   return lines.join('\n');
 }
 
@@ -508,17 +529,18 @@ export async function shareLedgerOnWhatsApp(data: LedgerExportPayload): Promise<
     await navigator.clipboard?.writeText(summaryText);
   } catch {}
 
-  // On mobile devices supporting Web Share with image files, share the crisp JPG statement directly!
+  const canvas = renderLedgerToCanvas(data);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.96);
+  const bytes = dataUrlToUint8Array(dataUrl);
+  const filename = `${data.partyTypeLabel}_Ledger_${sanitizeFilePart(data.partyName)}_${getTodayTag()}.jpg`;
+
+  // On mobile devices supporting Web Share with image files, share the crisp HD JPG ledger directly!
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
-      const canvas = renderLedgerToCanvas(data);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
-      const bytes = dataUrlToUint8Array(dataUrl);
-      const filename = `${data.partyTypeLabel}_History_${sanitizeFilePart(data.partyName)}_${getTodayTag()}.jpg`;
       const jpgFile = new File([bytes], filename, { type: 'image/jpeg' });
       if (navigator.canShare({ files: [jpgFile] })) {
         await navigator.share({
-          title: `${data.partyName} - History Ledger`,
+          title: `${data.partyName} - ${data.partyTypeLabel} Ledger`,
           text: summaryText,
           files: [jpgFile]
         });
@@ -531,6 +553,12 @@ export async function shareLedgerOnWhatsApp(data: LedgerExportPayload): Promise<
       return 'shared_file';
     }
   }
+
+  // Desktop fallback: download HD JPG automatically + open WhatsApp cleanly via anchor link
+  try {
+    const blob = new Blob([bytes], { type: 'image/jpeg' });
+    triggerBlobDownload(blob, filename);
+  } catch {}
 
   // Fallback: Open WhatsApp directly via a clean anchor link (no window.open)
   const cleanPhone = formatWhatsAppPhone(data.partyPhone);

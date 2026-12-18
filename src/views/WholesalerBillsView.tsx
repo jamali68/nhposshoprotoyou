@@ -32,6 +32,7 @@ import {
   shareLedgerOnWhatsApp,
   LedgerExportPayload
 } from '../utils/ledgerExport';
+import { getOrAssignPermanentSlipInvoice } from '../utils/slipInvoiceSequence';
 
 export const WholesalerBillsView: React.FC = () => {
   const {
@@ -1110,20 +1111,30 @@ export const WholesalerBillsView: React.FC = () => {
         </div>
       )}
 
-      {/* Print Thermal Slip Modal */}
+      {/* Print Thermal / A4 / Legal Slip Modal */}
       {printReceiptBill && (() => {
+        const shopId = currentShop?.id || currentUser?.shopId || 'default';
+        const slipInvoiceNo = getOrAssignPermanentSlipInvoice(shopId, 'wholesaler', printReceiptBill.id);
         const { totalBill: lifetimeBill, totalPaid, remaining } =
           getWholesalerLifetimeTotals(printReceiptBill);
+        const payload: LedgerExportPayload = {
+          ...buildWholesalerLedgerExportPayload(printReceiptBill),
+          invoiceNumber: slipInvoiceNo
+        };
         return (
           <PrintReceiptModal
             isOpen={true}
             onClose={() => setPrintReceiptBill(null)}
-            billNumber={printReceiptBill.invoice_number || `WH-${printReceiptBill.id}`}
+            billNumber={slipInvoiceNo}
             customerName={printReceiptBill.customer_name}
+            partyLabel="Wholesaler"
             items={[{ name: `Wholesaler Stock Bill`, price: lifetimeBill, qty: 1 }]}
             totalAmount={lifetimeBill}
             paidAmount={totalPaid}
             remainingBalance={remaining}
+            shopName={payload.shopName}
+            shopPhone={payload.shopPhone}
+            ledgerPayload={payload}
           />
         );
       })()}

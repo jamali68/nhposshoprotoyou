@@ -49,6 +49,8 @@ const HERO_IMG_PATH = heroRetailImg;
 const VAULT_IMG_PATH = vaultCloudImg;
 const TEAM_IMG_PATH = teamWorkflowImg;
 
+const OWNER_NAME = 'Jam Imtiaz Ali';
+
 const CONTACT_DISPLAY = '+92 334 6800959';
 const CONTACT_RAW = '+923346800959';
 const CONTACT_WA_INTL = '923346800959';
@@ -1602,10 +1604,18 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
 
                 {/* High-Visibility Contact Card */}
                 <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
-                  <div className="space-y-1">
+                  <div className="space-y-2 pb-3.5 border-b border-slate-200/80">
                     <p className="text-xs font-semibold text-slate-500">
-                      Official Contact &amp; WhatsApp Numbers
+                      Founder &amp; Owner · Official Contact
                     </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-base sm:text-lg font-extrabold text-slate-950">
+                        Owner: {OWNER_NAME}
+                      </p>
+                      <span className="text-xs font-semibold text-[#1E5631] font-landing-mono">
+                        WhatsApp: {CONTACT_RAW}
+                      </span>
+                    </div>
                     <p className="text-xs text-slate-600 font-urdu pt-0.5" dir="rtl">
                       پیکج ایکٹیویشن، ٹرائل اور سپورٹ کے لیے براہِ راست واٹس ایپ یا کال کریں۔
                     </p>
@@ -1622,7 +1632,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                       rel="noopener noreferrer"
                       className="block text-xl sm:text-3xl font-extrabold font-landing-mono text-slate-950 hover:text-[#1E5631] tracking-tight transition-colors break-words"
                     >
-                      {CONTACT_DISPLAY}
+                      {CONTACT_RAW}
                     </a>
                     <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5">
                       <a
@@ -1917,8 +1927,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
               <span>NH POS Shop</span>
             </div>
             <p className="text-xs text-slate-500">
-              <span>Cloud POS, Daily Cash Book, Khata &amp; Google Drive Receipt Vault · WhatsApp &amp; Support:</span>
-              <span className="mt-1 flex flex-col sm:inline-flex sm:flex-row sm:items-center sm:mt-0 sm:ml-1.5 gap-y-0.5 sm:gap-x-1.5">
+              <span>Owner: <strong className="text-slate-800">{OWNER_NAME}</strong> · Official WhatsApp: </span>
+              <span className="mt-1 flex flex-col sm:inline-flex sm:flex-row sm:items-center sm:mt-0 sm:ml-1 gap-y-0.5 sm:gap-x-1.5">
                 <a
                   href={buildWhatsAppLink(
                     'Hi NH POS Team, I need help with NH POS Shop packages, 7-Day Free Trial, or package activation.',
@@ -1928,7 +1938,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                   rel="noopener noreferrer"
                   className="font-landing-mono font-semibold text-slate-700 hover:text-[#1E5631] whitespace-nowrap w-fit"
                 >
-                  {CONTACT_DISPLAY}
+                  {CONTACT_RAW}
                 </a>
                 <span className="hidden sm:inline">·</span>
                 <a
@@ -1943,6 +1953,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({ onOpenAuth }) 
                   {CONTACT_DISPLAY_2}
                 </a>
               </span>
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Cloud POS, Daily Cash Book, Khata &amp; Google Drive Receipt Vault · Official Website: https://nhposshop.netlify.app/
             </p>
           </div>
 

@@ -10,6 +10,13 @@ import {
   sanitizeSimPackageShareLinks
 } from '../services/simPackagesService';
 
+export const DEFAULT_SIM_PACKAGE_WEBSITE_LINK = 'https://nhposshop.netlify.app';
+
+function getEffectiveShareLinks(websiteLinks: string[]): string[] {
+  const clean = sanitizeSimPackageShareLinks(websiteLinks);
+  return clean.length > 0 ? clean : [DEFAULT_SIM_PACKAGE_WEBSITE_LINK];
+}
+
 export interface SimPackageSharePreviewPayload {
   record: SimPackageRecord;
   netMeta: SimNetworkMeta;
@@ -52,7 +59,7 @@ export function buildSimPackageWhatsAppText(
   websiteLinks: string[],
   viewerShopName?: string
 ): string {
-  const cleanLinks = sanitizeSimPackageShareLinks(websiteLinks);
+  const effectiveLinks = getEffectiveShareLinks(websiteLinks);
   const lines: string[] = [];
 
   lines.push(`*NH POS Shop — ${netMeta.label} Offer*`);
@@ -63,7 +70,7 @@ export function buildSimPackageWhatsAppText(
     }`
   );
   lines.push(`Validity: ${item.validity_label}`);
-  lines.push(`Dial Code: *${item.activation_code}*`);
+  lines.push(`Subscribe Code: *${item.activation_code}*`);
 
   const specs = getSimPackageAllowanceSpecs(item);
   if (specs.length > 0) {
@@ -83,8 +90,8 @@ export function buildSimPackageWhatsAppText(
     lines.push(`Shared by: ${viewerShopName.trim()}`);
   }
   lines.push('Powered by *NH POS Shop*');
-  for (const link of cleanLinks) {
-    lines.push(`Website: ${link}`);
+  for (const link of effectiveLinks) {
+    lines.push(`Website -> ${link}`);
   }
 
   return lines.join('\n');
@@ -203,7 +210,7 @@ export function renderSimPackageShareCardCanvas(
   websiteLinks: string[],
   viewerShopName?: string
 ): HTMLCanvasElement {
-  const cleanLinks = sanitizeSimPackageShareLinks(websiteLinks);
+  const effectiveLinks = getEffectiveShareLinks(websiteLinks);
   const specs = getSimPackageAllowanceSpecs(item);
   const hero = getHeroSummary(item, categoryLabel);
 
@@ -253,7 +260,7 @@ export function renderSimPackageShareCardCanvas(
   const dialBarH = 92;
   const metaH = hasCodesStrip ? 42 : 0;
   const noteH = noteLines.length > 0 ? 32 + noteLines.length * 24 : 0;
-  const linkRowsH = cleanLinks.length > 0 ? 46 + cleanLinks.length * 32 : 46;
+  const linkRowsH = 50 + effectiveLinks.length * 32;
   const footerH = 60 + linkRowsH + 22;
 
   const cardH = headerH + heroBandH + specsTotalH + dialBarH + metaH + noteH + footerH + 28;
@@ -449,7 +456,7 @@ export function renderSimPackageShareCardCanvas(
   ctx.textAlign = 'left';
   ctx.fillStyle = '#94A3B8';
   ctx.font = '800 15px system-ui, -apple-system, sans-serif';
-  ctx.fillText('ACTIVATION / DIAL CODE', innerX + 22, bodyY + 44);
+  ctx.fillText('SUBSCRIBE CODE', innerX + 22, bodyY + 44);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#FCD34D';
@@ -522,24 +529,20 @@ export function renderSimPackageShareCardCanvas(
   ctx.fillStyle = '#4F46E5';
   ctx.fill();
 
+  ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
   ctx.fillStyle = '#312E81';
-  ctx.font = '800 16px system-ui, -apple-system, sans-serif';
-  ctx.fillText('POWERED BY NH POS SHOP', innerX + 22, pubBoxY + 28);
+  ctx.font = '800 15px system-ui, -apple-system, sans-serif';
+  ctx.fillText('POWERED BY NH POS SHOP', innerX + 22, pubBoxY + 30);
 
-  if (cleanLinks.length > 0) {
-    let ly = pubBoxY + 56;
-    ctx.fillStyle = '#1D4ED8';
-    ctx.font = '700 20px system-ui, -apple-system, sans-serif';
-    for (const link of cleanLinks) {
-      const displayLink = wrapTextLines(ctx, link, innerW - 44, 1)[0] || link;
-      ctx.fillText(displayLink, innerX + 22, ly);
-      ly += 30;
-    }
-  } else {
-    ctx.fillStyle = '#4338CA';
-    ctx.font = '600 15px system-ui, -apple-system, sans-serif';
-    ctx.fillText('Smart Mobile & POS Management System', innerX + 22, pubBoxY + 34);
+  let ly = pubBoxY + 60;
+  ctx.fillStyle = '#1D4ED8';
+  ctx.font = '700 18px system-ui, -apple-system, sans-serif';
+  for (const link of effectiveLinks) {
+    const linkLabel = `Website -> ${link}`;
+    const displayLink = wrapTextLines(ctx, linkLabel, innerW - 44, 1)[0] || linkLabel;
+    ctx.fillText(displayLink, innerX + 22, ly);
+    ly += 32;
   }
 
   ctx.restore();
@@ -560,16 +563,16 @@ export function generateSimPackageShareCardPreview(
   websiteLinks: string[],
   viewerShopName?: string
 ): SimPackageSharePreviewPayload {
-  const cleanLinks = sanitizeSimPackageShareLinks(websiteLinks);
+  const effectiveLinks = getEffectiveShareLinks(websiteLinks);
   const canvas = renderSimPackageShareCardCanvas(
     item,
     netMeta,
     categoryLabel,
-    cleanLinks,
+    effectiveLinks,
     viewerShopName
   );
   const dataUrl = canvas.toDataURL('image/png');
-  const whatsappText = buildSimPackageWhatsAppText(item, netMeta, cleanLinks, viewerShopName);
+  const whatsappText = buildSimPackageWhatsAppText(item, netMeta, effectiveLinks, viewerShopName);
   const whatsappUrl = buildWhatsAppShareUrl(whatsappText);
   const fileName = `NH_POS_${sanitizeFilePart(netMeta.shortLabel)}_${sanitizeFilePart(item.package_name)}.png`;
 
@@ -577,7 +580,7 @@ export function generateSimPackageShareCardPreview(
     record: item,
     netMeta,
     categoryLabel,
-    websiteLinks: cleanLinks,
+    websiteLinks: effectiveLinks,
     dataUrl,
     fileName,
     whatsappText,

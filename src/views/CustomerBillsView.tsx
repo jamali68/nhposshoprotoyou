@@ -34,6 +34,7 @@ import {
   downloadLedgerAsPdf,
   shareLedgerOnWhatsApp
 } from '../utils/ledgerExport';
+import { getOrAssignPermanentSlipInvoice } from '../utils/slipInvoiceSequence';
 
 export const CustomerBillsView: React.FC = () => {
   const {
@@ -1101,19 +1102,32 @@ export const CustomerBillsView: React.FC = () => {
         </div>
       )}
 
-      {/* Print Thermal Slip Modal */}
-      {printReceiptBill && (
-        <PrintReceiptModal
-          isOpen={true}
-          onClose={() => setPrintReceiptBill(null)}
-          billNumber={printReceiptBill.invoice_number || `CUST-${printReceiptBill.id}`}
-          customerName={printReceiptBill.customer_name}
-          items={[{ name: `Customer Credit Bill`, price: printReceiptBill.total_bill, qty: 1 }]}
-          totalAmount={printReceiptBill.total_bill}
-          paidAmount={printReceiptBill.total_bill - printReceiptBill.remaining_balance}
-          remainingBalance={printReceiptBill.remaining_balance}
-        />
-      )}
+      {/* Print Thermal / A4 / Legal Slip Modal */}
+      {printReceiptBill && (() => {
+        const shopId = currentShop?.id || currentUser?.shopId || 'default';
+        const slipInvoiceNo = getOrAssignPermanentSlipInvoice(shopId, 'customer', printReceiptBill.id);
+        const { totalGiven, totalReceived, remaining } = getCustomerLifetimeTotals(printReceiptBill);
+        const payload: LedgerExportPayload = {
+          ...buildCustomerLedgerExportPayload(printReceiptBill),
+          invoiceNumber: slipInvoiceNo
+        };
+        return (
+          <PrintReceiptModal
+            isOpen={true}
+            onClose={() => setPrintReceiptBill(null)}
+            billNumber={slipInvoiceNo}
+            customerName={printReceiptBill.customer_name}
+            partyLabel="Customer"
+            items={[{ name: `Customer Credit Bill`, price: totalGiven, qty: 1 }]}
+            totalAmount={totalGiven}
+            paidAmount={totalReceived}
+            remainingBalance={remaining}
+            shopName={payload.shopName}
+            shopPhone={payload.shopPhone}
+            ledgerPayload={payload}
+          />
+        );
+      })()}
     </div>
   );
 };
