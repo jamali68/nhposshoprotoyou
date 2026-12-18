@@ -9596,7 +9596,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     rememberTextSuggestion(item.item_name, 'item');
 
     const { initial_stock, purchase_note, ...cleanItem } = item;
-    const openingQty = Math.max(0, Math.floor(Number(initial_stock) || 0));
+    const openingQty = Math.max(0, Math.round((Number(initial_stock) || 0) * 1000) / 1000);
     const itemId = `b-${Date.now()}`;
     const newItem: BottleItem = {
       ...cleanItem,
@@ -9731,7 +9731,9 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return false; // Insufficient stock
     }
 
-    const newStock = type === 'add' ? item.total_stock + qty : item.total_stock - qty;
+    const newStock = Math.round(
+      (type === 'add' ? item.total_stock + qty : item.total_stock - qty) * 1000
+    ) / 1000;
     const resolvedMovementType =
       meta?.movement_type || (type === 'add' ? 'purchase' : 'sale');
     const shouldUpdatePurchaseRate =
@@ -10350,11 +10352,14 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     // Aggregate quantities per itemId for strict stock verification
     const qtyByItemId = new Map<string, number>();
     for (const line of payload.items) {
-      const safeQty = Math.floor(Number(line.qty) || 0);
-      if (safeQty <= 0) {
-        return { success: false, error: `"${line.name}" ki quantity 1 ya zyada honi chahiye.` };
+      const safeQty = Math.round((Number(line.qty) || 0) * 1000) / 1000;
+      if (!Number.isFinite(safeQty) || safeQty <= 0) {
+        return { success: false, error: `"${line.name}" ki quantity 0 se zyada honi chahiye.` };
       }
-      qtyByItemId.set(line.itemId, (qtyByItemId.get(line.itemId) || 0) + safeQty);
+      qtyByItemId.set(
+        line.itemId,
+        Math.round(((qtyByItemId.get(line.itemId) || 0) + safeQty) * 1000) / 1000
+      );
     }
 
     for (const [itemId, neededQty] of qtyByItemId.entries()) {
@@ -10386,7 +10391,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         ? 'Udhar'
         : 'Cash';
     const normalizedLines = payload.items.map(line => {
-      const qty = Math.floor(Number(line.qty) || 0);
+      const qty = Math.round((Number(line.qty) || 0) * 1000) / 1000;
       const unitRate = Math.max(0, Math.round((Number(line.unitRate) || 0) * 100) / 100);
       const purchaseRate = Math.max(0, Math.round((Number(line.purchaseRate) || 0) * 100) / 100);
       return {
@@ -10423,7 +10428,7 @@ export const POSProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const product = bottleItems.find(b => b.id === itemId)!;
       updatedItemsMap.set(itemId, {
         ...product,
-        total_stock: Math.max(0, product.total_stock - deductedQty)
+        total_stock: Math.max(0, Math.round((product.total_stock - deductedQty) * 1000) / 1000)
       });
     }
 

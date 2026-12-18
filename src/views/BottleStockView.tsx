@@ -123,7 +123,44 @@ const DEFAULT_CATEGORIES = [
   'General'
 ];
 
-const UNIT_OPTIONS = ['Pcs', 'Pet', 'Pack', 'Box', 'Bottle', 'Kg', 'Dozen'];
+const UNIT_OPTIONS = [
+  'Pcs',
+  'Pet',
+  'Pack',
+  'Box',
+  'Bottle',
+  'Kg',
+  'Dozen',
+  'Liter',
+  'Ml',
+  'Gram',
+  'Maund',
+  'Paao',
+  'Bag',
+  'Bori',
+  'Carton',
+  'Crate',
+  'Tin',
+  'Can',
+  'Jar',
+  'Pouch',
+  'Sachet',
+  'Tray',
+  'Bundle',
+  'Pair',
+  'Set',
+  'Roll',
+  'Meter',
+  'Foot',
+  'Yard',
+  'Gaz',
+  'Gallon',
+  'Bucket',
+  'Drum',
+  'Sheet',
+  'Strip',
+  'Tola'
+];
 
 const PAYMENT_METHOD_OPTIONS: Array<{ id: PosBillPaymentMethod; label: string }> = [
   { id: 'cash', label: 'Cash' },
@@ -841,8 +878,12 @@ export const BottleStockView: React.FC = () => {
     const saleRate = Number(formSaleRate);
     const purchaseRate = formPurchaseRate.trim() ? Number(formPurchaseRate) : 0;
     const wholesaleRate = formWholesaleRate.trim() ? Number(formWholesaleRate) : purchaseRate;
-    const openingQty = formOpeningStock.trim() ? Math.floor(Number(formOpeningStock)) : 0;
-    const minStockNum = formMinStock.trim() ? Math.max(0, Math.floor(Number(formMinStock))) : 5;
+    const openingQty = formOpeningStock.trim()
+      ? Math.round(Number(formOpeningStock) * 1000) / 1000
+      : 0;
+    const minStockNum = formMinStock.trim()
+      ? Math.max(0, Math.round(Number(formMinStock) * 1000) / 1000)
+      : 5;
     const expiryAlertDaysNum = formExpiryAlertDays.trim()
       ? Math.max(0, Math.min(365, Math.floor(Number(formExpiryAlertDays))))
       : 15;
@@ -989,9 +1030,9 @@ export const BottleStockView: React.FC = () => {
       return;
     }
 
-    const qtyNum = parseInt(stockQty, 10);
-    if (Number.isNaN(qtyNum) || qtyNum <= 0) {
-      showAppAlert('Sahi quantity (1 ya zyada) darj karein.');
+    const qtyNum = Math.round(Number(stockQty) * 1000) / 1000;
+    if (!Number.isFinite(qtyNum) || qtyNum <= 0) {
+      showAppAlert('Sahi quantity (0 se zyada) darj karein.');
       return;
     }
 
@@ -1096,17 +1137,18 @@ export const BottleStockView: React.FC = () => {
   };
 
   const handleUpdateBillLineQty = (itemId: string, nextQty: number) => {
-    if (nextQty <= 0) {
+    const cleanQty = Math.round(nextQty * 1000) / 1000;
+    if (!Number.isFinite(cleanQty) || cleanQty <= 0) {
       setBillLines(prev => prev.filter(l => l.itemId !== itemId));
       return;
     }
     const liveItem = bottleItems.find(b => b.id === itemId);
     const maxStock = liveItem ? liveItem.total_stock : Infinity;
-    if (nextQty > maxStock) {
+    if (cleanQty > maxStock) {
       showNotice(false, `Sirf ${maxStock} stock available hai.`);
       return;
     }
-    setBillLines(prev => prev.map(l => (l.itemId === itemId ? { ...l, qty: nextQty } : l)));
+    setBillLines(prev => prev.map(l => (l.itemId === itemId ? { ...l, qty: cleanQty } : l)));
   };
 
   const handleUpdateBillLineRate = (itemId: string, rawRate: string) => {
@@ -2214,12 +2256,13 @@ export const BottleStockView: React.FC = () => {
                             </button>
                             <input
                               type="number"
-                              min="1"
+                              min="0.001"
+                              step="any"
                               max={liveStock}
                               value={line.qty}
                               onChange={e => {
-                                const v = parseInt(e.target.value, 10);
-                                if (!Number.isNaN(v) && v > 0) {
+                                const v = parseFloat(e.target.value);
+                                if (Number.isFinite(v) && v > 0) {
                                   handleUpdateBillLineQty(line.itemId, Math.min(liveStock, v));
                                 }
                               }}
@@ -3073,6 +3116,11 @@ export const BottleStockView: React.FC = () => {
                         {u}
                       </option>
                     ))}
+                    {formUnit && !UNIT_OPTIONS.includes(formUnit) && (
+                      <option key={formUnit} value={formUnit}>
+                        {formUnit}
+                      </option>
+                    )}
                   </select>
                 </div>
 
@@ -3114,7 +3162,7 @@ export const BottleStockView: React.FC = () => {
                   <AmountInput
                     value={formMinStock}
                     onValueChange={setFormMinStock}
-                    allowDecimal={false}
+                    allowDecimal={true}
                     placeholder="5"
                     className="w-full min-h-[42px] px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-900"
                   />
@@ -3232,7 +3280,7 @@ export const BottleStockView: React.FC = () => {
                     <AmountInput
                       value={formOpeningStock}
                       onValueChange={setFormOpeningStock}
-                      allowDecimal={false}
+                      allowDecimal={true}
                       placeholder="e.g. 20"
                       className="w-full min-h-[42px] px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-900"
                     />
@@ -3357,7 +3405,7 @@ export const BottleStockView: React.FC = () => {
                     <AmountInput
                       value={stockQty}
                       onValueChange={setStockQty}
-                      allowDecimal={false}
+                      allowDecimal={true}
                       placeholder="e.g. 10"
                       required
                       className="w-full min-h-[42px] px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-900"
