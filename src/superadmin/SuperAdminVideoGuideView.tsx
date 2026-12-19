@@ -35,8 +35,10 @@ import {
   fetchVideoMetadata,
   getVideoProviderBadgeClass,
   getVideoSourceInfo,
+  mergeVideoGuideCategories,
   parseVideoSource,
   resolveVideoFakeViewsLabel,
+  sanitizeVideoGuideCategories,
   sanitizeVideoGuides
 } from '../services/videoGuideService';
 import {
@@ -51,14 +53,7 @@ interface SuperAdminVideoGuideViewProps {
   onVerifyMasterGoogleCloudAuth: () => void;
 }
 
-const VIDEO_CATEGORIES = [
-  'Getting Started',
-  'Daily Cash & Ledger',
-  'EasyLoad & Packages',
-  'POS Billing & Stock',
-  'Backup & Sync',
-  'General'
-];
+const ADD_NEW_CATEGORY_VALUE = '__add_new_category__';
 
 export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> = ({
   isFirebaseMasterVerified,
@@ -69,6 +64,12 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
   const [videos, setVideos] = useState<VideoGuideItem[]>(() =>
     sanitizeVideoGuides(initialConfig.videoGuides)
   );
+  const [customCategories, setCustomCategories] = useState<string[]>(() =>
+    sanitizeVideoGuideCategories(initialConfig.videoGuideCategories)
+  );
+  const [isAddingCategory, setIsAddingCategory] = useState(false);
+  const [newCategoryDraft, setNewCategoryDraft] = useState('');
+  const [isSavingCategory, setIsSavingCategory] = useState(false);
   const [showPublicStats, setShowPublicStats] = useState<boolean>(() =>
     Boolean(initialConfig.showVideoGuidePublicStats)
   );
@@ -110,6 +111,11 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
       }),
     [urlDraft, fetchedThumbDraft]
   );
+  const availableCategories = useMemo(
+    () => mergeVideoGuideCategories(customCategories, videos),
+    [customCategories, videos]
+  );
+
   const canAutoFetchTitle = Boolean(
     parsedPreviewSource &&
       (parsedPreviewSource.provider === 'youtube' ||
@@ -136,6 +142,7 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
     const syncCfg = () => {
       const cfg = superAdminService.getModuleControlConfig();
       setVideos(sanitizeVideoGuides(cfg.videoGuides));
+      setCustomCategories(sanitizeVideoGuideCategories(cfg.videoGuideCategories));
       setShowPublicStats(Boolean(cfg.showVideoGuidePublicStats));
     };
     window.addEventListener('taj_module_control_updated', syncCfg);
@@ -219,6 +226,44 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
     }
   };
 
+  const handleAddNewCategory = async () => {
+    const cleaned = newCategoryDraft.trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!cleaned) {
+      setFeedback({ ok: false, text: 'Please enter a category name.' });
+      return;
+    }
+
+    const existingMatch = availableCategories.find(
+      c => c.toLowerCase() === cleaned.toLowerCase()
+    );
+    if (existingMatch) {
+      setCategoryDraft(existingMatch);
+      setNewCategoryDraft('');
+      setIsAddingCategory(false);
+      setFeedback({ ok: true, text: `Category "${existingMatch}" selected.` });
+      return;
+    }
+
+    const nextCustom = sanitizeVideoGuideCategories([...customCategories, cleaned]);
+    setCustomCategories(nextCustom);
+    setCategoryDraft(cleaned);
+    setNewCategoryDraft('');
+    setIsAddingCategory(false);
+    setIsSavingCategory(true);
+    setFeedback(null);
+    try {
+      const synced = await superAdminService.saveVideoGuideCategories(nextCustom);
+      setFeedback({
+        ok: synced,
+        text: synced
+          ? `Category "${cleaned}" added & synced!`
+          : `Category "${cleaned}" added locally — verify Master Google Auth above to sync to Cloud.`
+      });
+    } finally {
+      setIsSavingCategory(false);
+    }
+  };
+
   const resetForm = () => {
     setEditingId(null);
     setTitleDraft('');
@@ -226,6 +271,8 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
     setFetchedThumbDraft('');
     setPreviewThumbFailed(false);
     setCategoryDraft('Getting Started');
+    setIsAddingCategory(false);
+    setNewCategoryDraft('');
     setIsActiveDraft(true);
     setFakeViewsDropdownDraft('auto');
     setFakeViewsCustomDraft('');
@@ -771,35 +818,102 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Category
-                </label>
-                <select
-                  value={categoryDraft}
-                  onChange={e => setCategoryDraft(e.target.value)}
-                  className="w-full px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 text-slate-800"
-                >
-                  {VIDEO_CATEGORIES.map(cat => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Category
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAddingCategory(prev => !prev);
+                        setNewCategoryDraft('');
+                      }}
+                      disabled={isSavingCategory}
+                      className="inline-flex items-center gap-0.5 text-[10px] font-bold text-indigo-600 hover:text-indigo-700 cursor-pointer disabled:opacity-60"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>{isAddingCategory ? 'Close' : 'New Category'}</span>
+                    </button>
+                  </div>
+                  <select
+                    value={categoryDraft}
+                    onChange={e => {
+                      const val = e.target.value;
+                      if (val === ADD_NEW_CATEGORY_VALUE) {
+                        setIsAddingCategory(true);
+                        setNewCategoryDraft('');
+                        return;
+                      }
+                      setCategoryDraft(val);
+                    }}
+                    className="w-full px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 text-slate-800"
+                  >
+                    {availableCategories.map(cat => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                    <option value={ADD_NEW_CATEGORY_VALUE}>+ Add New Category...</option>
+                  </select>
+                </div>
+
+                <div className="flex items-end pb-1">
+                  <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={isActiveDraft}
+                      onChange={e => setIsActiveDraft(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600"
+                    />
+                    <span>Visible to Users</span>
+                  </label>
+                </div>
               </div>
 
-              <div className="flex items-end pb-1">
-                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
+              {isAddingCategory && (
+                <div className="flex items-center gap-2 p-2 rounded-xl bg-indigo-50/70 border border-indigo-200">
                   <input
-                    type="checkbox"
-                    checked={isActiveDraft}
-                    onChange={e => setIsActiveDraft(e.target.checked)}
-                    className="rounded border-slate-300 text-indigo-600"
+                    type="text"
+                    value={newCategoryDraft}
+                    onChange={e => setNewCategoryDraft(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleAddNewCategory();
+                      } else if (e.key === 'Escape') {
+                        setIsAddingCategory(false);
+                        setNewCategoryDraft('');
+                      }
+                    }}
+                    placeholder="New category name (e.g. Reports & Profit)"
+                    maxLength={60}
+                    autoFocus
+                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-white border border-indigo-300 rounded-lg focus:outline-none focus:border-indigo-500 text-slate-800"
                   />
-                  <span>Visible to Users</span>
-                </label>
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleAddNewCategory()}
+                    disabled={isSavingCategory || !newCategoryDraft.trim()}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shrink-0 cursor-pointer"
+                  >
+                    {isSavingCategory ? 'Saving...' : 'Add'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAddingCategory(false);
+                      setNewCategoryDraft('');
+                    }}
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-white cursor-pointer shrink-0"
+                    aria-label="Cancel new category"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Public Fake Views Dropdown + Custom Input */}

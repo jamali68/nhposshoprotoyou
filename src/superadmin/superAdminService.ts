@@ -12,7 +12,8 @@ import { handleFirestoreError, OperationType } from '../firestoreErrorHandler';
 import {
   VideoGuideItem,
   VIDEO_GUIDES_UPDATED_EVENT,
-  sanitizeVideoGuides
+  sanitizeVideoGuides,
+  sanitizeVideoGuideCategories
 } from '../services/videoGuideService';
 import {
   CustomSimNetwork,
@@ -550,6 +551,7 @@ export const DEFAULT_MODULE_CONTROL_CONFIG: PlatformModuleControlConfig = {
     dataUpdateDelayMs: 1000
   },
   videoGuides: [],
+  videoGuideCategories: [],
   showVideoGuidePublicStats: false,
   allowShopAdminsAddSimPackages: false,
   customSimNetworks: [],
@@ -757,6 +759,7 @@ export const superAdminService = {
           videoGuides: Array.isArray(parsed.videoGuides)
             ? sanitizeVideoGuides(parsed.videoGuides)
             : [],
+          videoGuideCategories: sanitizeVideoGuideCategories(parsed.videoGuideCategories),
           showVideoGuidePublicStats: Boolean(parsed.showVideoGuidePublicStats),
           allowShopAdminsAddSimPackages: Boolean(parsed.allowShopAdminsAddSimPackages),
           customSimNetworks: sanitizeCustomSimNetworks(parsed.customSimNetworks),
@@ -822,6 +825,9 @@ export const superAdminService = {
       },
       shopOverrides: cloudData.shopOverrides || {},
       videoGuides: resolvedVideoGuides,
+      videoGuideCategories: Array.isArray(cloudData.videoGuideCategories)
+        ? sanitizeVideoGuideCategories(cloudData.videoGuideCategories)
+        : sanitizeVideoGuideCategories(localCurrent.videoGuideCategories),
       showVideoGuidePublicStats:
         typeof cloudData.showVideoGuidePublicStats === 'boolean'
           ? cloudData.showVideoGuidePublicStats
@@ -939,6 +945,36 @@ export const superAdminService = {
     return this.saveVideoGuides(current.videoGuides || [], {
       showVideoGuidePublicStats: Boolean(showPublic)
     });
+  },
+
+  /**
+   * Save Super Admin custom Video Guide categories to local cache & Firestore (platform_settings/module_control)
+   */
+  async saveVideoGuideCategories(categories: string[]): Promise<boolean> {
+    const sanitizedCategories = sanitizeVideoGuideCategories(categories);
+    const current = this.getModuleControlConfig();
+    const nextConfig: PlatformModuleControlConfig = {
+      ...current,
+      videoGuideCategories: sanitizedCategories,
+      updatedAt: new Date().toISOString()
+    };
+    try {
+      localStorage.setItem(MODULE_CONTROL_STORAGE_KEY, JSON.stringify(nextConfig));
+      window.dispatchEvent(new CustomEvent('taj_module_control_updated', { detail: nextConfig }));
+    } catch {}
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return false;
+    }
+    try {
+      return await writeAdminDocResilient('platform_settings', 'module_control', {
+        videoGuideCategories: sanitizedCategories,
+        updatedAt: nextConfig.updatedAt
+      });
+    } catch (err) {
+      console.error('Error saving video guide categories to Firestore:', err);
+      return false;
+    }
   },
 
   /**

@@ -109,6 +109,7 @@ export interface PlatformModuleControlConfig {
     dataUpdateDelayMs?: number; // Default 1000ms (1 sec) loading wheel delay on add/edit/delete
   };
   videoGuides?: VideoGuideItem[];
+  videoGuideCategories?: string[];
   showVideoGuidePublicStats?: boolean;
   allowShopAdminsAddSimPackages?: boolean;
   customSimNetworks?: CustomSimNetwork[];

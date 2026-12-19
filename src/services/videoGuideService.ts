@@ -51,6 +51,62 @@ export interface ParsedVideoSource {
 
 export const VIDEO_GUIDES_UPDATED_EVENT = 'taj_video_guides_updated';
 
+export const DEFAULT_VIDEO_GUIDE_CATEGORIES: string[] = [
+  'Getting Started',
+  'Daily Cash & Ledger',
+  'EasyLoad & Packages',
+  'POS Billing & Stock',
+  'Backup & Sync',
+  'General'
+];
+
+export const MAX_CUSTOM_VIDEO_CATEGORIES = 50;
+
+export function sanitizeVideoGuideCategories(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const defaultLower = new Set(DEFAULT_VIDEO_GUIDE_CATEGORIES.map(c => c.toLowerCase()));
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (defaultLower.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(trimmed);
+    if (cleaned.length >= MAX_CUSTOM_VIDEO_CATEGORIES) break;
+  }
+
+  return cleaned;
+}
+
+export function mergeVideoGuideCategories(
+  customCategories?: unknown,
+  videos?: Array<{ category?: string }>
+): string[] {
+  const result: string[] = [...DEFAULT_VIDEO_GUIDE_CATEGORIES];
+  const seen = new Set(result.map(c => c.toLowerCase()));
+
+  const addUnique = (rawName: unknown) => {
+    if (typeof rawName !== 'string') return;
+    const trimmed = rawName.trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(trimmed);
+  };
+
+  sanitizeVideoGuideCategories(customCategories).forEach(addUnique);
+  if (Array.isArray(videos)) {
+    videos.forEach(v => addUnique(v?.category));
+  }
+
+  return result;
+}
+
 const YT_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
 const GDRIVE_ID_REGEX = /^[a-zA-Z0-9_-]{10,80}$/;
 const VIMEO_ID_REGEX = /^\d{5,15}$/;
