@@ -1,0 +1,4 @@
+Contact: mailto:aliimtiaz1126@gmail.com
+Canonical: https://nhposshop.netlify.app/.well-known/security.txt
+Preferred-Languages: en, ur
+Expires: 2028-01-01T00:00:00.000Z
