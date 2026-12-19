@@ -20,9 +20,8 @@ import { superAdminService } from '../superadmin/superAdminService';
 import {
   VideoGuideItem,
   VIDEO_GUIDES_UPDATED_EVENT,
-  getYouTubeEmbedUrl,
-  getYouTubeThumbnailUrl,
-  getYouTubeWatchUrl,
+  getVideoProviderBadgeClass,
+  getVideoSourceInfo,
   resolveVideoFakeViewsLabel,
   sanitizeVideoGuides
 } from '../services/videoGuideService';
@@ -48,6 +47,7 @@ export const VideoGuideView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [playingVideoId, setPlayingVideoId] = useState<string | null>(null);
+  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
 
   // Strictly populated ONLY for verified Super Admin
@@ -217,7 +217,7 @@ export const VideoGuideView: React.FC = () => {
               </span>
             </h1>
             <p className="text-xs text-slate-300 mt-0.5">
-              Watch step-by-step YouTube tutorials for using NH POS Shop easily.
+              Watch step-by-step video tutorials directly inside NH POS Shop (YouTube, Google Drive, Vimeo, Dailymotion &amp; MP4).
             </p>
           </div>
         </div>
@@ -307,6 +307,8 @@ export const VideoGuideView: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {filteredVideos.map(video => {
             const isPlaying = playingVideoId === video.id;
+            const source = getVideoSourceInfo(video);
+            const hasValidThumb = Boolean(source.thumbnailUrl) && !failedThumbIds[video.id];
             const fakeViewsLabel = resolveVideoFakeViewsLabel(video);
             const saVideoStats = isVerifiedSuperAdmin
               ? superAdminRealStats?.byVideoId[video.id]
@@ -317,16 +319,29 @@ export const VideoGuideView: React.FC = () => {
                 key={video.id}
                 className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs hover:shadow-md transition-shadow flex flex-col"
               >
-                {/* 1. YouTube Video Player / Click-to-Play Thumbnail */}
+                {/* 1. In-App Video Player / Click-to-Play Thumbnail */}
                 <div className="relative w-full aspect-video bg-slate-950">
                   {isPlaying ? (
-                    <iframe
-                      src={getYouTubeEmbedUrl(video.youtubeId, true)}
-                      title={video.title}
-                      className="w-full h-full border-0"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                      allowFullScreen
-                    />
+                    source.provider === 'direct' ? (
+                      <video
+                        src={source.embedUrl}
+                        title={video.title}
+                        controls
+                        autoPlay
+                        playsInline
+                        preload="metadata"
+                        poster={hasValidThumb ? source.thumbnailUrl : undefined}
+                        className="w-full h-full object-contain bg-black"
+                      />
+                    ) : (
+                      <iframe
+                        src={source.embedUrl}
+                        title={video.title}
+                        className="w-full h-full border-0"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                        allowFullScreen
+                      />
+                    )
                   ) : (
                     <button
                       type="button"
@@ -334,22 +349,55 @@ export const VideoGuideView: React.FC = () => {
                       className="group relative w-full h-full block cursor-pointer focus:outline-none"
                       aria-label={`Play ${video.title}`}
                     >
-                      <img
-                        src={getYouTubeThumbnailUrl(video.youtubeId)}
-                        alt={video.title}
-                        loading="lazy"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
+                      {hasValidThumb ? (
+                        <img
+                          src={source.thumbnailUrl}
+                          alt={video.title}
+                          loading="lazy"
+                          onError={() =>
+                            setFailedThumbIds(prev =>
+                              prev[video.id] ? prev : { ...prev, [video.id]: true }
+                            )
+                          }
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : source.provider === 'direct' ? (
+                        <video
+                          src={`${source.embedUrl}#t=0.5`}
+                          preload="metadata"
+                          muted
+                          playsInline
+                          className="w-full h-full object-cover pointer-events-none"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 flex flex-col items-center justify-center gap-1.5 text-slate-300 px-4 text-center">
+                          <Film className="w-8 h-8 text-slate-400 opacity-70" />
+                          <span className="text-[11px] font-bold tracking-wide opacity-90">
+                            {source.providerLabel}
+                          </span>
+                        </div>
+                      )}
                       <div className="absolute inset-0 bg-black/30 group-hover:bg-black/20 transition-colors flex items-center justify-center">
                         <div className="w-14 h-14 rounded-full bg-rose-600/95 group-hover:bg-rose-600 text-white flex items-center justify-center shadow-xl group-hover:scale-110 transition-transform">
                           <Play className="w-6 h-6 fill-white ml-0.5" />
                         </div>
                       </div>
-                      {video.category && (
-                        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/70 text-white text-[10px] font-bold backdrop-blur-xs">
-                          {video.category}
-                        </span>
-                      )}
+                      <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                        {video.category && (
+                          <span className="px-2 py-0.5 rounded-md bg-black/70 text-white text-[10px] font-bold backdrop-blur-xs">
+                            {video.category}
+                          </span>
+                        )}
+                        {source.provider !== 'youtube' && (
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold backdrop-blur-xs ${getVideoProviderBadgeClass(
+                              source.provider
+                            )}`}
+                          >
+                            {source.providerLabel}
+                          </span>
+                        )}
+                      </div>
                       {!isVerifiedSuperAdmin && showPublicStats && (
                         <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-bold backdrop-blur-xs">
                           <Eye className="w-3 h-3 text-rose-400" />
@@ -418,13 +466,13 @@ export const VideoGuideView: React.FC = () => {
                     )}
 
                     <a
-                      href={getYouTubeWatchUrl(video.youtubeId)}
+                      href={source.watchUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => handleExternalYouTubeClick(video)}
                       className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-900 font-semibold"
                     >
-                      <span>YouTube</span>
+                      <span>{source.provider === 'direct' ? 'Open Video' : source.providerLabel}</span>
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   </div>

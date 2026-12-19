@@ -32,11 +32,10 @@ import {
   FAKE_VIEW_PRESETS,
   FakeViewsMode,
   VideoGuideItem,
-  extractYouTubeVideoId,
-  fetchYouTubeVideoMetadata,
-  getYouTubeEmbedUrl,
-  getYouTubeThumbnailUrl,
-  getYouTubeWatchUrl,
+  fetchVideoMetadata,
+  getVideoProviderBadgeClass,
+  getVideoSourceInfo,
+  parseVideoSource,
   resolveVideoFakeViewsLabel,
   sanitizeVideoGuides
 } from '../services/videoGuideService';
@@ -99,9 +98,24 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
   const [titleManuallyEdited, setTitleManuallyEdited] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [previewVideoId, setPreviewVideoId] = useState<string | null>(null);
-  const lastAutoFetchedYtIdRef = React.useRef<string | null>(null);
+  const [fetchedThumbDraft, setFetchedThumbDraft] = useState<string>('');
+  const [previewThumbFailed, setPreviewThumbFailed] = useState(false);
+  const [failedCardThumbIds, setFailedCardThumbIds] = useState<Record<string, boolean>>({});
+  const lastAutoFetchedKeyRef = React.useRef<string | null>(null);
 
-  const parsedPreviewYoutubeId = useMemo(() => extractYouTubeVideoId(urlDraft), [urlDraft]);
+  const parsedPreviewSource = useMemo(
+    () =>
+      parseVideoSource(urlDraft, {
+        customThumbnailUrl: fetchedThumbDraft || undefined
+      }),
+    [urlDraft, fetchedThumbDraft]
+  );
+  const canAutoFetchTitle = Boolean(
+    parsedPreviewSource &&
+      (parsedPreviewSource.provider === 'youtube' ||
+        parsedPreviewSource.provider === 'vimeo' ||
+        parsedPreviewSource.provider === 'dailymotion')
+  );
 
   const loadRealAnalytics = async () => {
     setIsLoadingAnalytics(true);
@@ -128,33 +142,41 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
     return () => window.removeEventListener('taj_module_control_updated', syncCfg);
   }, []);
 
-  // Automatically fetch YouTube video title whenever a valid YouTube link/ID is entered
+  // Automatically fetch video title (and thumbnail where supported) for YouTube, Vimeo, and Dailymotion
   useEffect(() => {
-    if (!parsedPreviewYoutubeId) {
+    setPreviewThumbFailed(false);
+    if (!parsedPreviewSource || !canAutoFetchTitle) {
       setIsFetchingTitle(false);
-      lastAutoFetchedYtIdRef.current = null;
+      if (!parsedPreviewSource) {
+        lastAutoFetchedKeyRef.current = null;
+        setFetchedThumbDraft('');
+      }
       return;
     }
 
-    if (editingId && lastAutoFetchedYtIdRef.current === parsedPreviewYoutubeId) {
+    const fetchKey = `${parsedPreviewSource.provider}:${parsedPreviewSource.mediaId}`;
+    if (editingId && lastAutoFetchedKeyRef.current === fetchKey) {
       return;
     }
-    if (lastAutoFetchedYtIdRef.current === parsedPreviewYoutubeId && titleManuallyEdited) {
+    if (lastAutoFetchedKeyRef.current === fetchKey && titleManuallyEdited) {
       return;
     }
 
     const controller = new AbortController();
-    const isNewVideoId = lastAutoFetchedYtIdRef.current !== parsedPreviewYoutubeId;
+    const isNewVideo = lastAutoFetchedKeyRef.current !== fetchKey;
 
     const timer = window.setTimeout(async () => {
       setIsFetchingTitle(true);
       try {
-        const meta = await fetchYouTubeVideoMetadata(parsedPreviewYoutubeId, controller.signal);
+        const meta = await fetchVideoMetadata(parsedPreviewSource, controller.signal);
         if (controller.signal.aborted) return;
-        lastAutoFetchedYtIdRef.current = parsedPreviewYoutubeId;
+        lastAutoFetchedKeyRef.current = fetchKey;
+        if (meta?.thumbnailUrl && parsedPreviewSource.provider === 'vimeo') {
+          setFetchedThumbDraft(meta.thumbnailUrl);
+        }
         if (meta?.title) {
           setTitleDraft(prev => {
-            if (!titleManuallyEdited || isNewVideoId || !prev.trim()) {
+            if (!titleManuallyEdited || isNewVideo || !prev.trim()) {
               setTitleManuallyEdited(false);
               return meta.title;
             }
@@ -172,21 +194,24 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [parsedPreviewYoutubeId, editingId, titleManuallyEdited]);
+  }, [parsedPreviewSource, canAutoFetchTitle, editingId, titleManuallyEdited]);
 
   const handleManualFetchTitle = async () => {
-    if (!parsedPreviewYoutubeId || isFetchingTitle) return;
+    if (!parsedPreviewSource || !canAutoFetchTitle || isFetchingTitle) return;
     setIsFetchingTitle(true);
     try {
-      const meta = await fetchYouTubeVideoMetadata(parsedPreviewYoutubeId);
+      const meta = await fetchVideoMetadata(parsedPreviewSource);
+      if (meta?.thumbnailUrl && parsedPreviewSource.provider === 'vimeo') {
+        setFetchedThumbDraft(meta.thumbnailUrl);
+      }
       if (meta?.title) {
         setTitleDraft(meta.title);
         setTitleManuallyEdited(false);
-        lastAutoFetchedYtIdRef.current = parsedPreviewYoutubeId;
+        lastAutoFetchedKeyRef.current = `${parsedPreviewSource.provider}:${parsedPreviewSource.mediaId}`;
       } else {
         setFeedback({
           ok: false,
-          text: 'Could not auto-fetch title for this video (may be private/restricted). You can type the title manually.'
+          text: `Could not auto-fetch title for this ${parsedPreviewSource.providerLabel} video (may be private/restricted). You can type the title manually.`
         });
       }
     } finally {
@@ -198,13 +223,15 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
     setEditingId(null);
     setTitleDraft('');
     setUrlDraft('');
+    setFetchedThumbDraft('');
+    setPreviewThumbFailed(false);
     setCategoryDraft('Getting Started');
     setIsActiveDraft(true);
     setFakeViewsDropdownDraft('auto');
     setFakeViewsCustomDraft('');
     setTitleManuallyEdited(false);
     setIsFetchingTitle(false);
-    lastAutoFetchedYtIdRef.current = null;
+    lastAutoFetchedKeyRef.current = null;
   };
 
   const persistVideosList = async (
@@ -273,11 +300,13 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ytId = extractYouTubeVideoId(urlDraft);
-    if (!ytId) {
+    const parsed = parseVideoSource(urlDraft, {
+      customThumbnailUrl: fetchedThumbDraft || undefined
+    });
+    if (!parsed) {
       setFeedback({
         ok: false,
-        text: 'Invalid YouTube link or Video ID. Paste a valid youtube.com, youtu.be, or Shorts link.'
+        text: 'Invalid video link. Supported: YouTube, Google Drive, Vimeo, Dailymotion, or direct HTTPS (.mp4 / .webm / .mov) link.'
       });
       return;
     }
@@ -291,13 +320,22 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
     }
 
     let cleanTitle = titleDraft.trim();
-    if (!cleanTitle) {
+    let resolvedThumb = parsed.thumbnailUrl || fetchedThumbDraft || '';
+    if (
+      (!cleanTitle || (parsed.provider === 'vimeo' && !resolvedThumb)) &&
+      (parsed.provider === 'youtube' ||
+        parsed.provider === 'vimeo' ||
+        parsed.provider === 'dailymotion')
+    ) {
       setIsFetchingTitle(true);
       try {
-        const meta = await fetchYouTubeVideoMetadata(ytId);
-        if (meta?.title) {
+        const meta = await fetchVideoMetadata(parsed);
+        if (!cleanTitle && meta?.title) {
           cleanTitle = meta.title;
           setTitleDraft(meta.title);
+        }
+        if (meta?.thumbnailUrl && !resolvedThumb) {
+          resolvedThumb = meta.thumbnailUrl;
         }
       } finally {
         setIsFetchingTitle(false);
@@ -305,7 +343,13 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
     }
 
     if (!cleanTitle) {
-      setFeedback({ ok: false, text: 'Could not auto-fetch title. Please enter a video title.' });
+      setFeedback({
+        ok: false,
+        text:
+          parsed.provider === 'gdrive' || parsed.provider === 'direct'
+            ? `Please enter a video title for this ${parsed.providerLabel} video.`
+            : 'Could not auto-fetch title. Please enter a video title.'
+      });
       return;
     }
 
@@ -319,8 +363,12 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
           ? {
               ...item,
               title: cleanTitle,
-              youtubeId: ytId,
-              youtubeUrl: urlDraft.trim() || getYouTubeWatchUrl(ytId),
+              youtubeId: parsed.analyticsKey,
+              youtubeUrl: parsed.watchUrl,
+              provider: parsed.provider,
+              mediaId: parsed.mediaId,
+              videoUrl: parsed.watchUrl,
+              ...(resolvedThumb ? { thumbnailUrl: resolvedThumb } : { thumbnailUrl: undefined }),
               category: categoryDraft,
               isActive: isActiveDraft,
               fakeViewsMode: fakeFields.fakeViewsMode,
@@ -335,8 +383,12 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
       const newItem: VideoGuideItem = {
         id: `vg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         title: cleanTitle,
-        youtubeId: ytId,
-        youtubeUrl: urlDraft.trim() || getYouTubeWatchUrl(ytId),
+        youtubeId: parsed.analyticsKey,
+        youtubeUrl: parsed.watchUrl,
+        provider: parsed.provider,
+        mediaId: parsed.mediaId,
+        videoUrl: parsed.watchUrl,
+        ...(resolvedThumb ? { thumbnailUrl: resolvedThumb } : {}),
         category: categoryDraft,
         isActive: isActiveDraft,
         order: videos.length,
@@ -352,11 +404,14 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
   };
 
   const handleEdit = (item: VideoGuideItem) => {
+    const info = getVideoSourceInfo(item);
     setEditingId(item.id);
-    lastAutoFetchedYtIdRef.current = item.youtubeId;
+    lastAutoFetchedKeyRef.current = `${info.provider}:${info.mediaId}`;
     setTitleManuallyEdited(true);
     setTitleDraft(item.title);
-    setUrlDraft(item.youtubeUrl || getYouTubeWatchUrl(item.youtubeId));
+    setUrlDraft(item.videoUrl || item.youtubeUrl || info.watchUrl);
+    setFetchedThumbDraft(item.thumbnailUrl || '');
+    setPreviewThumbFailed(false);
     setCategoryDraft(item.category || 'General');
     setIsActiveDraft(item.isActive !== false);
 
@@ -462,11 +517,11 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
     const fields = resolveDraftFakeViewFields();
     return resolveVideoFakeViewsLabel({
       id: editingId || 'preview_id',
-      youtubeId: parsedPreviewYoutubeId || 'preview_yt1',
+      youtubeId: parsedPreviewSource?.analyticsKey || 'preview_yt1',
       fakeViewsMode: fields.fakeViewsMode,
       fakeViewsValue: fields.fakeViewsValue
     });
-  }, [fakeViewsDropdownDraft, fakeViewsCustomDraft, editingId, parsedPreviewYoutubeId]);
+  }, [fakeViewsDropdownDraft, fakeViewsCustomDraft, editingId, parsedPreviewSource]);
 
   return (
     <div className="space-y-5">
@@ -615,10 +670,10 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
               </div>
               <div>
                 <h2 className="text-sm font-black text-slate-900">
-                  {editingId ? 'Edit Video Guide' : 'Add YouTube Video'}
+                  {editingId ? 'Edit Video Guide' : 'Add Tutorial Video'}
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Users will see the YouTube video first, then its title below.
+                  Supports YouTube, Google Drive, Vimeo, Dailymotion &amp; Direct MP4 links — plays inside the app.
                 </p>
               </div>
             </div>
@@ -636,30 +691,52 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
 
           <div className="space-y-3">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                YouTube Video Link or ID <span className="text-rose-500">*</span>
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-bold text-slate-700">
+                  Video Link <span className="text-rose-500">*</span>
+                </label>
+                {parsedPreviewSource && (
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${getVideoProviderBadgeClass(
+                      parsedPreviewSource.provider
+                    )}`}
+                  >
+                    {parsedPreviewSource.providerLabel}
+                  </span>
+                )}
+              </div>
               <input
                 type="text"
                 value={urlDraft}
-                onChange={e => setUrlDraft(e.target.value)}
-                placeholder="https://youtube.com/watch?v=... or https://youtu.be/..."
+                onChange={e => {
+                  setUrlDraft(e.target.value);
+                  setFetchedThumbDraft('');
+                }}
+                placeholder="YouTube, Google Drive, Vimeo, Dailymotion, or .mp4 link..."
                 className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 text-slate-800"
               />
+              <p className="text-[10px] text-slate-500 mt-1 leading-snug">
+                Supported: <strong>YouTube</strong>, <strong>Google Drive</strong> (set sharing to <em>Anyone with the link</em>), <strong>Vimeo</strong>, <strong>Dailymotion</strong>, or direct <strong>HTTPS .mp4 / .webm / Dropbox</strong> link.
+              </p>
             </div>
 
             <div>
               <div className="flex items-center justify-between gap-2 mb-1">
                 <label className="block text-xs font-bold text-slate-700">
-                  Video Title <span className="text-[10px] font-normal text-slate-400">(Auto-fetched from YouTube)</span>
+                  Video Title{' '}
+                  <span className="text-[10px] font-normal text-slate-400">
+                    {canAutoFetchTitle
+                      ? `(Auto-fetched from ${parsedPreviewSource?.providerLabel})`
+                      : '(Required for Drive / Direct video links)'}
+                  </span>
                 </label>
-                {parsedPreviewYoutubeId && (
+                {canAutoFetchTitle && parsedPreviewSource && (
                   <button
                     type="button"
                     onClick={() => void handleManualFetchTitle()}
                     disabled={isFetchingTitle}
                     className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 hover:text-indigo-700 cursor-pointer disabled:opacity-60"
-                    title="Re-fetch title from YouTube"
+                    title={`Re-fetch title from ${parsedPreviewSource.providerLabel}`}
                   >
                     {isFetchingTitle ? (
                       <>
@@ -684,8 +761,10 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
                 }}
                 placeholder={
                   isFetchingTitle
-                    ? 'Fetching video title from YouTube...'
-                    : 'Auto-fills when YouTube link is pasted (or type custom title)'
+                    ? 'Fetching video title...'
+                    : canAutoFetchTitle
+                    ? 'Auto-fills when link is pasted (or type custom title)'
+                    : 'Type a clear title for this video...'
                 }
                 maxLength={160}
                 className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500 text-slate-800"
@@ -765,19 +844,49 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
               )}
             </div>
 
-            {/* Live Thumbnail Preview */}
-            {parsedPreviewYoutubeId && (
+            {/* Live Preview */}
+            {parsedPreviewSource && (
               <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-950">
                 <div className="aspect-video relative">
-                  <img
-                    src={getYouTubeThumbnailUrl(parsedPreviewYoutubeId)}
-                    alt="YouTube preview"
-                    className="w-full h-full object-cover"
-                  />
-                  <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[10px] font-mono">
-                    ID: {parsedPreviewYoutubeId}
+                  {parsedPreviewSource.thumbnailUrl && !previewThumbFailed ? (
+                    <img
+                      src={parsedPreviewSource.thumbnailUrl}
+                      alt={`${parsedPreviewSource.providerLabel} preview`}
+                      onError={() => setPreviewThumbFailed(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : parsedPreviewSource.provider === 'direct' ? (
+                    <video
+                      src={`${parsedPreviewSource.embedUrl}#t=0.5`}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="w-full h-full object-contain bg-black"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 flex flex-col items-center justify-center gap-1.5 text-slate-300 px-4 text-center">
+                      <Video className="w-8 h-8 text-slate-400 opacity-80" />
+                      <span className="text-[11px] font-bold">
+                        {parsedPreviewSource.providerLabel} Ready
+                      </span>
+                    </div>
+                  )}
+                  <span
+                    className={`absolute top-2 left-2 px-2 py-0.5 rounded text-[10px] font-bold ${getVideoProviderBadgeClass(
+                      parsedPreviewSource.provider
+                    )}`}
+                  >
+                    {parsedPreviewSource.providerLabel}
+                  </span>
+                  <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[10px] font-mono max-w-[70%] truncate">
+                    ID: {parsedPreviewSource.analyticsKey}
                   </span>
                 </div>
+                {parsedPreviewSource.provider === 'gdrive' && (
+                  <div className="bg-emerald-50 text-emerald-900 px-3 py-1.5 text-[10.5px] font-semibold border-t border-emerald-200">
+                    Note: Google Drive file permission must be set to &ldquo;Anyone with the link → Viewer&rdquo; so users can play it in-app.
+                  </div>
+                )}
                 {titleDraft.trim() && (
                   <div className="bg-white px-3 py-2 text-xs font-bold text-slate-800 truncate border-t border-slate-200">
                     {titleDraft.trim()}
@@ -836,12 +945,14 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
             <div className="p-10 text-center text-xs text-slate-500 space-y-2">
               <Video className="w-8 h-8 text-slate-300 mx-auto" />
               <p className="font-bold text-slate-700">No Video Guides Added Yet</p>
-              <p>Use the form on the left to add your first YouTube tutorial link and title.</p>
+              <p>Use the form on the left to add a YouTube, Google Drive, Vimeo, Dailymotion, or direct MP4 tutorial link.</p>
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
               {videos.map((item, idx) => {
                 const isPreviewOpen = previewVideoId === item.id;
+                const info = getVideoSourceInfo(item);
+                const hasCardThumb = Boolean(info.thumbnailUrl) && !failedCardThumbIds[item.id];
                 const videoStats = realAnalytics.byVideoId[item.id];
                 const realClicks = videoStats?.totalClicks || 0;
                 const realClickUsers = videoStats?.uniqueUsersClicked || 0;
@@ -867,11 +978,22 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
                         onClick={() => setPreviewVideoId(isPreviewOpen ? null : item.id)}
                         className="relative w-full sm:w-40 aspect-video rounded-xl overflow-hidden bg-slate-900 shrink-0 group cursor-pointer border border-slate-200"
                       >
-                        <img
-                          src={getYouTubeThumbnailUrl(item.youtubeId)}
-                          alt={item.title}
-                          className="w-full h-full object-cover"
-                        />
+                        {hasCardThumb ? (
+                          <img
+                            src={info.thumbnailUrl}
+                            alt={item.title}
+                            onError={() =>
+                              setFailedCardThumbIds(prev =>
+                                prev[item.id] ? prev : { ...prev, [item.id]: true }
+                              )
+                            }
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full bg-gradient-to-br from-slate-800 to-slate-950 flex items-center justify-center text-slate-400">
+                            <Video className="w-6 h-6 opacity-80" />
+                          </div>
+                        )}
                         <div className="absolute inset-0 bg-black/30 group-hover:bg-black/15 flex items-center justify-center transition-colors">
                           <div className="w-9 h-9 rounded-full bg-rose-600 text-white flex items-center justify-center shadow">
                             <Play className="w-4 h-4 fill-white ml-0.5" />
@@ -886,6 +1008,13 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
                             <div className="flex items-center gap-1.5 flex-wrap mb-1">
                               <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                                 #{idx + 1}
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded ${getVideoProviderBadgeClass(
+                                  info.provider
+                                )}`}
+                              >
+                                {info.providerLabel}
                               </span>
                               {item.category && (
                                 <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
@@ -1042,7 +1171,7 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
                           </button>
 
                           <a
-                            href={getYouTubeWatchUrl(item.youtubeId)}
+                            href={info.watchUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold inline-flex items-center gap-1"
@@ -1066,13 +1195,25 @@ export const SuperAdminVideoGuideView: React.FC<SuperAdminVideoGuideViewProps> =
 
                     {isPreviewOpen && (
                       <div className="aspect-video w-full rounded-xl overflow-hidden border border-slate-200 bg-black">
-                        <iframe
-                          src={getYouTubeEmbedUrl(item.youtubeId, true)}
-                          title={item.title}
-                          className="w-full h-full border-0"
-                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                          allowFullScreen
-                        />
+                        {info.provider === 'direct' ? (
+                          <video
+                            src={info.embedUrl}
+                            title={item.title}
+                            controls
+                            autoPlay
+                            playsInline
+                            preload="metadata"
+                            className="w-full h-full object-contain bg-black"
+                          />
+                        ) : (
+                          <iframe
+                            src={info.embedUrl}
+                            title={item.title}
+                            className="w-full h-full border-0"
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                            allowFullScreen
+                          />
+                        )}
                       </div>
                     )}
                   </div>
